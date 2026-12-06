@@ -1,0 +1,127 @@
+package rclonefs_test
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	_ "github.com/rclone/rclone/backend/memory"
+
+	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/backend/local"
+	"github.com/gw31415/goda-filer.vim/backend/rclonefs"
+	"github.com/gw31415/goda-filer.vim/filer"
+)
+
+var ctx = context.Background()
+
+func names(t *testing.T, b backend.Backend, dir string) []string {
+	t.Helper()
+	es, err := b.List(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range es {
+		n := e.Name
+		if e.Type == backend.Dir {
+			n += "/"
+		}
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestBackend(t *testing.T) {
+	t.Setenv("RCLONE_CONFIG", filepath.Join(t.TempDir(), "rclone.conf"))
+	r, ok, err := rclonefs.Opener().OpenRoot(ctx, ":memory:bucket/dir")
+	if !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	b := r.B
+	if err := b.Mkdir(ctx, "bucket"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Mkdir(ctx, r.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Put(ctx, r.Dir+"/a.txt", strings.NewReader("hello"), backend.PutHint{Size: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Put(ctx, r.Dir+"/a.txt", strings.NewReader("x"), backend.PutHint{Size: 1}); err == nil {
+		t.Fatal("Put replaced a file")
+	}
+	if err := b.(backend.Mover).Move(ctx, r.Dir+"/a.txt", r.Dir+"/b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.(backend.Copier).Copy(ctx, r.Dir+"/b.txt", r.Dir+"/c.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(t, b, r.Dir); strings.Join(got, " ") != "b.txt c.txt" {
+		t.Fatal(got)
+	}
+	rc, err := b.Open(ctx, r.Dir+"/c.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(data) != "hello" {
+		t.Fatal(string(data))
+	}
+	if e, err := b.Stat(ctx, r.Dir); err != nil || e.Type != backend.Dir {
+		t.Fatal(e, err)
+	}
+	if _, err := b.Stat(ctx, r.Dir+"/nope"); err == nil {
+		t.Fatal("Stat of nothing")
+	}
+}
+
+// A file moved from a local buffer to a buffer of a remote.
+func TestMoveAcrossBackends(t *testing.T) {
+	t.Setenv("RCLONE_CONFIG", filepath.Join(t.TempDir(), "rclone.conf"))
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, _, err := rclonefs.Opener().OpenRoot(ctx, ":memory:box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.B.Mkdir(ctx, "box"); err != nil {
+		t.Fatal(err)
+	}
+	s := filer.NewSession(filer.Options{Openers: []backend.Opener{local.Opener(), rclonefs.Opener()}})
+	if _, err := s.Open(ctx, 1, dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Open(ctx, 2, ":memory:box", true); err != nil {
+		t.Fatal(err)
+	}
+	l1, err := s.Render(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Render(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Plan(ctx, []filer.Edit{{Buf: 1, Lines: nil}, {Buf: 2, Lines: []string{l1[0].Text, "new/x.txt"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Apply(ctx, p.ID)
+	if err != nil || !res.OK {
+		t.Fatal(err, res.Ops[0])
+	}
+	if got := names(t, r.B, "box"); strings.Join(got, " ") != "f.txt new/" {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "f.txt")); !os.IsNotExist(err) {
+		t.Fatal("not removed from the local directory")
+	}
+}

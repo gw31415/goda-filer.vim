@@ -1,0 +1,213 @@
+-- The lines of a filer buffer: setting them, and their decorations (icons,
+-- marks, link targets) as extmarks. The IDs are hidden by the syntax
+-- (syntax/goda_filer.vim).
+local M = {}
+
+local ns = vim.api.nvim_create_namespace('goda_filer')
+local config = { icons = true }
+
+function M.setup(c)
+  config = c
+end
+
+local function hl()
+  local set = function(name, link)
+    vim.api.nvim_set_hl(0, name, { default = true, link = link })
+  end
+  set('GodaFilerDirectory', 'Directory')
+  set('GodaFilerIcon', 'Special')
+  set('GodaFilerDirIcon', 'Directory')
+  set('GodaFilerLink', 'Constant')
+  set('GodaFilerLinkTarget', 'Comment')
+  set('GodaFilerExecutable', 'Function')
+  set('GodaFilerNew', 'DiffAdd')
+  set('GodaFilerGitModified', 'DiagnosticWarn')
+  set('GodaFilerGitAdded', 'DiagnosticOk')
+  set('GodaFilerGitStaged', 'DiagnosticOk')
+  set('GodaFilerGitDeleted', 'DiagnosticError')
+  set('GodaFilerGitConflict', 'DiagnosticError')
+  set('GodaFilerGitUntracked', 'DiagnosticHint')
+  set('GodaFilerGitIgnored', 'Comment')
+end
+hl()
+vim.api.nvim_create_autocmd('ColorScheme', { callback = hl })
+
+-- parse(line) -> {indent, id (or nil), name, dir, col (byte column of the
+-- name)}
+function M.parse(line)
+  line = line or ''
+  local ws = line:match('^[ \t]*')
+  local indent = 0
+  for c in ws:gmatch('.') do
+    indent = indent + (c == '\t' and 2 or 1)
+  end
+  local rest = line:sub(#ws + 1)
+  local col = #ws
+  local id
+  local idtext = rest:match('^/(%d+) ')
+  if idtext then
+    id = tonumber(idtext)
+    rest = rest:sub(#idtext + 3)
+    col = col + #idtext + 2
+  end
+  local dir = rest:match('/%s*$') ~= nil
+  local name = rest:gsub('/*%s*$', '')
+  return { indent = indent, id = id, name = name, dir = dir, col = col }
+end
+
+local function icon(name, dir, open)
+  if config.icons then
+    local ok, mi = pcall(require, 'mini.icons')
+    if ok and _G.MiniIcons then
+      local i, h = mi.get(dir and 'directory' or 'file', name)
+      return i, h
+    end
+    local ok2, dev = pcall(require, 'nvim-web-devicons')
+    if ok2 and not dir then
+      local i, h = dev.get_icon(name, nil, { default = true })
+      return i, h
+    end
+  end
+  if dir then
+    return open and '▾' or '▸', 'GodaFilerDirIcon'
+  end
+  return ' ', 'GodaFilerIcon'
+end
+
+-- Decorate every line of buf from its text, and st.meta (id -> line of the
+-- Go side) for what the text does not say.
+function M.decorate(buf, st)
+  if not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  for i, line in ipairs(lines) do
+    if vim.trim(line) ~= '' then
+      local p = M.parse(line)
+      local meta = p.id and st.meta[p.id]
+      local dir = p.dir or (meta and (meta.type == 'dir' or meta.linkdir))
+      local next = lines[i + 1]
+      local open = dir and next and vim.trim(next) ~= '' and M.parse(next).indent > p.indent
+      local ic, ichl = icon(p.name, dir, open)
+      local opts = {
+        virt_text = { { ic .. ' ', ichl } },
+        virt_text_pos = 'inline',
+        priority = 100,
+      }
+      pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, opts)
+      local group
+      if not p.id then
+        group = 'GodaFilerNew'
+      elseif meta and meta.type == 'link' then
+        group = 'GodaFilerLink'
+      elseif meta and meta.exec then
+        group = 'GodaFilerExecutable'
+      end
+      if group then
+        pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, {
+          end_col = #line, hl_group = group, priority = 90,
+        })
+      end
+      local eol = {}
+      if meta and meta.mark and meta.mark.text and meta.mark.text ~= '' then
+        table.insert(eol, { meta.mark.text, meta.mark.group })
+      end
+      if meta and meta.target and meta.target ~= '' then
+        table.insert(eol, { (#eol > 0 and ' ' or '') .. '→ ' .. meta.target, 'GodaFilerLinkTarget' })
+      end
+      if #eol > 0 then
+        pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, 0, {
+          virt_text = eol, virt_text_pos = 'eol', priority = 80,
+        })
+      end
+    end
+  end
+end
+
+local pending = {}
+
+function M.decorate_later(buf, st)
+  if pending[buf] or not st then
+    return
+  end
+  pending[buf] = true
+  vim.schedule(function()
+    pending[buf] = nil
+    M.decorate(buf, st)
+  end)
+end
+
+-- Change the lines without an undo step (an undo across a render would
+-- bring back lines of what is not shown any more) and keep 'modified'.
+local function quietly(buf, f)
+  local modified = vim.bo[buf].modified
+  local modifiable = vim.bo[buf].modifiable
+  local ul = vim.bo[buf].undolevels
+  vim.bo[buf].modifiable = true
+  vim.bo[buf].undolevels = -1
+  f()
+  vim.bo[buf].undolevels = ul
+  vim.bo[buf].modifiable = modifiable
+  vim.bo[buf].modified = modified
+end
+
+local function texts(lines, st)
+  local out = {}
+  for i, l in ipairs(lines) do
+    out[i] = l.text
+    st.meta[l.id] = l
+  end
+  return out
+end
+
+function M.set_lines(buf, lines, st)
+  local cursor = {}
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    cursor[win] = vim.api.nvim_win_get_cursor(win)
+  end
+  quietly(buf, function()
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, texts(lines, st))
+  end)
+  vim.bo[buf].modified = false
+  for win, c in pairs(cursor) do
+    pcall(vim.api.nvim_win_set_cursor, win, { math.min(c[1], vim.api.nvim_buf_line_count(buf)), c[2] })
+  end
+  M.decorate(buf, st)
+end
+
+function M.insert_lines(buf, after, lines, st)
+  quietly(buf, function()
+    vim.api.nvim_buf_set_lines(buf, after, after, false, texts(lines, st))
+  end)
+  M.decorate(buf, st)
+end
+
+function M.delete_lines(buf, from, to, st)
+  quietly(buf, function()
+    vim.api.nvim_buf_set_lines(buf, from, to, false, {})
+  end)
+  M.decorate(buf, st)
+end
+
+function M.window_options(win)
+  vim.wo[win].conceallevel = 2
+  vim.wo[win].concealcursor = 'nvic'
+  vim.wo[win].wrap = false
+  vim.wo[win].cursorline = true
+  vim.wo[win].spell = false
+  vim.wo[win].list = false
+end
+
+function M.cursor_to_name(buf, name)
+  for i, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+    if M.parse(line).name == name then
+      for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        vim.api.nvim_win_set_cursor(win, { i, 0 })
+      end
+      return
+    end
+  end
+end
+
+return M
