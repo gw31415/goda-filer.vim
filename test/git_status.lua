@@ -91,8 +91,11 @@ for _, d in ipairs({ 'sub', 'u', 'ign', 'nested' }) do
 end
 open('deep') -- sub/deep
 wait('sub/c.txt', 'M ')
+wait('nested/q.txt', '??') -- the inner repository answers on its own
 
 check('signs', signs(), {
+  ['.git/'] = '',
+  ['nested/.git/'] = '',
   ['.gitignore'] = '',
   ['a.txt'] = ' M',
   ['b.txt'] = 'MM',
