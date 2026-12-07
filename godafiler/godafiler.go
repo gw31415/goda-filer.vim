@@ -153,8 +153,8 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			p.s.Discard(id)
 			return nil, nil
 		},
-		// read(spec) -> text; write(spec, text): a file of a backend with
-		// no local path, in a buffer.
+		// read(spec) -> {text, read_only}; write(spec, text): a file of a
+		// backend with no local path, in a buffer.
 		"read": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var spec string
 			if err := sdk.DecodeArgs(params, &spec); err != nil {

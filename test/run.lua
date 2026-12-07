@@ -176,7 +176,12 @@ run('an rclone remote', function()
   check('file text', vim.api.nvim_buf_get_lines(0, 0, -1, false), { '' })
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'hello' })
   save()
-  check('written', filer._req('read', 'rclone::memory:box/x.txt'), 'hello\n')
+  check('written', filer._req('read', 'rclone::memory:box/x.txt').text, 'hello\n')
+  check('writable', { vim.bo.readonly, vim.bo.modifiable }, { false, true })
+  -- A backend that cannot be changed: the buffer is read-only.
+  filer.open_file('ro::memory:box/x.txt')
+  check('read-only', { vim.bo.readonly, vim.bo.modifiable }, { true, false })
+  check('read-only text', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'hello' })
   -- :edit reads it again.
   filer._req('write', 'rclone::memory:box/x.txt', 'again\n')
   vim.cmd('edit')

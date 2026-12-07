@@ -486,22 +486,29 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 
 func isNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
+// File is the text of a file of a backend without a local path, and
+// whether it can be written back.
+type File struct {
+	Text     string `json:"text"`
+	ReadOnly bool   `json:"read_only"`
+}
+
 // Read reads the file of spec (an entry of a backend without a local path).
-func (s *Session) Read(ctx context.Context, spec string) (string, error) {
+func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 	r, err := s.openRoot(ctx, spec)
 	if err != nil {
-		return "", err
+		return File{}, err
 	}
 	rc, err := r.B.Open(ctx, r.Dir)
 	if err != nil {
-		return "", err
+		return File{}, err
 	}
 	defer rc.Close()
 	var b strings.Builder
 	if _, err := io.Copy(&b, rc); err != nil {
-		return "", err
+		return File{}, err
 	}
-	return b.String(), nil
+	return File{Text: b.String(), ReadOnly: r.B.Info().ReadOnly}, nil
 }
 
 // Write writes text to the file of spec, replacing it.

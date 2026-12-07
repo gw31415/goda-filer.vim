@@ -689,12 +689,12 @@ M.files = {}
 
 local function read_file(buf)
   local spec = M.files[buf]
-  local ok, text = pcall(req, 'read', spec)
+  local ok, file = pcall(req, 'read', spec)
   if not ok then
-    notify(errmsg(text), vim.log.levels.ERROR)
+    notify(errmsg(file), vim.log.levels.ERROR)
     return false
   end
-  local lines = vim.split(text, '\n', { plain = true })
+  local lines = vim.split(file.text, '\n', { plain = true })
   if lines[#lines] == '' then
     table.remove(lines)
     vim.bo[buf].eol = true
@@ -703,8 +703,12 @@ local function read_file(buf)
   end
   vim.bo[buf].buftype = 'acwrite'
   vim.bo[buf].swapfile = false
+  vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modified = false
+  -- A file of a backend that cannot be changed reads as read-only.
+  vim.bo[buf].readonly = file.read_only
+  vim.bo[buf].modifiable = not file.read_only
   local ft = vim.filetype.match({ filename = spec, buf = buf })
   if ft then
     vim.bo[buf].filetype = ft

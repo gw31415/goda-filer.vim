@@ -1,8 +1,10 @@
-// The binary of the e2e tests: local files and the rclone memory remote,
-// and no trash (deletes are for good).
+// The binary of the e2e tests: local files and the rclone memory remote
+// (also as "ro", read-only), and no trash (deletes are for good).
 package main
 
 import (
+	"context"
+
 	"github.com/Shougo/goda.vim/host"
 	_ "github.com/rclone/rclone/backend/memory"
 
@@ -17,6 +19,24 @@ func main() {
 		Backends: map[string]backend.Opener{
 			"local":  local.Opener(),
 			"rclone": rclonefs.Opener(),
+			"ro":     readOnly(rclonefs.Opener()),
 		},
 	}))
+}
+
+// readOnly opens what o opens, as a backend that cannot be changed.
+func readOnly(o backend.Opener) backend.Opener {
+	return backend.OpenerFunc(func(ctx context.Context, p string) (backend.Root, error) {
+		r, err := o.OpenRoot(ctx, p)
+		r.B = ro{r.B}
+		return r, err
+	})
+}
+
+type ro struct{ backend.Backend }
+
+func (b ro) Info() backend.Info {
+	i := b.Backend.Info()
+	i.ReadOnly = true
+	return i
 }
