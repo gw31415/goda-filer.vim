@@ -4,7 +4,7 @@
 //
 // A Backend must implement the seven methods of Backend. Everything else is
 // an optional capability (Mover, Copier, Purger, Linker, Localizer,
-// Labeler, Ordered, Neighbor) found with a type assertion; the filer falls back to the
+// Labeler, Ordered, Folded, Neighbor) found with a type assertion; the filer falls back to the
 // required methods when a backend lacks one. A backend is opened by a plugin (package plugins),
 // and so are the trash and the marks (Git status): they are plugins too,
 // not capabilities of a backend.
@@ -169,6 +169,14 @@ type Labeler interface {
 // name.
 type Ordered interface {
 	InOrder(dir string) bool
+}
+
+// Folded is a Labeler some of whose directories are shown closed when
+// first seen (the commits of a log, each of which opens to the files it
+// changed); the others are open then, as in every Labeler.
+type Folded interface {
+	Labeler
+	Folded(p string) bool
 }
 
 // Neighbor is a backend whose entries and root lead to the roots of other

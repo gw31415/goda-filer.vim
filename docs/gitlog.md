@@ -31,14 +31,17 @@ host.Main(godafiler.Plugin(godafiler.Options{
 
 ## 見え方
 
-コミットの一覧は、1つのコミットが1行。行の文字は日付と件名で、短いハッシュは後ろに飾りで出る（ブランチやタグがあれば、その後ろに）。並びは `git log` の順のまま。
+コミットの一覧は、1つのコミットが1行。行の文字は日付と件名で、短いハッシュは後ろに飾りで出る（ブランチやタグがあれば、その後ろに）。並びは `git log` の順のまま。コミットはディレクトリで、最初は閉じている。開く（`zo`、`(goda-filer-select)`）と、その下にそのコミットで変わったファイルが木で出る（`gitdiff` と同じもの）。
 
 ```
-2026-12-07 Add the log      a1b2c3d (HEAD -> main)
-2026-12-06 Fix the indent   9f8e7d6
+2026-12-07 Add the log      a1b2c3d/ (HEAD -> main)
+  plugins/
+    gitlog.go               A
+  README.md                 M
+2026-12-06 Fix the indent   9f8e7d6/
 ```
 
-コミットの行で `<CR>`（`(goda-filer-select)`）を押すと、そのコミットのツリー全体を開く。ツリーとそのコミットで変わったファイルだけの一覧は、同じコミットの2つの見え方で、spec はドメインだけが違う（`gittree:/repo:a1b2c3d:sub` と `gitdiff:/repo:a1b2c3d:sub`）。どちらをどう行き来するかはプラグインが決めず、自分の設定でドメインを書き換えて `goda_filer#open()` する。どちらも `(goda-filer-parent)` でルートより上に行くとコミットの一覧に戻り、カーソルはそのコミットに来る。
+コミットの行をルートにする（`(goda-filer-enter)`）と、そのコミットのツリー全体（`gittree`）を開く。ツリーとそのコミットで変わったファイルだけの一覧は、同じコミットの2つの見え方で、spec はドメインだけが違う（`gittree:/repo:a1b2c3d:sub` と `gitdiff:/repo:a1b2c3d:sub`）。どちらをどう行き来するかはプラグインが決めず、自分の設定でドメインを書き換えて `goda_filer#open()` する。どちらも `(goda-filer-parent)` でルートより上に行くとコミットの一覧に戻り、カーソルはそのコミットに来る。
 
 ```
 old/

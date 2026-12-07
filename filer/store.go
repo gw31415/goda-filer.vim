@@ -54,7 +54,8 @@ type View struct {
 	ShowHidden bool
 	Expanded   map[int]bool // directories shown open
 	// Labeled: the backend is a backend.Labeler, whose labels are not the
-	// names. Its directories are shown open when first seen.
+	// names. Its directories are shown open when first seen (but those a
+	// backend.Folded keeps closed).
 	Labeled bool
 	seen    map[int]bool
 	// hiddenIn: by directory listed last, how many of its entries are dot
@@ -592,6 +593,7 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	if o, ok := b.(backend.Ordered); !ok || !o.InOrder(p) {
 		sortEntries(es)
 	}
+	folded, _ := b.(backend.Folded)
 	if v.hiddenIn == nil {
 		v.hiddenIn = map[int]int{}
 	}
@@ -609,7 +611,9 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 			text = LabelText(depth, n.ID, e.Label)
 			if n.isDir() && !v.seen[n.ID] {
 				v.seen[n.ID] = true
-				v.Expanded[n.ID] = true
+				if folded == nil || !folded.Folded(n.Path) {
+					v.Expanded[n.ID] = true
+				}
 			}
 		}
 		l := Line{

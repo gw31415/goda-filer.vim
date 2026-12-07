@@ -154,11 +154,39 @@ func TestLog(t *testing.T) {
 	dir, first, second := repo(t)
 	top := filepath.ToSlash(dir)
 	s := newSession()
+	// Newest first, as git log lists them (not by name), closed.
+	if _, err := s.Open(ctx, 1, "gitlog:"+dir); err != nil {
+		t.Fatal(err)
+	}
+	ls, err := s.Render(ctx, 1, filer.State{Hidden: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := &view{lines: ls}
+	eq(t, closed.shown(), []string{
+		"2026-12-01 change | " + second + "/ (HEAD -> main, tag: v1)",
+		"2026-12-01 init | " + first + "/",
+	})
+	if ls[0].Expanded || ls[0].Mark.NameGroup != "GodaFilerGitHash" || len(ls[0].Mark.Spans) != 1 {
+		t.Fatalf("line %+v", ls[0])
+	}
+	// Opened, a commit shows the files it changed.
 	v := open(t, s, 1, "gitlog:"+dir)
-	// Newest first, as git log lists them (not by name).
 	eq(t, v.shown(), []string{
-		"2026-12-01 change | " + second + " (HEAD -> main, tag: v1)",
-		"2026-12-01 init | " + first,
+		"2026-12-01 change | " + second + "/ (HEAD -> main, tag: v1)",
+		"  old/",
+		"    d.txt D",
+		"  sub/",
+		"    b.txt R ← b.txt",
+		"  a.txt M",
+		"  new.txt A",
+		"2026-12-01 init | " + first + "/",
+		"  old/",
+		"    d.txt A",
+		"  sub/",
+		"    c.txt A",
+		"  a.txt A",
+		"  b.txt A",
 	})
 	info, err := s.RootInfo(1)
 	if err != nil || info["labeled"] != true || info["read_only"] != true || info["parent"] != nil {
@@ -166,13 +194,15 @@ func TestLog(t *testing.T) {
 	}
 	// A commit opens its tree.
 	e, err := s.Entry(v.id(second))
-	if err != nil || e.Link != "gittree:"+top+":"+second || e.Dir {
+	if err != nil || e.Link != "gittree:"+top+":"+second || !e.Dir {
 		t.Fatalf("entry %+v %v", e, err)
 	}
-	// Its text is the commit, as git show tells it.
-	f, err := s.Read(ctx, e.Spec)
-	if err != nil || !strings.Contains(f.Text, "change") || !strings.Contains(f.Text, "new.txt") || !f.ReadOnly {
-		t.Fatalf("read %+v %v", f, err)
+	// A file in it reads as it is in the commit; one it deleted, as it was.
+	for p, want := range map[string]string{"/a.txt": "a2\n", "/old/d.txt": "old/d.txt\n"} {
+		f, err := s.Read(ctx, e.Spec+p)
+		if err != nil || f.Text != want || !f.ReadOnly {
+			t.Fatalf("read %s: %+v %v", p, f, err)
+		}
 	}
 }
 

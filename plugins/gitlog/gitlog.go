@@ -16,8 +16,10 @@
 //
 // A line of the log is a commit: its label (the text of the line) is its
 // date and subject, and its name, the short hash, is shown beside it (the
-// log is a backend.Labeler). Opening it opens its tree (backend.Neighbor),
-// whose parent is the log again (so is the parent of the changes). Going
+// log is a backend.Labeler). It is a directory, closed at first
+// (backend.Folded), of the files it changed. Entering it opens its tree
+// (backend.Neighbor), whose parent is the log again (so is the parent of
+// the changes). Going
 // between the tree and the changes of a commit is the user's: their specs
 // differ only in the domain. Both show a file the commit deleted too, as it
 // was in the parent; a file reads as it is in the commit.
@@ -467,31 +469,57 @@ func (b *Log) Info() backend.Info {
 	return backend.Info{Name: "git log", ReadOnly: true, ModTimePrecision: time.Second}
 }
 
-// InOrder: the commits are listed newest first (backend.Ordered).
-func (b *Log) InOrder(dir string) bool { return true }
+// InOrder: the commits are listed newest first (backend.Ordered); the
+// files of a commit are sorted by the filer.
+func (b *Log) InOrder(dir string) bool { return dir == "" }
+
+// Folded: the commits are shown closed at first (backend.Folded): each
+// opens to the files it changed. The directories of those are open, as in
+// every Labeler.
+func (b *Log) Folded(p string) bool { return p != "" && !strings.Contains(p, "/") }
 
 func commitEntry(c *commit) backend.Entry {
-	return backend.Entry{Name: c.short, Type: backend.File, Size: -1, ModTime: c.date, Label: c.label()}
+	return backend.Entry{Name: c.short, Type: backend.Dir, Size: -1, ModTime: c.date, Label: c.label()}
+}
+
+// changes is the changes of the commit of the first element of p, and the
+// rest of p (the path in them).
+func (b *Log) changes(ctx context.Context, p string) (*Changes, string, error) {
+	name, rest, _ := strings.Cut(p, "/")
+	h, err := b.r.history(ctx, b.d.max())
+	if err != nil {
+		return nil, "", err
+	}
+	c, ok := h.byName[name]
+	if !ok {
+		return nil, "", fmt.Errorf("%s: %w", name, fs.ErrNotExist)
+	}
+	return &Changes{commitView{r: b.r, d: b.d, c: c}}, rest, nil
 }
 
 func (b *Log) Stat(ctx context.Context, p string) (backend.Entry, error) {
 	if p == "" {
 		return backend.Entry{Type: backend.Dir, Size: -1}, nil
 	}
-	h, err := b.r.history(ctx, b.d.max())
+	ch, rest, err := b.changes(ctx, p)
 	if err != nil {
 		return backend.Entry{}, err
 	}
-	c, ok := h.byName[p]
-	if !ok {
-		return backend.Entry{}, fmt.Errorf("%s: %w", p, fs.ErrNotExist)
+	if rest == "" {
+		return commitEntry(ch.c), nil
 	}
-	return commitEntry(c), nil
+	return ch.Stat(ctx, rest)
 }
 
+// List lists the commits, or the files a commit changed (as the changes
+// do).
 func (b *Log) List(ctx context.Context, dir string) ([]backend.Entry, error) {
 	if dir != "" {
-		return nil, fmt.Errorf("%s is not a directory", dir)
+		ch, rest, err := b.changes(ctx, dir)
+		if err != nil {
+			return nil, err
+		}
+		return ch.List(ctx, rest)
 	}
 	h, err := b.r.history(ctx, b.d.max())
 	if err != nil {
@@ -504,22 +532,29 @@ func (b *Log) List(ctx context.Context, dir string) ([]backend.Entry, error) {
 	return es, nil
 }
 
-// Open reads a commit as `git show --stat` shows it (when no tree is
-// registered to open it as a directory).
+// Open reads a file a commit changed, as it is in the commit.
 func (b *Log) Open(ctx context.Context, p string) (io.ReadCloser, error) {
-	if _, err := b.Stat(ctx, p); err != nil {
-		return nil, err
-	}
-	out, err := b.r.git(ctx, "show", "--no-color", "--stat", "--format=fuller", p, "--")
+	ch, rest, err := b.changes(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return io.NopCloser(bytes.NewReader(out)), nil
+	if rest == "" {
+		return nil, fmt.Errorf("%s is a commit", p)
+	}
+	return ch.Open(ctx, rest)
 }
 
-// Link: a commit opens its tree.
+func (b *Log) Readlink(ctx context.Context, p string) (string, error) {
+	ch, rest, err := b.changes(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	return ch.Readlink(ctx, rest)
+}
+
+// Link: a commit, entered, opens its tree.
 func (b *Log) Link(p string) string {
-	if p == "" {
+	if p == "" || strings.Contains(p, "/") {
 		return ""
 	}
 	return spec(b.d.Tree, b.r.top, p)
@@ -731,6 +766,14 @@ func Marker() plugins.Marker {
 		var cv *commitView
 		switch b := bb.(type) {
 		case *Log:
+			if dir != "" {
+				ch, rest, err := b.changes(ctx, dir)
+				if err != nil {
+					return nil, nil
+				}
+				cv, dir = &ch.commitView, rest
+				break
+			}
 			h, err := b.r.history(ctx, b.d.max())
 			if err != nil {
 				return nil, nil
@@ -791,6 +834,8 @@ var (
 	_ backend.Labeler    = (*Log)(nil)
 	_ backend.LabelGuide = (*Log)(nil)
 	_ backend.Ordered    = (*Log)(nil)
+	_ backend.Folded     = (*Log)(nil)
+	_ backend.Linker     = (*Log)(nil)
 	_ backend.Neighbor   = (*Log)(nil)
 	_ backend.Neighbor   = (*Tree)(nil)
 	_ backend.Neighbor   = (*Changes)(nil)

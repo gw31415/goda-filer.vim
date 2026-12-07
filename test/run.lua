@@ -1183,9 +1183,15 @@ run('the history of a Git repository: the log, a tree, its changes', function()
     end
   end
   check('log colours', { groups.GodaFilerGitDate, groups.GodaFilerGitHash, groups.GodaFilerGitRefs }, { true, true, true })
-  -- <CR> on a commit: its tree, in the same buffer.
+  -- zo on a commit: the files it changed, under it.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.select()
+  filer.actions.expand()
+  check('log open', #shown(buf), 3)
+  check('log unmodified', vim.bo[buf].modified, false)
+  filer.actions.collapse()
+  check('log closed', #shown(buf), 2)
+  -- Entering a commit: its tree, in the same buffer.
+  filer.actions.enter()
   local tree = vim.api.nvim_get_current_buf()
   check('tree name', vim.api.nvim_buf_get_name(tree), 'goda-filer://gittree:' .. dir .. ':' .. head .. ':')
   check('tree', shown(tree), { 'sub/', 'a.txt', 'Makefile' })
