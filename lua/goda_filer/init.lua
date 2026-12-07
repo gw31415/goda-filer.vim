@@ -525,12 +525,16 @@ function M.save()
   if M.config.auto_confirm_simple and plan.simple then
     return apply()
   end
-  confirm.ask(plan, function(yes)
-    if yes then
-      apply()
-    else
-      pcall(req, 'discard', plan.id)
-    end
+  -- After the write command: a window entered inside BufWriteCmd does not
+  -- keep the focus, and the keys would go to the filer.
+  vim.schedule(function()
+    confirm.ask(plan, function(yes)
+      if yes then
+        apply()
+      else
+        pcall(req, 'discard', plan.id)
+      end
+    end)
   end)
 end
 
