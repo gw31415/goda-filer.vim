@@ -27,7 +27,17 @@ func New() plugins.Trash {
 	return plugins.TrashFunc{TakesFunc: takes, TrashFunc: trashEntry}
 }
 
+// Keeper is a backend whose entries can have a local path and still not go
+// to the trash: NoTrash(p) is true when a delete of p is not a delete of its
+// file (plugins/gitstatus: an unstage or a discard).
+type Keeper interface {
+	NoTrash(p string) bool
+}
+
 func takes(b backend.Backend, p string) bool {
+	if k, ok := b.(Keeper); ok && k.NoTrash(p) {
+		return false
+	}
 	_, ok := plugins.LocalPath(b, p)
 	return ok
 }
