@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/filer"
 	"github.com/gw31415/goda-filer.vim/plugins/local"
+	_ "github.com/gw31415/goda-filer.vim/plugins/trash"
 )
 
 var ctx = context.Background()
@@ -450,9 +452,44 @@ func plan(t *testing.T, s *filer.Session, bufs ...*buf) []string {
 	return out
 }
 
+// trashSession: a session with the trash plugins (plugins/trash), the
+// trash in a temporary directory. The trash of macOS is the user's own, so
+// a delete there goes to it: the tests delete only their own files.
 func trashSession(t *testing.T) *filer.Session {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	return filer.NewSession(filer.Options{Openers: []backend.Opener{local.Opener()}, Trash: true})
+	return filer.NewSession(filer.Options{Openers: []backend.Opener{local.Opener()}, Trash: backend.TrashPlugins()})
+}
+
+// A delete goes to the trash of the first trash plugin that takes it, and
+// is for good without one.
+func TestTrashPlugin(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a", "b")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	b.del("a")
+	eq(t, plan(t, s, b), []string{"delete a>"})
+
+	s = trashSession(t)
+	b = open(t, s, 1, dir)
+	b.del("a")
+	eq(t, plan(t, s, b), []string{"trash a>"})
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"b"})
+	if runtime.GOOS != "darwin" {
+		eq(t, list(t, filepath.Join(os.Getenv("XDG_DATA_HOME"), "Trash", "files")), []string{"a"})
+	}
+
+	// A plugin that takes nothing leaves the deletes for good.
+	none := backend.TrashPlugin{
+		Name:  "none",
+		Takes: func(backend.Backend, string) bool { return false },
+		Trash: func(context.Context, backend.Backend, string) error { return nil },
+	}
+	s = filer.NewSession(filer.Options{Openers: []backend.Opener{local.Opener()}, Trash: []backend.TrashPlugin{none}})
+	b = open(t, s, 1, dir)
+	b.del("b")
+	eq(t, plan(t, s, b), []string{"delete b>"})
 }
 
 func TestTypedAgainIsTheSame(t *testing.T) {

@@ -7,4 +7,5 @@ package builtin
 import (
 	_ "github.com/gw31415/goda-filer.vim/plugins/local"
 	_ "github.com/gw31415/goda-filer.vim/plugins/rclonefs"
+	_ "github.com/gw31415/goda-filer.vim/plugins/trash"
 )

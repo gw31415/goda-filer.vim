@@ -34,3 +34,29 @@ func TestPluginsInOrder(t *testing.T) {
 	}()
 	Register(Plugin{Name: "test-a", Opener: none})
 }
+
+func TestTrashPluginsInOrder(t *testing.T) {
+	takes := func(Backend, string) bool { return true }
+	trash := func(context.Context, Backend, string) error { return nil }
+	RegisterTrash(TrashPlugin{Name: "test-y", Order: 2, Takes: takes, Trash: trash})
+	RegisterTrash(TrashPlugin{Name: "test-x", Order: 1, Takes: takes, Trash: trash})
+	t.Cleanup(func() {
+		delete(trashRegistry, "test-x")
+		delete(trashRegistry, "test-y")
+	})
+	var names []string
+	for _, p := range TrashPlugins() {
+		if p.Name == "test-x" || p.Name == "test-y" {
+			names = append(names, p.Name)
+		}
+	}
+	if len(names) != 2 || names[0] != "test-x" || names[1] != "test-y" {
+		t.Fatalf("got %v", names)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a trash plugin with no Takes did not panic")
+		}
+	}()
+	RegisterTrash(TrashPlugin{Name: "test-z", Trash: trash})
+}

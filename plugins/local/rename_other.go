@@ -2,4 +2,5 @@
 
 package local
 
-func rename(oldpath, newpath string) error { return renameChecked(oldpath, newpath) }
+// RenameNoReplace renames without replacing newpath.
+func RenameNoReplace(oldpath, newpath string) error { return renameChecked(oldpath, newpath) }

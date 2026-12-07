@@ -19,6 +19,9 @@ type Options struct {
 	// Openers open the root specs, the first that takes a spec wins. Nil
 	// for the openers of the registered plugins (backend.Openers).
 	Openers []backend.Opener
+	// Trash: the trash plugins. Nil for the registered ones
+	// (backend.TrashPlugins); empty for none (deletes are for good).
+	Trash []backend.TrashPlugin
 }
 
 type plugin struct {
@@ -31,7 +34,11 @@ func Plugin(opts Options) sdk.Plugin {
 	if openers == nil {
 		openers = backend.Openers()
 	}
-	return &plugin{s: filer.NewSession(filer.Options{Openers: openers, Trash: true})}
+	trash := opts.Trash
+	if trash == nil {
+		trash = backend.TrashPlugins()
+	}
+	return &plugin{s: filer.NewSession(filer.Options{Openers: openers, Trash: trash})}
 }
 
 func (*plugin) Name() string       { return "filer" }
@@ -155,14 +162,6 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 				return nil, err
 			}
 			return nil, p.s.Write(ctx, spec, text)
-		},
-		"set_trash": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			var on bool
-			if err := sdk.DecodeArgs(params, &on); err != nil {
-				return nil, err
-			}
-			p.s.SetTrash(on)
-			return nil, nil
 		},
 	}
 }

@@ -129,7 +129,7 @@ func (r *run) do(p *Plan) error {
 		n := op.node
 		var err error
 		if op.Kind == "trash" {
-			err = s.backends[n.Key].(backend.Trasher).Trash(r.ctx, n.Path)
+			err = op.trash.Trash(r.ctx, s.backends[n.Key], n.Path)
 		} else {
 			err = r.removeTree(n.Key, n.Path)
 		}

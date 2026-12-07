@@ -11,8 +11,6 @@ vim.o.hidden = true
 local filer = require('goda_filer')
 local confirm = require('goda_filer.confirm')
 vim.g.goda_filer_auto_confirm_simple = false
-vim.g.goda_filer_trash = 0
-vim.g.goda_filer_icons = false
 
 local asked, reported
 confirm.ask = function(plan, cb)
@@ -264,6 +262,41 @@ run('the maps are Vim maps', function()
   vim.cmd('enew')
   vim.cmd('execute "normal \\<Plug>(goda-filer-select)"')
   check('no error', vim.api.nvim_buf_get_name(0), '')
+end)
+
+run('icons come from g:goda_filer_icon', function()
+  local dir = tmp .. '/ic'
+  write(dir, { 'd/x', 'f' })
+  local ns = vim.api.nvim_create_namespace('goda_filer')
+  local function icons(buf)
+    local out = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
+      local vt = m[4].virt_text
+      if vt and m[4].virt_text_pos == 'inline' then
+        out[#out + 1] = vt[1][1] .. '|' .. vt[1][2]
+      end
+    end
+    return out
+  end
+  local buf = filer.open(dir)
+  check('default', icons(buf), { '▸ |GodaFilerDirIcon', '  |GodaFilerIcon' })
+  vim.g.goda_filer_icon = function(e)
+    if e.dir then
+      return { e.open and 'O' or 'D', 'Directory' }
+    end
+    return e.name == 'f' and 'F' or ''
+  end
+  vim.cmd('normal ' .. find(buf, 'd/') .. 'Gza')
+  check('lua', icons(buf), { 'O |Directory', '  |GodaFilerIcon', 'F |GodaFilerIcon' })
+  vim.cmd([[
+    function! GodaFilerTestIcon(e) abort
+      return a:e.dir ? 'V' : ['W', 'Comment']
+    endfunction
+  ]])
+  vim.g.goda_filer_icon = vim.fn['function']('GodaFilerTestIcon')
+  vim.cmd('normal ' .. find(buf, 'd/') .. 'Gza')
+  check('funcref', icons(buf), { 'V |GodaFilerIcon', 'W |Comment' })
+  vim.g.goda_filer_icon = nil
 end)
 
 run('a save cannot be undone', function()

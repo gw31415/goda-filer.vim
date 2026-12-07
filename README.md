@@ -10,7 +10,7 @@ UI は [fyler.nvim](https://github.com/A7Lavinraj/fyler.nvim) を参考にして
 - `:write` で変更をまとめて計画し、確かめてから実行する。
 - 開いているファイラのバッファは全部一緒に保存される。あるバッファで切り取った行を
   別のバッファに貼れば、ローカルと rclone のリモートの間でも移動になる。
-- 既にあるファイルを上書きすることはない。削除は既定でゴミ箱へ（ローカルのみ）。
+- 既にあるファイルを上書きすることはない。削除は、組み込みのプラグイン trash があればゴミ箱へ（ローカルのみ）。
 
 ## 必要なもの
 
@@ -97,7 +97,7 @@ nmap <buffer> <C-]> <Plug>(goda-filer-enter)
 
 undo は編集だけのもの。oil.nvim と同じく、undo は保存をまたがない。バッファがディスクを読むたび（開いたとき、`<C-l>` や `:edit` で読み直したとき、隠しファイルを切り替えたとき、保存のあと）に undo の履歴を消す。
 
-- 保存前の編集は `u` で戻せる。保存は `u` で取り消せない。消したものは、ゴミ箱を使う設定（既定）ならゴミ箱から手で戻す。
+- 保存前の編集は `u` で戻せる。保存は `u` で取り消せない。消したものは、trash のプラグインを入れていれば（既定）ゴミ箱から手で戻す。
 - 保存すると、変更のなかったものも含めて全てのファイラのバッファがディスクを読み直す。
 - ディレクトリの開閉はファイルの操作ではないので undo に入らず、`u` で開閉は戻らない。開閉だけでは変更扱いにならない（`'modified'` は「読んだディスクを今の開き方で見たもの」との差で決まる）。
 - Vim は履歴を残したまま行を変えられないので、開閉でも undo の履歴は消える。開閉より前の編集は残るが、`u` では戻せない。編集をまとめて捨てるのは `:edit!`。
@@ -114,9 +114,7 @@ undo は編集だけのもの。oil.nvim と同じく、undo は保存をまた�
 
 ```vim
 let g:goda_filer_hidden = 0               " 隠しファイルを最初から見せる
-let g:goda_filer_trash = 1                " 削除はゴミ箱へ（ローカル）
 let g:goda_filer_auto_confirm_simple = 1  " 小さなローカルの変更は確認しない
-let g:goda_filer_icons = 1                " mini.icons か nvim-web-devicons があれば使う
 ```
 
 値はどれも既定のもの。netrw の代わりにディレクトリのバッファ（`:edit .`）をファイラで開く機能は入っていない（別のプラグインにする予定）。開くには `require('goda_filer').open(path)` を呼ぶ。
@@ -125,13 +123,14 @@ let g:goda_filer_icons = 1                " mini.icons か nvim-web-devicons が
 
 ## プラグイン
 
-ローカルのファイルと rclone は、どちらも goda-filer の組み込みプラグインで、core には入っていない。
-外のプラグインも同じ口を使う。
+ローカルのファイル・rclone・ゴミ箱は goda-filer の組み込みプラグインで、core には入っていない。
+アイコンも core には無く、プラグインが付ける。外のプラグインも同じ口を使う。
 
 | 名前 | 場所 | 何をするか | 使うには |
 |---|---|---|---|
 | local | `plugins/local` | ローカルのファイル（絶対パス・`~`・`file://`） | `plugins/builtin` を import（既定の `config/` がしている） |
 | rclone | `plugins/rclonefs` | rclone のリモート（`remote:path`・`:backend,opt=val:path`） | 同上。開けるリモートの種類は `config/main.go` が import する rclone のバックエンド |
+| trash | `plugins/trash` | ローカルのファイルの削除をゴミ箱へ（macOS は `~/.Trash`、ほかは freedesktop.org のゴミ箱） | 同上。入れなければ削除は完全な削除 |
 
 バックエンドのプラグインは Go のパッケージで、`init()` で `backend.Register` を呼ぶ。
 設定のモジュールの `main.go` で import すると使えるようになる（rclone のバックエンドと同じ形）。
@@ -145,9 +144,33 @@ func init() {
 
 組み込みのうち一部だけを使うなら、`plugins/builtin` の代わりに `plugins/local` などを 1 つずつ import する。
 
+ゴミ箱のプラグインも Go のパッケージで、`init()` で `backend.RegisterTrash` を呼ぶ。
+保存の計画を作るとき、削除する項目ごとに `Order` の小さいものから `Takes` を聞き、
+最初に引き受けたものの `Trash` で消す（確認の画面には Trash と出る）。どれも引き受けなければ完全に削除する。
+
+```go
+func init() {
+	backend.RegisterTrash(backend.TrashPlugin{Name: "mytrash", Order: 10, Takes: takes, Trash: trash})
+}
+```
+
+### アイコン
+
+アイコンは `g:goda_filer_icon` に入れた関数（Lua の関数か Funcref）が決める。
+項目を描くたびに `{name, dir, open}` の辞書で呼ばれ、アイコンの文字列か `[文字列, ハイライト]` を返す。
+空文字列か何も返さなければ既定のもの（ディレクトリは ▸・▾、ファイルは空白）。
+描くたびに読むので、いつ設定してもよく、goda-filer を読む前でもよい。
+
+```lua
+vim.g.goda_filer_icon = function(e)
+  local icon, hl = require('mini.icons').get(e.dir and 'directory' or 'file', e.name)
+  return { icon, hl }
+end
+```
+
 ## しくみ
 
-- Go 側（`backend`）: バックエンドに共通の最小の API と、移動・コピー・ゴミ箱などの任意の機能、プラグインの登録。
+- Go 側（`backend`）: バックエンドに共通の最小の API と、移動・コピーなどの任意の機能、プラグイン（バックエンド・ゴミ箱）の登録。
 - Go 側（`filer`）: バッファの行と前回の表示の差から操作を計画し、上書きしない順で実行する。
 - Lua 側: 表示と編集、保存の流れ、バッファごとの基準（読んだディスクを今の開き方で見たもの）。
 

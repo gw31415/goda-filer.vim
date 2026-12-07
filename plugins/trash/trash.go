@@ -1,6 +1,11 @@
-package local
+// Package trash is the built-in trash plugin of goda-filer.vim: a delete of
+// a local file (an entry of a backend with a local path, backend.Localizer)
+// moves it to the trash of the user instead. plugins/builtin imports it;
+// leave it out of a configuration module for deletes for good.
+package trash
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,7 +16,35 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/plugins/local"
 )
+
+func init() {
+	backend.RegisterTrash(backend.TrashPlugin{Name: "trash", Order: 0, Takes: takes, Trash: trashEntry})
+}
+
+func localPath(b backend.Backend, p string) (string, bool) {
+	l, ok := b.(backend.Localizer)
+	if !ok {
+		return "", false
+	}
+	return l.LocalPath(p)
+}
+
+func takes(b backend.Backend, p string) bool {
+	_, ok := localPath(b, p)
+	return ok
+}
+
+func trashEntry(ctx context.Context, b backend.Backend, p string) error {
+	full, ok := localPath(b, p)
+	if !ok {
+		return fmt.Errorf("trash: %s is not a local file", p)
+	}
+	return trash(full)
+}
 
 // trash moves full to the trash of the user: ~/.Trash on macOS, the
 // freedesktop.org trash ($XDG_DATA_HOME/Trash) elsewhere. A file on another
@@ -37,7 +70,7 @@ func trashMac(full string) error {
 		if i > 1 {
 			name = fmt.Sprintf("%s %d%s", stem, i, ext)
 		}
-		err := rename(full, filepath.Join(dir, name))
+		err := local.RenameNoReplace(full, filepath.Join(dir, name))
 		if errors.Is(err, fs.ErrExist) || errors.Is(err, syscall.EEXIST) {
 			continue
 		}
@@ -81,7 +114,7 @@ func trashXDG(full string) error {
 			err = cerr
 		}
 		if err == nil {
-			err = rename(full, filepath.Join(dir, "files", name))
+			err = local.RenameNoReplace(full, filepath.Join(dir, "files", name))
 		}
 		if err != nil {
 			os.Remove(info)

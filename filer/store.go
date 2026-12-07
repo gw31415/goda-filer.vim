@@ -66,9 +66,9 @@ func (v *View) set(st State) {
 // Options of a Session.
 type Options struct {
 	Openers []backend.Opener
-	// Trash: delete to the trash when the backend has one (default true
-	// through the editor's option).
-	Trash bool
+	// Trash: the trash plugins, asked in order. A delete goes to the trash
+	// of the first that takes the entry, else it is for good.
+	Trash []backend.TrashPlugin
 }
 
 // Session holds the nodes and the views of one editor.
@@ -450,11 +450,4 @@ func (s *Session) Write(ctx context.Context, spec, text string) error {
 	}
 	_, err = r.B.Put(ctx, r.Dir, strings.NewReader(text), backend.PutHint{Size: int64(len(text)), Overwrite: true})
 	return err
-}
-
-// SetTrash sets whether deletes go to the trash.
-func (s *Session) SetTrash(on bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.opts.Trash = on
 }

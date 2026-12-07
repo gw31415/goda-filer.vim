@@ -3,9 +3,10 @@
 // the virtual trees of Git (a commit, the index, a stash).
 //
 // A Backend must implement the seven methods of Backend. Everything else is
-// an optional capability (Mover, Copier, Purger, Trasher, Linker, Decorator,
+// an optional capability (Mover, Copier, Purger, Linker, Decorator,
 // Localizer) found with a type assertion; the filer falls back to the
-// required methods when a backend lacks one.
+// required methods when a backend lacks one. Deletes to a trash are not a
+// capability of a backend but trash plugins (TrashPlugin).
 //
 // Paths are relative to the root of the backend, separated by "/", with no
 // leading "/". The root itself is "".
@@ -120,12 +121,6 @@ type Copier interface {
 // removes the entries one by one.
 type Purger interface {
 	RemoveAll(ctx context.Context, dir string) error
-}
-
-// Trasher moves p to a trash from which the user can get it back. A
-// backend without it can only delete for good, and the filer says so.
-type Trasher interface {
-	Trash(ctx context.Context, p string) error
 }
 
 // Linker reads and makes symbolic links.

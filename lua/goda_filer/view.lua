@@ -3,8 +3,6 @@
 -- (syntax/goda_filer.vim).
 local M = {}
 
-local config = require('goda_filer.config')
-
 local ns = vim.api.nvim_create_namespace('goda_filer')
 
 local function hl()
@@ -52,17 +50,24 @@ function M.parse(line)
   return { indent = indent, id = id, name = name, dir = dir, col = col }
 end
 
+-- The icon of an entry. An icon plugin gives it with g:goda_filer_icon, a
+-- function (a Lua function or a Funcref) of a dict:
+--
+--   name  the name of the entry
+--   dir   v:true for a directory (or a link to one)
+--   open  v:true for a directory shown open
+--
+-- that returns the icon text, or [text, highlight group]; '' or v:null for
+-- the default (a triangle for a directory, a space for a file). Read at
+-- each drawing, so it can be set or changed at any time.
 local function icon(name, dir, open)
-  if config.get('icons') then
-    local ok, mi = pcall(require, 'mini.icons')
-    if ok and _G.MiniIcons then
-      local i, h = mi.get(dir and 'directory' or 'file', name)
-      return i, h
-    end
-    local ok2, dev = pcall(require, 'nvim-web-devicons')
-    if ok2 and not dir then
-      local i, h = dev.get_icon(name, nil, { default = true })
-      return i, h
+  local f = vim.g.goda_filer_icon
+  if f ~= nil and f ~= vim.NIL then
+    local ok, r = pcall(f, { name = name, dir = dir and true or false, open = open and true or false })
+    if ok and type(r) == 'table' and type(r[1]) == 'string' and r[1] ~= '' then
+      return r[1], type(r[2]) == 'string' and r[2] or 'GodaFilerIcon'
+    elseif ok and type(r) == 'string' and r ~= '' then
+      return r, 'GodaFilerIcon'
     end
   end
   if dir then

@@ -155,7 +155,7 @@ func (l *FS) Remove(ctx context.Context, p string) error {
 
 // Move renames src to dst. It never replaces dst.
 func (l *FS) Move(ctx context.Context, src, dst string) error {
-	if err := rename(l.abs(src), l.abs(dst)); err != nil {
+	if err := RenameNoReplace(l.abs(src), l.abs(dst)); err != nil {
 		if errors.Is(err, syscall.EXDEV) {
 			return fmt.Errorf("%w: %s and %s are on different file systems", backend.ErrNotSupported, src, dst)
 		}
@@ -182,8 +182,6 @@ func (l *FS) Symlink(ctx context.Context, target, p string) error {
 
 func (l *FS) LocalPath(p string) (string, bool) { return l.abs(p), true }
 
-func (l *FS) Trash(ctx context.Context, p string) error { return trash(l.abs(p)) }
-
 func (l *FS) Decorate(ctx context.Context, dir string, names []string) (map[string]backend.Mark, error) {
 	return gitDecorate(ctx, l.abs(dir), names)
 }
@@ -191,7 +189,6 @@ func (l *FS) Decorate(ctx context.Context, dir string, names []string) (map[stri
 var (
 	_ backend.Mover     = shared
 	_ backend.Purger    = shared
-	_ backend.Trasher   = shared
 	_ backend.Linker    = shared
 	_ backend.Localizer = shared
 	_ backend.Decorator = shared

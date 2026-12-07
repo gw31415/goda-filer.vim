@@ -13,19 +13,8 @@ local config = require('goda_filer.config')
 
 local M = {}
 
--- The trash option the binary was last told, nil before the first request.
-local trash_sent = nil
-
 local function req(method, ...)
-  local call = vim.fn['goda_filer#internal#goda#request']
-  -- The first request starts the binary: tell it the option first, and
-  -- again when g:goda_filer_trash changed.
-  local trash = config.get('trash')
-  if trash ~= trash_sent then
-    trash_sent = trash
-    pcall(call, 'set_trash', { trash })
-  end
-  return call(method, { ... })
+  return vim.fn['goda_filer#internal#goda#request'](method, { ... })
 end
 M._req = req
 

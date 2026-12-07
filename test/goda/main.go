@@ -1,4 +1,5 @@
-// The binary of the e2e tests: local files and the rclone memory remote.
+// The binary of the e2e tests: local files and the rclone memory remote,
+// and no trash (deletes are for good).
 package main
 
 import (
@@ -6,7 +7,8 @@ import (
 	_ "github.com/rclone/rclone/backend/memory"
 
 	"github.com/gw31415/goda-filer.vim/godafiler"
-	_ "github.com/gw31415/goda-filer.vim/plugins/builtin"
+	_ "github.com/gw31415/goda-filer.vim/plugins/local"
+	_ "github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 )
 
 func main() {

@@ -28,8 +28,9 @@ type Op struct {
 	Status string `json:"status,omitempty"` // done, failed, not_run
 	Error  string `json:"error,omitempty"`
 
-	pl   *pline
-	node *Node // the source (move, copy, delete)
+	pl    *pline
+	node  *Node                // the source (move, copy, delete)
+	trash *backend.TrashPlugin // the trash of a trash
 }
 
 // Plan is the changes that saving the buffers makes.
@@ -205,8 +206,11 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			return nil, err
 		}
 		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), Dir: n.isDir(), node: n}
-		if _, ok := s.backends[n.Key].(backend.Trasher); ok && s.opts.Trash {
-			op.Kind = "trash"
+		for i := range s.opts.Trash {
+			if t := &s.opts.Trash[i]; t.Takes(s.backends[n.Key], n.Path) {
+				op.Kind, op.trash = "trash", t
+				break
+			}
 		}
 		simple = false
 		p.Ops = append(p.Ops, op)
