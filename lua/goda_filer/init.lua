@@ -66,6 +66,16 @@ local function lines_of(buf)
   return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 end
 
+-- Whether the text of buf is lines. A buffer holds at least one line, so
+-- an empty listing ({}) shows as one empty line ({ '' }): that is no edit.
+local function same_text(buf, lines)
+  local now = lines_of(buf)
+  if #lines == 0 and #now == 1 and now[1] == '' then
+    return true
+  end
+  return vim.deep_equal(now, lines)
+end
+
 -- The base of buf, or nil and an error.
 local function current(buf)
   local s = M.bufs[buf].base
@@ -83,7 +93,7 @@ local function update_modified(buf)
   end
   local s = M.bufs[buf].base
   if s then
-    vim.bo[buf].modified = not vim.deep_equal(lines_of(buf), s.lines)
+    vim.bo[buf].modified = not same_text(buf, s.lines)
   end
 end
 
@@ -200,7 +210,7 @@ end
 local function edits()
   local out = {}
   for buf, st in pairs(M.bufs) do
-    if live(buf) and st.base and not vim.deep_equal(lines_of(buf), st.base.lines) then
+    if live(buf) and st.base and not same_text(buf, st.base.lines) then
       table.insert(out, {
         buf = buf,
         name = vim.api.nvim_buf_get_name(buf),

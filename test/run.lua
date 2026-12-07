@@ -336,6 +336,16 @@ local function kinds(plan)
   return plan and vim.tbl_map(function(o) return o.kind end, plan.ops)
 end
 
+run('an empty directory is not modified', function()
+  local dir = tmp .. '/empty'
+  vim.fn.mkdir(dir, 'p')
+  local buf = filer.open('local:' .. dir)
+  check('shown', shown(buf), { '' })
+  check('unmodified', changed(buf), false)
+  -- :bdelete refuses a modified buffer (E89).
+  check('deletes', pcall(vim.cmd, 'bdelete ' .. buf), true)
+end)
+
 run('opening and closing a directory is not an undo step', function()
   local dir = tmp .. '/u1'
   write(dir, { 'd/x', 'f' })
