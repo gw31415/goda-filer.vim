@@ -25,10 +25,15 @@ type Edit struct {
 
 // Op is one change of a plan, for the user to confirm.
 type Op struct {
-	Kind   string `json:"kind"` // create, move, copy, trash, delete
-	Src    string `json:"src,omitempty"`
-	Dst    string `json:"dst,omitempty"`
-	Dir    bool   `json:"dir"`
+	Kind string `json:"kind"` // create, move, copy, relabel, trash, delete
+	Src  string `json:"src,omitempty"`
+	Dst  string `json:"dst,omitempty"`
+	Dir  bool   `json:"dir"`
+	// A relabel: the label from and to. Note: what a relabel or a delete
+	// of a backend.Labeler does, when it says.
+	From   string `json:"from,omitempty"`
+	To     string `json:"to,omitempty"`
+	Note   string `json:"note,omitempty"`
 	Status string `json:"status,omitempty"` // done, failed, not_run
 	Error  string `json:"error,omitempty"`
 
@@ -111,6 +116,10 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 			ps.atBuf(e.Buf, "gone", v.Spec+" is gone")
 			continue
 		}
+		if v.Labeled {
+			a.lines = append(a.lines, s.parseLabeled(v, e.Lines, &ps)...)
+			continue
+		}
 		pls := s.parseBuffer(v, e.Lines, &ps)
 		for _, pl := range pls {
 			parent := root.Path
@@ -139,6 +148,8 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	}
 	for _, pl := range a.lines {
 		switch {
+		case pl.labeled && pl.id != 0:
+			pl.kind = kStay
 		case pl.id == 0:
 			pl.kind = kNew
 		case real(pl):
@@ -227,6 +238,28 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	counts := map[string]int{}
 	simple := true
 	for _, pl := range p.lines {
+		if pl.labeled {
+			n := s.nodes[pl.id]
+			if pl.label == n.Label {
+				continue
+			}
+			op := &Op{Kind: "relabel", pl: pl, node: n, Dir: n.isDir(), Src: s.display(n.Key, n.Path), From: n.Label, To: pl.label}
+			if err := s.writable(n.Key, op.Src); err != nil {
+				ps.at(pl, "read-only", err.Error())
+				continue
+			}
+			what, undoable, err := s.backends[n.Key].(backend.Labeler).CheckRelabel(n.Path, n.Label, pl.label)
+			if err != nil {
+				ps.at(pl, "bad-label", err.Error())
+				continue
+			}
+			op.Note = what
+			if !undoable || !s.backends[n.Key].Info().Local {
+				simple = false
+			}
+			p.Ops = append(p.Ops, op)
+			continue
+		}
 		op := &Op{pl: pl, Dir: pl.dir, Dst: s.display(pl.view.Key, pl.final)}
 		switch pl.kind {
 		case kNew:
@@ -263,6 +296,9 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			return nil, err
 		}
 		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), Dir: n.isDir(), node: n}
+		if l, ok := s.backends[n.Key].(backend.Labeler); ok {
+			op.Note = l.RemoveNote(n.Path)
+		}
 		for _, t := range s.opts.Trashes {
 			if t.Takes(s.backends[n.Key], n.Path) {
 				op.Kind, op.trash = "trash", t

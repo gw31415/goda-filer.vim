@@ -1,8 +1,10 @@
 -- goda-filer.vim: edit directories as buffers, on goda.vim.
 --
 -- A buffer shows a root (a directory of the local file system or of an
--- rclone remote). Its lines are "/ID name", the ID hidden: edit them as
--- text and :write. Every modified filer buffer is saved together, so a line
+-- rclone remote). Its lines are "/ID label", the ID hidden: edit them as
+-- text and :write. The label of an entry is its name, unless its backend
+-- has labels of its own (the Git status of git:, say; the name is then
+-- shown beside it). Every modified filer buffer is saved together, so a line
 -- cut in one buffer and put in another is a move.
 --
 -- The Go side (the plugin "filer" of goda.vim) lists, plans and applies;

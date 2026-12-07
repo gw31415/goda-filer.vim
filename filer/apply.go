@@ -124,7 +124,18 @@ func (r *run) do(p *Plan) error {
 		}
 	}
 
-	// 3. Deletes.
+	// 3. Relabels, then deletes.
+	for _, op := range p.Ops {
+		if op.Kind != "relabel" {
+			continue
+		}
+		n := op.node
+		if err := s.backends[n.Key].(backend.Labeler).Relabel(r.ctx, n.Path, op.From, op.To); err != nil {
+			return fail(op, err)
+		}
+		n.Label = op.To
+		op.Status = "done"
+	}
 	for _, op := range p.deletes {
 		n := op.node
 		var err error
@@ -144,7 +155,7 @@ func (r *run) do(p *Plan) error {
 	// in it.
 	for _, pl := range p.lines {
 		op := ops[pl]
-		if op == nil {
+		if op == nil || op.Kind == "relabel" {
 			continue
 		}
 		key := pl.view.Key

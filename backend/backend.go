@@ -3,9 +3,9 @@
 // the virtual trees of Git (a commit, the index, a stash).
 //
 // A Backend must implement the seven methods of Backend. Everything else is
-// an optional capability (Mover, Copier, Purger, Linker, Localizer) found
-// with a type assertion; the filer falls back to the required methods when
-// a backend lacks one. A backend is opened by a plugin (package plugins),
+// an optional capability (Mover, Copier, Purger, Linker, Localizer,
+// Labeler) found with a type assertion; the filer falls back to the
+// required methods when a backend lacks one. A backend is opened by a plugin (package plugins),
 // and so are the trash and the marks (Git status): they are plugins too,
 // not capabilities of a backend.
 //
@@ -65,6 +65,9 @@ type Entry struct {
 	Mode    fs.FileMode // 0 when the backend has none
 	Target  string      // the target of a Symlink, when known
 	LinkDir bool        // a Symlink to a directory: shown as one
+	// Label is the label of the entry, the text of its line, when it is not
+	// its name: the backends that are Labelers set it.
+	Label string
 }
 
 // Info describes a backend.
@@ -135,6 +138,29 @@ type Linker interface {
 // buffer of its own.
 type Localizer interface {
 	LocalPath(p string) (string, bool)
+}
+
+// The text of a line of a buffer is the label of its entry. The label of
+// an entry is its name, and editing it renames (Move), unless the backend
+// is a Labeler.
+//
+// Labeler is a backend whose entries have labels of their own (Entry.Label:
+// the Git status of a file, say). Its buffers show each line as the label,
+// the name beside it and not part of the text, and every directory open at
+// first. A line is changed by editing its label (Relabel), or deleted
+// (Remove); lines are not added, copied or moved there, and names are not
+// edited.
+type Labeler interface {
+	// CheckRelabel checks a change of the label of p (Entry.Label) from
+	// old to new before it is saved: what it does, in a few words, and
+	// whether it can be undone (if not, the filer always asks first). An
+	// error refuses it.
+	CheckRelabel(p, old, new string) (what string, undoable bool, err error)
+	// Relabel makes the change.
+	Relabel(ctx context.Context, p, old, new string) error
+	// RemoveNote says what Remove (or RemoveAll) of p does, in a few
+	// words, when it is not a plain delete; "" otherwise.
+	RemoveNote(p string) string
 }
 
 // Join joins path elements into a backend path ("" stays out).

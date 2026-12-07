@@ -30,6 +30,7 @@ type Trash interface {
 }
 
 // Mark is a decoration of an entry, shown after its name: its Git status.
+// In a buffer of a backend.Labeler, a mark with no text colours the label.
 type Mark struct {
 	Text  string `json:"text"`  // a short text ("M", "?")
 	Group string `json:"group"` // a highlight group

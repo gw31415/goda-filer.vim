@@ -74,12 +74,17 @@ end
 -- Decorate every line of buf from its text, st.meta (id -> line of the Go
 -- side) for what the text does not say, and st.states (line text -> what
 -- saving does to it: "new", "copy", "moved" or "").
+--
+-- The text of a line is the label of its entry: its name, or, when the
+-- backend has labels of its own (st.root.labeled: the Git status, say),
+-- that label, the name then shown after it (not text).
 function M.decorate(buf, st)
   if not vim.api.nvim_buf_is_valid(buf) then
     return
   end
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   local icons = plugin.with('icon')
+  local labeled = st.root and st.root.labeled
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   for i, line in ipairs(lines) do
     if vim.trim(line) ~= '' then
@@ -88,16 +93,24 @@ function M.decorate(buf, st)
       local dir = p.dir or (meta and (meta.type == 'dir' or meta.linkdir))
       local next = lines[i + 1]
       local open = dir and next and vim.trim(next) ~= '' and M.parse(next).indent > p.indent
+      local name = labeled and meta and meta.name or p.name
       local ic, ichl = icon(icons, {
-        name = p.name, dir = dir and true or false, open = open and true or false,
+        name = name, dir = dir and true or false, open = open and true or false,
         type = meta and meta.type or (p.dir and 'dir' or nil),
       })
-      local opts = {
-        virt_text = { { ic .. ' ', ichl } },
-        virt_text_pos = 'inline',
-        priority = 100,
-      }
-      pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, opts)
+      local eol = {}
+      if labeled then
+        if meta then
+          table.insert(eol, { ic .. ' ', ichl })
+          table.insert(eol, { name .. (dir and '/' or ''), dir and 'GodaFilerDirectory' or 'Normal' })
+        end
+      else
+        pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, {
+          virt_text = { { ic .. ' ', ichl } },
+          virt_text_pos = 'inline',
+          priority = 100,
+        })
+      end
       -- What saving does to it: new, a copy, moved or renamed.
       local state = st.states and st.states[line] or (p.id and '' or 'new')
       local group
@@ -107,6 +120,10 @@ function M.decorate(buf, st)
         group = 'GodaFilerCopy'
       elseif state == 'moved' then
         group = 'GodaFilerMoved'
+      elseif labeled and meta and line:sub(p.col + 1):gsub('%s+$', '') ~= (meta.label or '') then
+        group = 'GodaFilerMoved'
+      elseif labeled and meta and meta.mark and meta.mark.group and (meta.mark.text or '') == '' then
+        group = meta.mark.group
       elseif meta and meta.type == 'link' then
         group = 'GodaFilerLink'
       elseif meta and meta.exec then
@@ -117,9 +134,8 @@ function M.decorate(buf, st)
           end_col = #line, hl_group = group, priority = 90,
         })
       end
-      local eol = {}
       if meta and meta.mark and meta.mark.text and meta.mark.text ~= '' then
-        table.insert(eol, { meta.mark.text, meta.mark.group })
+        table.insert(eol, { (#eol > 0 and ' ' or '') .. meta.mark.text, meta.mark.group })
       end
       if meta and meta.target and meta.target ~= '' then
         table.insert(eol, { (#eol > 0 and ' ' or '') .. '→ ' .. meta.target, 'GodaFilerLinkTarget' })

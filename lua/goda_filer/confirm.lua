@@ -23,6 +23,8 @@ local labels = {
   create = { 'Create', 'GodaFilerOpCreate' },
   move = { 'Move', 'GodaFilerOpMove' },
   copy = { 'Copy', 'GodaFilerOpCopy' },
+  relabel = { 'Change', 'GodaFilerOpMove' },
+  remove = { 'Remove', 'GodaFilerOpDelete' },
   trash = { 'Trash', 'GodaFilerOpTrash' },
   delete = { 'Delete for good', 'GodaFilerOpDelete' },
 }
@@ -31,23 +33,40 @@ local function dirmark(op, p)
   return p .. (op.dir and '/' or '')
 end
 
-local function describe(op)
-  if op.kind == 'move' or op.kind == 'copy' then
-    return dirmark(op, op.src) .. ' → ' .. dirmark(op, op.dst)
-  elseif op.kind == 'create' then
-    return dirmark(op, op.dst)
+-- The label of an op: a delete that the backend says is not a plain one
+-- (it gives a note) is a "Remove".
+local function label_of(op)
+  if op.kind == 'delete' and (op.note or '') ~= '' then
+    return labels.remove
   end
-  return dirmark(op, op.src)
+  return labels[op.kind]
+end
+
+local function describe(op)
+  local text
+  if op.kind == 'move' or op.kind == 'copy' then
+    text = dirmark(op, op.src) .. ' → ' .. dirmark(op, op.dst)
+  elseif op.kind == 'create' then
+    text = dirmark(op, op.dst)
+  elseif op.kind == 'relabel' then
+    text = dirmark(op, op.src) .. '  ' .. (op.from or '') .. ' → ' .. (op.to or '')
+  else
+    text = dirmark(op, op.src)
+  end
+  if (op.note or '') ~= '' then
+    text = text .. '  (' .. op.note .. ')'
+  end
+  return text
 end
 
 local function lines_of(ops, with_status)
   local width = 0
   for _, op in ipairs(ops) do
-    width = math.max(width, vim.fn.strdisplaywidth(labels[op.kind][1]))
+    width = math.max(width, vim.fn.strdisplaywidth(label_of(op)[1]))
   end
   local lines, marks = {}, {}
   for i, op in ipairs(ops) do
-    local label = labels[op.kind]
+    local label = label_of(op)
     local text = label[1] .. string.rep(' ', width - vim.fn.strdisplaywidth(label[1]) + 2) .. describe(op)
     local group = label[2]
     if with_status then

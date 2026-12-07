@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/gw31415/goda-filer.vim/backend"
 )
 
 // pline is a line of a buffer being saved.
@@ -22,6 +24,11 @@ type pline struct {
 
 	kind  kind
 	final string // the path it ends at (in view.Key)
+
+	// A line of a labeled view: its name is that of its entry, and label
+	// is the text after its ID.
+	labeled bool
+	label   string
 }
 
 type kind int
@@ -131,6 +138,37 @@ func (s *Session) parseBuffer(v *View, lines []string, ps *problems) []*pline {
 		}
 		if pl.parent != nil && pl.parent.bad {
 			pl.bad = true
+		}
+		out = append(out, pl)
+	}
+	return out
+}
+
+// parseLabeled parses the lines of a labeled view: each is an entry of the
+// view, in place, with its label. Lines are not added, copied or moved
+// there: a line without an ID, or a second line of an ID, is a problem.
+func (s *Session) parseLabeled(v *View, lines []string, ps *problems) []*pline {
+	var out []*pline
+	seen := map[int]bool{}
+	for i, text := range lines {
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		indent, id, _, _, col, endCol := parseLine(text)
+		label := strings.TrimRight(text[col:], "\r \t")
+		pl := &pline{buf: v.Buf, view: v, lnum: i + 1, id: id, indent: indent, col: col, endCol: endCol, labeled: true, label: label}
+		n, ok := s.nodes[id]
+		switch {
+		case id == 0:
+			ps.at(pl, "labeled-new", "lines cannot be added here: edit the labels, or delete lines")
+		case !ok || n.Key != v.Key:
+			ps.at(pl, "unknown-entry", fmt.Sprintf("unknown entry /%d: undo the change", id))
+			pl.id = 0
+		case seen[id]:
+			ps.at(pl, "labeled-copy", "lines cannot be copied here: delete this one")
+		default:
+			seen[id] = true
+			pl.name, pl.dir, pl.final = backend.Base(n.Path), n.isDir(), n.Path
 		}
 		out = append(out, pl)
 	}

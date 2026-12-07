@@ -35,6 +35,8 @@ type Node struct {
 	Type backend.Type
 	// LinkDir: a symbolic link to a directory (expandable).
 	LinkDir bool
+	// Label: of a backend.Labeler, as last read.
+	Label string
 }
 
 func (n *Node) isDir() bool { return n.Type == backend.Dir || n.LinkDir }
@@ -49,6 +51,10 @@ type View struct {
 	Root       int // the node of the root directory
 	ShowHidden bool
 	Expanded   map[int]bool // directories shown open
+	// Labeled: the backend is a backend.Labeler, whose labels are not the
+	// names. Its directories are shown open when first seen.
+	Labeled bool
+	seen    map[int]bool
 }
 
 // State is how a buffer is shown.
@@ -270,6 +276,9 @@ func (s *Session) Open(ctx context.Context, buf int, spec string) (*View, error)
 	s.backends[r.Key] = r.B
 	root := s.node(r.Key, r.Dir, backend.Dir, e.LinkDir)
 	v := &View{Buf: buf, Spec: spec, Key: r.Key, Root: root.ID, Expanded: map[int]bool{}}
+	if _, ok := r.B.(backend.Labeler); ok {
+		v.Labeled, v.seen = true, map[int]bool{}
+	}
 	s.views[buf] = v
 	return v, nil
 }
@@ -301,6 +310,7 @@ type Line struct {
 	Expanded bool         `json:"expanded,omitempty"`
 	Exec     bool         `json:"exec,omitempty"`
 	Mark     plugins.Mark `json:"mark"`
+	Label    string       `json:"label,omitempty"`
 }
 
 // LineText is the text of a line of an entry.
@@ -310,6 +320,12 @@ func LineText(depth, id int, name string, dir bool) string {
 		t += "/"
 	}
 	return t
+}
+
+// LabelText is the text of a line of an entry of a labeled view: its
+// label (of a backend.Labeler), the name not in it.
+func LabelText(depth, id int, label string) string {
+	return strings.Repeat("  ", depth) + fmt.Sprintf("/%d ", id) + label
 }
 
 func sortEntries(es []backend.Entry) {
@@ -376,8 +392,17 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 			continue
 		}
 		n := s.node(key, backend.Join(p, e.Name), e.Type, e.LinkDir)
+		n.Label = e.Label
+		text := LineText(depth, n.ID, e.Name, n.isDir())
+		if v.Labeled {
+			text = LabelText(depth, n.ID, e.Label)
+			if n.isDir() && !v.seen[n.ID] {
+				v.seen[n.ID] = true
+				v.Expanded[n.ID] = true
+			}
+		}
 		l := Line{
-			Text: LineText(depth, n.ID, e.Name, n.isDir()), ID: n.ID, Depth: depth,
+			Text: text, ID: n.ID, Depth: depth, Label: e.Label,
 			Name: e.Name, Type: e.Type.String(), LinkDir: e.LinkDir, Target: e.Target,
 			Exec: e.Type == backend.File && e.Mode&0o111 != 0, Mark: marks[e.Name],
 		}
@@ -486,6 +511,7 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 		"name":      s.display(n.Key, n.Path),
 		"backend":   b.Info().Name,
 		"read_only": b.Info().ReadOnly,
+		"labeled":   v.Labeled,
 	}
 	if n.Path != "" {
 		info["parent"] = s.display(n.Key, backend.Parent(n.Path))
