@@ -6,9 +6,9 @@ core はファイラの編集・計画・実行と描画だけを持ち、ロー
 
 | 側 | 能力 | 聞き方 | 既定で入るもの |
 |---|---|---|---|
-| Go | バックエンド（root を開く） | spec のドメインで選ぶ | local・rclone |
+| Go | バックエンド（root を開く） | spec のドメインで選ぶ | local・rclone・git |
 | Go | ゴミ箱（削除をゴミ箱へ） | 並べた順に聞き、最初に引き受けたもの。どれも引き受けなければ完全に削除 | trash |
-| Go | 印（項目の印） | 並べた全部。同じ項目は先に並べたもの | git |
+| Go | 印（項目の印） | 並べた全部。同じ項目は先に並べたもの | git・gitstatus |
 | Lua | `icon`（項目のアイコン） | `order` の小さい順に聞き、最初に返したもの。どれも返さなければ ▸・▾ と空白 | （無し。下の例） |
 
 ## Go のプラグイン
@@ -39,6 +39,7 @@ func main() {
 | `rclonefs.Opener()` | `plugins/rclonefs` | rclone のリモート（`remote:path`・`:backend,opt=val:path`）。開けるリモートの種類は `main.go` が import する rclone のバックエンド |
 | `trash.New()` | `plugins/trash` | ローカルのファイルの削除をゴミ箱へ（macOS は `~/.Trash`、ほかは freedesktop.org のゴミ箱） |
 | `git.New()` | `plugins/git` | ローカルの Git の作業ツリーで、名前の後ろに状態（M・A・?・! など）を出す |
+| `gitstatus.Opener()`・`gitstatus.Marker()` | `plugins/gitstatus` | Git の変更の一覧（staged・unstaged・untracked）を開き、移動でステージする・外す（[詳しい説明](gitstatus.md)） |
 | `lsp.Reporter(addr)` | `plugins/lsp` | 保存できない編集を、診断だけの言語サーバーで出す（`unix:PATH`・`tcp:HOST:PORT`。[詳しい説明](details.md#lsp-で出す)） |
 
 バックエンドを書くときは `backend.Opener` を実装する。`OpenRoot(ctx, path)` はドメインより後ろのパスを受け取り、`backend.Root{B, Key, Dir}` を返す。`Key` は spec のうち `Dir` より前の部分（local なら `/`、rclone なら `gdrive:`）で、バッファの名前は `ドメイン:` + `Key` + `Dir` になる。開けないパスにはエラーを返す。
