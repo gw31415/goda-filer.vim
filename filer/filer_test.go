@@ -387,6 +387,39 @@ func TestTwoBuffersMove(t *testing.T) {
 	eq(t, list(t, dir), []string{"A/", "B/", "B/f"})
 }
 
+// A line put in a saved buffer from one that is not saved is a copy: the
+// entry is still in the other buffer.
+func TestTwoBuffersCopyFromUnsaved(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "A/f", "A/d/g", "B/")
+	s := newSession()
+	a := open(t, s, 1, filepath.Join(dir, "A"))
+	b := open(t, s, 2, filepath.Join(dir, "B"))
+	b.add(a.lines[a.find("f")])
+	b.add(a.lines[a.find("d/")])
+	r := save(t, s, b)
+	for _, op := range r.Ops {
+		if op.Kind != "copy" {
+			t.Fatalf("ops %+v", r.Ops)
+		}
+	}
+	eq(t, list(t, dir), []string{"A/", "A/d/", "A/d/g", "A/f", "B/", "B/d/", "B/d/g", "B/f"})
+}
+
+// Shown in a saved buffer of the same root, a line put elsewhere is a move.
+func TestTwoBuffersSameRootMove(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "f", "d/")
+	s := newSession()
+	a := open(t, s, 1, dir)
+	b := open(t, s, 2, filepath.Join(dir, "d"))
+	line := a.lines[a.find("f")]
+	a.del("f")
+	b.add(line)
+	save(t, s, a, b)
+	eq(t, list(t, dir), []string{"d/", "d/f"})
+}
+
 func TestTwoBuffersConflict(t *testing.T) {
 	dir := t.TempDir()
 	tree(t, dir, "f")

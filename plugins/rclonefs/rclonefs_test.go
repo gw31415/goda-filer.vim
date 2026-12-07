@@ -112,7 +112,7 @@ func TestMoveAcrossBackends(t *testing.T) {
 	if _, err := s.Render(ctx, 2, filer.State{Hidden: true}); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.Plan(ctx, []filer.Edit{{Buf: 1, Lines: nil}, {Buf: 2, Lines: []string{l1[0].Text, "new/x.txt"}}})
+	p, err := s.Plan(ctx, []filer.Edit{{Buf: 1, Lines: nil, Visible: []int{l1[0].ID}}, {Buf: 2, Lines: []string{l1[0].Text, "new/x.txt"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

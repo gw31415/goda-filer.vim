@@ -85,7 +85,13 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		p.lines = append(p.lines, pls...)
 	}
 
-	ident := s.identities(p.lines)
+	shown := map[int]bool{}
+	for _, vis := range visible {
+		for id := range vis {
+			shown[id] = true
+		}
+	}
+	ident := s.identities(p.lines, shown)
 	real := func(pl *pline) bool {
 		if pl.id == 0 {
 			return false
@@ -277,7 +283,11 @@ func (s *Session) carried(pl *pline) bool {
 // entry itself, else, an ID with none, its first line that is not carried.
 // Shallow entries are decided first, so that a moved directory takes what
 // is under it.
-func (s *Session) identities(lines []*pline) map[int]*pline {
+//
+// A line away from the entry's place can be the entry (a move) only when a
+// saved buffer showed the entry (shown): else the entry is still where it
+// was, in a buffer that is not saved or in none, and the line is a copy.
+func (s *Session) identities(lines []*pline, shown map[int]bool) map[int]*pline {
 	ident := map[int]*pline{}
 	real := func(pl *pline) bool {
 		if pl == nil {
@@ -300,7 +310,7 @@ func (s *Session) identities(lines []*pline) map[int]*pline {
 		var best *pline
 		bestDepth := 0
 		for _, pl := range lines {
-			if pl.id == 0 || ident[pl.id] != nil || s.carried(pl) {
+			if pl.id == 0 || ident[pl.id] != nil || s.carried(pl) || !shown[pl.id] {
 				continue
 			}
 			d := strings.Count(s.nodes[pl.id].Path, "/")
