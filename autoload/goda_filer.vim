@@ -35,5 +35,9 @@ function! goda_filer#problems(...) abort
     return luaeval("require('goda_filer').problems(_A)", a:1)
   endif
   " (A dict has string keys.)
-  return luaeval("vim.iter(require('goda_filer').problems()):fold(vim.empty_dict(), function(d, b, l) d[tostring(b)] = l return d end)")
+  let all = {}
+  for [buf, list] in luaeval("vim.tbl_map(function(b) return {b, require('goda_filer').problems(b)} end, vim.tbl_keys(require('goda_filer').problems()))")
+    let all[buf] = list
+  endfor
+  return all
 endfunction
