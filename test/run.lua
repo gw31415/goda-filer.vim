@@ -842,6 +842,22 @@ run('a move inside the filer reads the same buffer; open() makes another', funct
   check('nothing wiped', vim.api.nvim_buf_is_valid(b1) and vim.api.nvim_buf_is_valid(b2), true)
 end)
 
+run('shown again after :bdelete, the IDs stay hidden', function()
+  local dir = tmp .. '/BD'
+  write(dir, { 'a.txt' })
+  local buf = filer.open('local:' .. dir)
+  vim.cmd('enew')
+  vim.cmd('bdelete ' .. buf)
+  check('unloaded', vim.api.nvim_buf_is_loaded(buf), false)
+  vim.cmd('buffer ' .. buf)
+  check('read again', shown(buf), { 'a.txt' })
+  check('filetype', vim.bo[buf].filetype, 'goda_filer')
+  check('conceal', vim.wo.conceallevel, 2)
+  vim.cmd('syntax on')
+  check('ID concealed', vim.fn.synconcealed(1, 1)[1], 1)
+  vim.cmd('syntax off')
+end)
+
 -- p or P of lines: they take the depth of where they land.
 local function put(buf, lnum, cmd, lines)
   changed(buf)

@@ -324,13 +324,21 @@ end
 -- below).
 local reopen
 
-local function setup_buffer(buf)
+-- The options of a filer buffer. :bdelete clears those that are not
+-- set when it is read again (filetype, so the syntax that hides the IDs).
+local function buffer_options(buf)
   vim.bo[buf].buftype = 'acwrite'
   vim.bo[buf].bufhidden = 'hide'
   vim.bo[buf].swapfile = false
   -- The IDs mean nothing in another session.
   vim.bo[buf].undofile = false
-  vim.bo[buf].filetype = 'goda_filer'
+  if vim.bo[buf].filetype ~= 'goda_filer' then
+    vim.bo[buf].filetype = 'goda_filer'
+  end
+end
+
+local function setup_buffer(buf)
+  buffer_options(buf)
   local group = vim.api.nvim_create_augroup('goda_filer_buf_' .. buf, { clear = true })
   -- :edit reads the disk again, unless there are edits; :edit! drops them.
   vim.api.nvim_create_autocmd('BufReadCmd', {
@@ -339,6 +347,7 @@ local function setup_buffer(buf)
       -- Read again after :bdelete: the text and its edits are gone.
       if M.bufs[buf].unloaded then
         M.bufs[buf].unloaded = nil
+        buffer_options(buf)
         reload(buf)
         return recolor_later()
       end
