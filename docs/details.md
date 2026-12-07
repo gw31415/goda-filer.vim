@@ -36,8 +36,8 @@ spec は `ドメイン:パス` で、ドメインは省けない。
 | `local:/home/me`・`local:~/src` | ローカルのディレクトリ（絶対パスか `~` から） |
 | `rclone:gdrive:docs`・`rclone::sftp,host=example.com:/srv` | rclone のリモート（`rclone:` の後ろは rclone のパスの書き方） |
 
-ドメインの名前は、設定の `main.go` がバックエンドを登録するときに付ける（下の「ドメインとバックエンドを選ぶ」）。
-登録されていないドメインやドメインの無い spec はエラーになり、何も開かない。
+ドメインの名前は、設定の `main.go` がバックエンドを並べるときに付ける（下の「ドメインとバックエンドを選ぶ」）。
+設定に無いドメインやドメインの無い spec はエラーになり、何も開かない。
 バッファの名前は `goda-filer://` に spec を正規化したもの（`~` を展開し、`.` や末尾の `/` を取ったもの）を付けたものになる。
 
 `opts` の `new` を真にすると、開いていても新しいバッファで開く（`call goda_filer#open('local:~/src', #{new: v:true})`）。
@@ -100,21 +100,24 @@ vim.api.nvim_create_autocmd('BufReadCmd', {
 
 ## ドメインとバックエンドを選ぶ
 
-既定の `config/main.go` は、ドメイン `local` と `rclone` を登録し、ゴミ箱と Git の印を入れる。`config/` が取り込む rclone のバックエンドは alias・crypt・drive・local・s3・sftp・webdav。
+既定の `config/main.go` は、ドメイン `local` と `rclone` を並べ、ゴミ箱と Git の印を入れる。`config/` が取り込む rclone のバックエンドは alias・crypt・drive・local・s3・sftp・webdav。
 
 ```go
 func main() {
-	plugins.RegisterBackend("local", local.Opener())
-	plugins.RegisterBackend("rclone", rclonefs.Opener())
-	plugins.RegisterTrash(trash.New())
-	plugins.RegisterMarker(git.New())
-	host.Main(godafiler.Plugin(godafiler.Options{}))
+	host.Main(godafiler.Plugin(godafiler.Options{
+		Backends: map[string]backend.Opener{
+			"local":  local.Opener(),    // spec の local:/home/me
+			"rclone": rclonefs.Opener(), // spec の rclone:drive:photos
+		},
+		Trashes: []plugins.Trash{trash.New()},
+		Markers: []plugins.Marker{git.New()},
+	}))
 }
 ```
 
 ドメインの名前、使う rclone のバックエンド、ゴミ箱や Git の印の有無を変えたいときは、`config/` を
 `stdpath('config')/goda-filer`（または `g:goda_filer#config_dir`）にコピーして `main.go` を書き換える。
-たとえば `RegisterBackend("gd", ...)` にすれば spec は `gd:gdrive:docs` になり、`RegisterTrash` を消せば削除は完全な削除になる。
+たとえば `"gd": rclonefs.Opener()` にすれば spec は `gd:gdrive:docs` になり、`Trashes` を消せば削除は完全な削除になる。
 自分で書いたバックエンドを足すのも同じ（[プラグイン](plugins.md)）。
 コピーした `go.mod` の `replace` は、このプラグインのディレクトリを指すように直す
 （プラグインはまだリリースしていないので、モジュールを取りに行けない）。

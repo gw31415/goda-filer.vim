@@ -25,8 +25,8 @@ func New() *FS { return &FS{} }
 
 var shared = New()
 
-// Opener opens absolute paths, "~" and "~/..." (register it as
-// plugins.RegisterBackend("local", local.Opener()) for "local:/home/me").
+// Opener opens absolute paths, "~" and "~/..." (give it as the
+// backend "local" in godafiler.Options for "local:/home/me").
 // One backend serves every local root.
 func Opener() backend.Opener {
 	return backend.OpenerFunc(func(ctx context.Context, path string) (backend.Root, error) {

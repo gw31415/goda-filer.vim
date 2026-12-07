@@ -13,7 +13,6 @@ import (
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/filer"
-	"github.com/gw31415/goda-filer.vim/plugins"
 	"github.com/gw31415/goda-filer.vim/plugins/local"
 	"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 )
@@ -97,9 +96,9 @@ func TestMoveAcrossBackends(t *testing.T) {
 	if err := r.B.Mkdir(ctx, "box"); err != nil {
 		t.Fatal(err)
 	}
-	s := filer.NewSession(filer.Options{Plugins: plugins.Registry{Backends: []plugins.Backend{
-		{Name: "local", Opener: local.Opener()}, {Name: "rclone", Opener: rclonefs.Opener()},
-	}}})
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"local": local.Opener(), "rclone": rclonefs.Opener(),
+	}})
 	if _, err := s.Open(ctx, 1, "local:"+dir); err != nil {
 		t.Fatal(err)
 	}

@@ -89,7 +89,7 @@ type buf struct {
 }
 
 func newSession() *filer.Session {
-	return filer.NewSession(filer.Options{Plugins: plugins.Registry{Backends: []plugins.Backend{{Name: "local", Opener: local.Opener()}}}})
+	return filer.NewSession(filer.Options{Backends: map[string]backend.Opener{"local": local.Opener()}})
 }
 
 func open(t *testing.T, s *filer.Session, n int, dir string) *buf {
@@ -458,10 +458,10 @@ func plan(t *testing.T, s *filer.Session, bufs ...*buf) []string {
 // a delete there goes to it: the tests delete only their own files.
 func trashSession(t *testing.T) *filer.Session {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	return filer.NewSession(filer.Options{Plugins: plugins.Registry{
-		Backends: []plugins.Backend{{Name: "local", Opener: local.Opener()}},
+	return filer.NewSession(filer.Options{
+		Backends: map[string]backend.Opener{"local": local.Opener()},
 		Trashes:  []plugins.Trash{trash.New()},
-	}})
+	})
 }
 
 // A delete goes to the trash of the first trash plugin that takes it, and
@@ -489,10 +489,10 @@ func TestTrashPlugin(t *testing.T) {
 		TakesFunc: func(backend.Backend, string) bool { return false },
 		TrashFunc: func(context.Context, backend.Backend, string) error { return nil },
 	}
-	s = filer.NewSession(filer.Options{Plugins: plugins.Registry{
-		Backends: []plugins.Backend{{Name: "local", Opener: local.Opener()}},
+	s = filer.NewSession(filer.Options{
+		Backends: map[string]backend.Opener{"local": local.Opener()},
 		Trashes:  []plugins.Trash{none},
-	}})
+	})
 	b = open(t, s, 1, dir)
 	b.del("b")
 	eq(t, plan(t, s, b), []string{"delete b>"})
@@ -573,5 +573,20 @@ func TestSpecNamesBackend(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	if got, _ := s.Resolve(ctx, "local:~"); got != "local:"+filepath.ToSlash(home) {
 		t.Fatal(got)
+	}
+}
+
+// A bad domain in the options is reported by every open.
+func TestBadDomain(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"", "A", "1a", "a:b", "a b"} {
+		s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{"local": local.Opener(), d: local.Opener()}})
+		if _, err := s.Open(ctx, 1, "local:"+dir); err == nil || !strings.Contains(err.Error(), "bad domain") {
+			t.Fatalf("domain %q: %v", d, err)
+		}
+	}
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{"local": local.Opener(), "none": nil}})
+	if _, err := s.Open(ctx, 1, "local:"+dir); err == nil {
+		t.Fatal("a domain without a backend opened")
 	}
 }

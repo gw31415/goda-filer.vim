@@ -7,27 +7,30 @@ core はファイラの編集・計画・実行と描画だけを持ち、ロー
 | 側 | 能力 | 聞き方 | 既定で入るもの |
 |---|---|---|---|
 | Go | バックエンド（root を開く） | spec のドメインで選ぶ | local・rclone |
-| Go | ゴミ箱（削除をゴミ箱へ） | 登録した順に聞き、最初に引き受けたもの。どれも引き受けなければ完全に削除 | trash |
-| Go | 印（項目の印） | 登録した全部。同じ項目は先に登録したもの | git |
+| Go | ゴミ箱（削除をゴミ箱へ） | 並べた順に聞き、最初に引き受けたもの。どれも引き受けなければ完全に削除 | trash |
+| Go | 印（項目の印） | 並べた全部。同じ項目は先に並べたもの | git |
 | Lua | `icon`（項目のアイコン） | `order` の小さい順に聞き、最初に返したもの。どれも返さなければ ▸・▾ と空白 | （無し。下の例） |
 
 ## Go のプラグイン
 
-Go のプラグインは登録する関数を持つだけで、自分では登録しない。設定のモジュールの `main.go` が、役割ごとの関数で登録する。
+Go のプラグインは値を作る関数を持つだけで、自分では入らない。設定のモジュールの `main.go` が、`godafiler.Options` に役割ごとに並べる。
 
 ```go
 func main() {
-	plugins.RegisterBackend("local", local.Opener())     // spec の local:/home/me
-	plugins.RegisterBackend("rclone", rclonefs.Opener()) // spec の rclone:drive:photos
-	plugins.RegisterTrash(trash.New())
-	plugins.RegisterMarker(git.New())
-	host.Main(godafiler.Plugin(godafiler.Options{}))
+	host.Main(godafiler.Plugin(godafiler.Options{
+		Backends: map[string]backend.Opener{
+			"local":  local.Opener(),    // spec の local:/home/me
+			"rclone": rclonefs.Opener(), // spec の rclone:drive:photos
+		},
+		Trashes: []plugins.Trash{trash.New()},
+		Markers: []plugins.Marker{git.New()},
+	}))
 }
 ```
 
-- `RegisterBackend(domain, opener)`: バックエンドをドメインの名前で登録する。spec の `ドメイン:` より後ろが `opener` に渡る。名前は英小文字で始まり、英小文字・数字・`-`・`_` だけを使う。同じ名前を 2 回登録すると panic する。
-- `RegisterTrash(t)`: ゴミ箱を登録する。名前は要らない。
-- `RegisterMarker(m)`: 印を登録する。名前は要らない。
+- `Backends`: バックエンドをドメインの名前ごとに書く。spec の `ドメイン:` より後ろがそのバックエンドに渡る。名前は英小文字で始まり、英小文字・数字・`-`・`_` だけを使う。名前が正しくなければ、どの spec を開いてもそのことがエラーで出る。
+- `Trashes`: ゴミ箱を並べる。名前は要らない。
+- `Markers`: 印を並べる。名前は要らない。
 
 | 関数 | 場所 | 何をするか |
 |---|---|---|

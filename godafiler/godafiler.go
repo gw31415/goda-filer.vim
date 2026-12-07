@@ -7,6 +7,7 @@ import (
 
 	"github.com/Shougo/goda.vim/sdk"
 
+	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/filer"
 	"github.com/gw31415/goda-filer.vim/plugins"
 )
@@ -14,11 +15,15 @@ import (
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
 const ScriptVersion = 2
 
-// Options of the plugin.
+// Options of the plugin: the Go plugins, declared by the configuration
+// module (config/main.go).
 type Options struct {
-	// Plugins: nil for what the configuration module registered
-	// (plugins.Registered).
-	Plugins *plugins.Registry
+	// Backends open the specs "domain:path", by domain ("local", "rclone").
+	Backends map[string]backend.Opener
+	// Trashes: a delete goes to the first that takes it, else it is for good.
+	Trashes []plugins.Trash
+	// Markers mark the entries; for an entry two mark, the first wins.
+	Markers []plugins.Marker
 }
 
 type plugin struct {
@@ -27,11 +32,11 @@ type plugin struct {
 
 // Plugin is the plugin "filer".
 func Plugin(opts Options) sdk.Plugin {
-	ps := plugins.Registered()
-	if opts.Plugins != nil {
-		ps = *opts.Plugins
-	}
-	return &plugin{s: filer.NewSession(filer.Options{Plugins: ps})}
+	return &plugin{s: filer.NewSession(filer.Options{
+		Backends: opts.Backends,
+		Trashes:  opts.Trashes,
+		Markers:  opts.Markers,
+	})}
 }
 
 func (*plugin) Name() string       { return "filer" }

@@ -22,7 +22,7 @@ import (
 	"github.com/gw31415/goda-filer.vim/plugins/local"
 )
 
-// New returns the trash: register it with plugins.RegisterTrash(trash.New()).
+// New returns the trash: list it in godafiler.Options.Trashes.
 func New() plugins.Trash {
 	return plugins.TrashFunc{TakesFunc: takes, TrashFunc: trashEntry}
 }

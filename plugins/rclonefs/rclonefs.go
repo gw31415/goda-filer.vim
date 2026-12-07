@@ -33,7 +33,7 @@ var (
 )
 
 // Opener opens rclone paths: "remote:path", ":backend,opt=val:path"
-// (register it as plugins.RegisterBackend("rclone", rclonefs.Opener()) for
+// (give it as the backend "rclone" in godafiler.Options for
 // "rclone:drive:photos"). The rclone backends that it can open are the ones
 // the configuration module imports. The config file is the one of the
 // rclone command (RCLONE_CONFIG, or the default place).

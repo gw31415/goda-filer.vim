@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -66,15 +67,44 @@ func (v *View) set(st State) {
 
 // Options of a Session.
 type Options struct {
-	// Plugins: what opens the roots, takes deletes to a trash and marks the
-	// entries (package plugins).
-	Plugins plugins.Registry
+	// Backends open the specs "domain:path", by domain. A domain is lower
+	// case letters, digits, "-" and "_", from a letter.
+	Backends map[string]backend.Opener
+	// Trashes: a delete goes to the first that takes it, else it is for good.
+	Trashes []plugins.Trash
+	// Markers mark the entries; for an entry two mark, the first wins.
+	Markers []plugins.Marker
+}
+
+var domainRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
+// check is the first mistake in the options, for every open to report.
+func (o Options) check() error {
+	for _, d := range o.domainNames() {
+		if !domainRe.MatchString(d) {
+			return fmt.Errorf("bad domain %q: lower case letters, digits, - and _, from a letter", d)
+		}
+		if o.Backends[d] == nil {
+			return fmt.Errorf("domain %q has no backend", d)
+		}
+	}
+	return nil
+}
+
+func (o Options) domainNames() []string {
+	names := make([]string, 0, len(o.Backends))
+	for d := range o.Backends {
+		names = append(names, d)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Session holds the nodes and the views of one editor.
 type Session struct {
 	mu       sync.Mutex
 	opts     Options
+	optsErr  error
 	backends map[string]backend.Backend
 	nodes    map[int]*Node
 	byPath   map[string]int // key + "\x00" + path
@@ -88,6 +118,7 @@ type Session struct {
 func NewSession(opts Options) *Session {
 	return &Session{
 		opts:     opts,
+		optsErr:  opts.check(),
 		backends: map[string]backend.Backend{},
 		nodes:    map[int]*Node{},
 		byPath:   map[string]int{},
@@ -163,14 +194,16 @@ func (s *Session) parentID(n *Node) int {
 	return 0
 }
 
-// openRoot opens a spec "domain:path" with the backend registered as
-// domain. The key of the root is "domain:" and the key the backend gives.
+// openRoot opens a spec "domain:path" with the backend of domain. The key of the root is "domain:" and the key the backend gives.
 func (s *Session) openRoot(ctx context.Context, spec string) (backend.Root, error) {
+	if s.optsErr != nil {
+		return backend.Root{}, fmt.Errorf("goda-filer options: %w", s.optsErr)
+	}
 	domain, path, ok := strings.Cut(spec, ":")
 	if !ok || domain == "" {
 		return backend.Root{}, fmt.Errorf("%q has no backend: write it as backend:path (%s)", spec, s.domains())
 	}
-	o, ok := s.opts.Plugins.Backend(domain)
+	o, ok := s.opts.Backends[domain]
 	if !ok {
 		return backend.Root{}, fmt.Errorf("%q: no backend %q (%s)", spec, domain, s.domains())
 	}
@@ -182,16 +215,12 @@ func (s *Session) openRoot(ctx context.Context, spec string) (backend.Root, erro
 	return r, nil
 }
 
-// domains lists the registered backends, for an error.
+// domains lists the domains, for an error.
 func (s *Session) domains() string {
-	if len(s.opts.Plugins.Backends) == 0 {
-		return "none is registered"
+	if len(s.opts.Backends) == 0 {
+		return "none is given"
 	}
-	names := make([]string, len(s.opts.Plugins.Backends))
-	for i, b := range s.opts.Plugins.Backends {
-		names[i] = b.Name
-	}
-	return "registered: " + strings.Join(names, ", ")
+	return "given: " + strings.Join(s.opts.domainNames(), ", ")
 }
 
 // Resolve is the spec of the root that spec opens, written the one way
@@ -289,7 +318,7 @@ func sortEntries(es []backend.Entry) {
 func (s *Session) marks(ctx context.Context, b backend.Backend, dir string, es []backend.Entry) map[string]plugins.Mark {
 	var names []string
 	var out map[string]plugins.Mark
-	for _, mk := range s.opts.Plugins.Markers {
+	for _, mk := range s.opts.Markers {
 		if names == nil {
 			names = make([]string, len(es))
 			for i, e := range es {

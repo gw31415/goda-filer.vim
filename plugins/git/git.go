@@ -14,7 +14,7 @@ import (
 	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
-// New returns the marker: register it with plugins.RegisterMarker(git.New()).
+// New returns the marker: list it in godafiler.Options.Markers.
 func New() plugins.Marker { return plugins.MarkerFunc(marks) }
 
 func marks(ctx context.Context, b backend.Backend, dir string, names []string) (map[string]plugins.Mark, error) {

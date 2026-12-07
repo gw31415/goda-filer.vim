@@ -207,7 +207,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			return nil, err
 		}
 		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), Dir: n.isDir(), node: n}
-		for _, t := range s.opts.Plugins.Trashes {
+		for _, t := range s.opts.Trashes {
 			if t.Takes(s.backends[n.Key], n.Path) {
 				op.Kind, op.trash = "trash", t
 				break
