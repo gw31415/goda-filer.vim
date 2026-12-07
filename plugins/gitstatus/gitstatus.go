@@ -434,6 +434,8 @@ func letters(it item, old, new string) (change, error) {
 		case ny == oy:
 		case ny == '.':
 			c.discard = true
+		case !c.unstage && oy == '.':
+			return c, fmt.Errorf("no change in the work tree: the second letter stays .")
 		case !c.unstage:
 			// (Unstaging may show a work tree letter: M. → .M.)
 			return c, fmt.Errorf("the work tree letter is %c: . discards the change", oy)
