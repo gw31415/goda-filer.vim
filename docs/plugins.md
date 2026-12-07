@@ -39,10 +39,12 @@ func main() {
 | `rclonefs.Opener()` | `plugins/rclonefs` | rclone のリモート（`remote:path`・`:backend,opt=val:path`）。開けるリモートの種類は `main.go` が import する rclone のバックエンド |
 | `trash.New()` | `plugins/trash` | ローカルのファイルの削除をゴミ箱へ（macOS は `~/.Trash`、ほかは freedesktop.org のゴミ箱） |
 | `git.New()` | `plugins/git` | ローカルの Git の作業ツリーで、名前の後ろに状態（M・A・?・! など）を出す |
-| `gitstatus.Opener()`・`gitstatus.Marker()` | `plugins/gitstatus` | Git の変更の一覧（staged・unstaged・untracked）を開き、移動でステージする・外す（[詳しい説明](gitstatus.md)） |
+| `gitstatus.Opener()`・`gitstatus.Marker()` | `plugins/gitstatus` | Git の変更の一覧を開く。行の文字は状態の2文字（`M.`・`.M`・`??` など）で、書き換えるとステージする・外す・変更を捨てる（[詳しい説明](gitstatus.md)） |
 | `lsp.Reporter(addr)` | `plugins/lsp` | 保存できない編集を、診断だけの言語サーバーで出す（`unix:PATH`・`tcp:HOST:PORT`。[詳しい説明](details.md#lsp-で出す)） |
 
 バックエンドを書くときは `backend.Opener` を実装する。`OpenRoot(ctx, path)` はドメインより後ろのパスを受け取り、`backend.Root{B, Key, Dir}` を返す。`Key` は spec のうち `Dir` より前の部分（local なら `/`、rclone なら `gdrive:`）で、バッファの名前は `ドメイン:` + `Key` + `Dir` になる。開けないパスにはエラーを返す。
+
+行の文字は項目のラベルで、ふつうはラベルが名前になる（書き換えると名前の変更）。バックエンドが `backend.Labeler` を実装すると、項目は名前とは別のラベル（`Entry.Label`）を持ち、行の文字はそのラベルになって、書き換えの保存は `Relabel` になる。名前は行の後ろに飾りの文字で出る。そのバッファでは行を足す・移す・複製することはできず、行を消すと `Remove` になる。`gitstatus` がその例。
 
 ## Lua のプラグイン
 

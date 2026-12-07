@@ -3,29 +3,33 @@
 // so that the filer edits the index the way it edits files.
 //
 // Register it as a domain in godafiler.Options.Backends ("git" below), and
-// open the spec "git:/path/to/repo" (or "git:~/src/proj"). The root lists
-// the groups, each a tree of the changed paths only:
+// open the spec "git:/path/to/repo" (or "git:~/src/proj"). The buffer is
+// the tree of the changed files, one line each. The label of a file (the
+// text of its line) is its status, the two letters of `git status --short`
+// with "." for none: the index, then the work tree. The name is shown
+// beside it, not text (the backend is a backend.Labeler).
 //
-//	staged/     changes in the index (git diff --cached)
-//	unstaged/   changes in the work tree (git diff)
-//	untracked/  files Git does not know
-//	unmerged/   conflicts (only while there are some)
+//	M.  a.txt      changed, staged
+//	.M  b.txt      changed, not staged
+//	??  c.txt      untracked
 //
-// An edit of the buffer becomes a Git command when it is saved:
+// Saving an edit of the letters runs Git; lines never move:
 //
-//	move unstaged/x, untracked/x or unmerged/x to staged/x   git add (stage, mark resolved)
-//	move staged/x to unstaged/x or untracked/x               git restore --staged (unstage)
-//	delete staged/x                                          git restore --staged (unstage)
-//	delete unstaged/x                                        git restore --worktree (discard the change)
-//	delete untracked/x                                       remove the file (to the trash, if one takes it)
+//	the index letter from . to a letter (.M → M., ?? → A.)   git add (stage)
+//	the index letter from a letter to . (M. → .M, A. → ??)   git restore --staged (unstage)
+//	the work tree letter to . (.M → .., MM → M.)             git restore --worktree (discard)
+//	a deleted line                                           back to HEAD (git restore
+//	                                                         --source=HEAD); an untracked
+//	                                                         file is deleted (to the trash)
 //
-// A move keeps the path: only the group changes. Any other edit (a rename,
-// a copy, a new file) is refused. Directories move and delete with what is
-// in them. A file in the work tree has its local path, so the editor opens
-// the file itself; a deleted file is read from the index or HEAD.
+// A conflict is marked resolved with an index letter (UU → M.). A discard
+// and a delete cannot be undone, so the filer always asks first; a stage
+// or an unstage alone may be saved without asking (auto_confirm_simple).
+// A file in the work tree has its local path, so the editor opens the file
+// itself; a deleted one is read from the index or HEAD.
 //
-// Marker marks the entries of this backend with their status letters; list
-// it in godafiler.Options.Markers.
+// Marker colours the letters of this backend by status; list it in
+// godafiler.Options.Markers before the marker of package git.
 package gitstatus
 
 import (
@@ -47,38 +51,19 @@ import (
 	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
-// The groups, in the order of the root.
-const (
-	Staged    = "staged"
-	Unstaged  = "unstaged"
-	Untracked = "untracked"
-	Unmerged  = "unmerged"
-)
-
-var groups = []string{Staged, Unstaged, Untracked, Unmerged}
-
-func isGroup(s string) bool {
-	for _, g := range groups {
-		if s == g {
-			return true
-		}
-	}
-	return false
-}
-
 // ttl is how long a `git status` is reused: the filer asks for many
 // entries at once. A change made here forgets it at once.
 const ttl = 500 * time.Millisecond
 
 // Opener opens "/path/to/repo", "~/src/proj" (any directory in the work
-// tree: the root is its top), and the directories in it
-// ("/path/to/repo:staged/sub"). One backend serves every root of a work tree.
+// tree: the root is its top), and the directories of the list
+// ("/path/to/repo:sub"). One backend serves every root of a work tree.
 func Opener() backend.Opener {
 	return backend.OpenerFunc(func(ctx context.Context, p string) (backend.Root, error) {
 		repo, dir := p, ""
-		if i := strings.LastIndexByte(p, ':'); i >= 0 {
-			if rest := p[i+1:]; rest == "" || isGroup(strings.SplitN(rest, "/", 2)[0]) {
-				repo, dir = p[:i], rest
+		if full, err := expand(p); err != nil || !isDir(full) {
+			if i := strings.LastIndexByte(p, ':'); i >= 0 {
+				repo, dir = p[:i], p[i+1:]
 			}
 		}
 		full, err := expand(repo)
@@ -92,6 +77,11 @@ func Opener() backend.Opener {
 		top := filepath.Clean(strings.TrimSpace(string(out)))
 		return backend.Root{B: shared(top), Key: filepath.ToSlash(top) + ":", Dir: backend.Clean(dir)}, nil
 	})
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 func expand(p string) (string, error) {
@@ -128,24 +118,34 @@ func shared(top string) *Backend {
 type Backend struct {
 	Top string
 
-	mu      sync.Mutex
-	snap    *snapshot
-	at      time.Time
-	virtual map[string]bool // directories made by Mkdir, until the next change
+	mu   sync.Mutex
+	snap *snapshot
+	at   time.Time
 }
 
 // New returns the backend of the work tree whose top is top.
-func New(top string) *Backend { return &Backend{Top: top, virtual: map[string]bool{}} }
+func New(top string) *Backend { return &Backend{Top: top} }
 
 // item is one path of `git status`.
 type item struct {
 	path string // in the work tree
 	orig string // the source of a rename or a copy
-	x, y byte   // the index and the work tree status
+	x, y byte   // the index and the work tree status, '.' for none
 }
 
-// snapshot is a `git status` as trees: the files and the directories by
-// their backend path ("staged/sub/a.txt").
+func (it item) label() string { return string([]byte{it.x, it.y}) }
+
+func (it item) untracked() bool { return it.x == '?' }
+
+func (it item) conflict() bool {
+	return it.x == 'U' || it.y == 'U' || (it.x == 'A' && it.y == 'A') || (it.x == 'D' && it.y == 'D')
+}
+
+// inHead: the path is in HEAD (a restore to HEAD keeps the file).
+func (it item) inHead() bool { return it.x != 'A' && it.x != '?' && it.x != 'R' && it.x != 'C' }
+
+// snapshot is a `git status` as a tree: the files and the directories by
+// their path in the work tree.
 type snapshot struct {
 	files map[string]item
 	dirs  map[string]map[string]bool // dir -> names in it
@@ -182,87 +182,65 @@ func (b *Backend) status(ctx context.Context) (*snapshot, error) {
 		return nil, err
 	}
 	s := &snapshot{files: map[string]item{}, dirs: map[string]map[string]bool{"": {}}}
-	for _, g := range []string{Staged, Unstaged, Untracked} {
-		s.addDir(g)
-	}
 	fields := bytes.Split(out, []byte{0})
 	for i := 0; i < len(fields); i++ {
 		f := string(fields[i])
 		if len(f) < 4 {
 			continue
 		}
-		it := item{x: f[0], y: f[1], path: f[3:]}
+		it := item{x: dot(f[0]), y: dot(f[1]), path: f[3:]}
 		if strings.ContainsAny(f[:2], "RC") && i+1 < len(fields) {
 			i++
 			it.orig = string(fields[i])
 		}
-		for _, g := range it.groups() {
-			s.addFile(backend.Join(g, it.path), it)
+		if it.x == '!' {
+			continue
 		}
-	}
-	for d := range b.virtual {
-		if _, ok := s.files[d]; !ok {
-			s.addDir(d)
-		}
+		s.add(it)
 	}
 	b.snap, b.at = s, time.Now()
 	return s, nil
+}
+
+func dot(c byte) byte {
+	if c == ' ' {
+		return '.'
+	}
+	return c
+}
+
+// cached is the last status read, or a new one.
+func (b *Backend) cached() *snapshot {
+	b.mu.Lock()
+	s := b.snap
+	b.mu.Unlock()
+	if s == nil {
+		s, _ = b.status(context.Background())
+	}
+	return s
 }
 
 // forget drops the status after a change: the next call reads it again.
 func (b *Backend) forget() {
 	b.mu.Lock()
 	b.snap = nil
-	b.virtual = map[string]bool{}
 	b.mu.Unlock()
 }
 
-func conflict(x, y byte) bool {
-	return x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D')
-}
-
-// groups are the groups the item is in.
-func (it item) groups() []string {
-	switch {
-	case it.x == '?':
-		return []string{Untracked}
-	case it.x == '!':
-		return nil
-	case conflict(it.x, it.y):
-		return []string{Unmerged}
-	}
-	var gs []string
-	if it.x != ' ' {
-		gs = append(gs, Staged)
-	}
-	if it.y != ' ' {
-		gs = append(gs, Unstaged)
-	}
-	return gs
-}
-
-func (s *snapshot) addDir(d string) {
-	for d != "" {
+func (s *snapshot) add(it item) {
+	s.files[it.path] = it
+	p := it.path
+	for p != "" {
+		d := backend.Parent(p)
 		if s.dirs[d] == nil {
 			s.dirs[d] = map[string]bool{}
 		}
-		p := backend.Parent(d)
-		if s.dirs[p] == nil {
-			s.dirs[p] = map[string]bool{}
-		}
-		s.dirs[p][backend.Base(d)] = true
-		d = p
+		s.dirs[d][backend.Base(p)] = true
+		p = d
 	}
 }
 
-func (s *snapshot) addFile(p string, it item) {
-	s.files[p] = it
-	s.addDir(backend.Parent(p))
-	s.dirs[backend.Parent(p)][backend.Base(p)] = true
-}
-
-// under is every item of the group path p (a file or a directory), by its
-// work tree path.
+// under is every item at p (a file or a directory), sorted.
 func (s *snapshot) under(p string) []item {
 	var out []item
 	for k, it := range s.files {
@@ -274,38 +252,29 @@ func (s *snapshot) under(p string) []item {
 	return out
 }
 
-// split splits a backend path into its group and the path in the work tree.
-func split(p string) (group, rel string) {
-	group, rel, _ = strings.Cut(p, "/")
-	return group, rel
-}
-
 func (b *Backend) Info() backend.Info {
-	// Local: a small edit (one stage or unstage) may be saved without the
-	// confirm window when the configuration allows it; a delete (an
-	// unstage, a discard) always asks.
+	// Local: a stage or an unstage may be saved without the confirm window
+	// when the configuration allows it; a discard or a delete always asks.
 	return backend.Info{Name: "git status", ModTimePrecision: time.Nanosecond, Local: true}
 }
 
 func (b *Backend) entry(s *snapshot, p string) (backend.Entry, error) {
 	name := backend.Base(p)
-	if p == "" {
-		return backend.Entry{Name: name, Type: backend.Dir, Size: -1}, nil
-	}
-	if _, ok := s.dirs[p]; ok {
+	if _, ok := s.dirs[p]; ok || p == "" {
 		return backend.Entry{Name: name, Type: backend.Dir, Size: -1}, nil
 	}
 	it, ok := s.files[p]
 	if !ok {
 		return backend.Entry{}, fmt.Errorf("%s: %w", p, fs.ErrNotExist)
 	}
-	e := backend.Entry{Name: name, Type: backend.File, Size: -1}
-	if fi, err := os.Lstat(filepath.Join(b.Top, filepath.FromSlash(it.path))); err == nil {
+	e := backend.Entry{Name: name, Type: backend.File, Size: -1, Label: it.label()}
+	full := filepath.Join(b.Top, filepath.FromSlash(it.path))
+	if fi, err := os.Lstat(full); err == nil {
 		e.ModTime, e.Mode = fi.ModTime(), fi.Mode()
 		switch {
 		case fi.Mode()&fs.ModeSymlink != 0:
 			e.Type = backend.Symlink
-			e.Target, _ = os.Readlink(filepath.Join(b.Top, filepath.FromSlash(it.path)))
+			e.Target, _ = os.Readlink(full)
 		case fi.Mode().IsRegular():
 			e.Size = fi.Size()
 		}
@@ -344,8 +313,8 @@ func (b *Backend) List(ctx context.Context, dir string) ([]backend.Entry, error)
 	return es, nil
 }
 
-// Open reads the file p: the work tree file, or for a change that removed
-// it, the index (unstaged) or HEAD (staged).
+// Open reads the file p: the work tree file, or for one deleted there, the
+// index (or HEAD, when the index has it deleted too).
 func (b *Backend) Open(ctx context.Context, p string) (io.ReadCloser, error) {
 	s, err := b.status(ctx)
 	if err != nil {
@@ -358,14 +327,11 @@ func (b *Backend) Open(ctx context.Context, p string) (io.ReadCloser, error) {
 		}
 		return nil, fmt.Errorf("%s: %w", p, fs.ErrNotExist)
 	}
-	group, _ := split(p)
 	var obj string
 	switch {
-	case group == Staged && it.x == 'D':
+	case it.x == 'D':
 		obj = "HEAD:" + it.path
-	case group == Staged:
-		obj = ":" + it.path
-	case group == Unstaged && it.y == 'D':
+	case it.y == 'D':
 		obj = ":" + it.path
 	}
 	if obj == "" {
@@ -381,14 +347,9 @@ func (b *Backend) Open(ctx context.Context, p string) (io.ReadCloser, error) {
 // LocalPath is the work tree file of p, when there is one: the editor opens
 // the file itself. Directories have none.
 func (b *Backend) LocalPath(p string) (string, bool) {
-	b.mu.Lock()
-	s := b.snap
-	b.mu.Unlock()
+	s := b.cached()
 	if s == nil {
-		var err error
-		if s, err = b.status(context.Background()); err != nil {
-			return "", false
-		}
+		return "", false
 	}
 	it, ok := s.files[p]
 	if !ok {
@@ -402,110 +363,213 @@ func (b *Backend) LocalPath(p string) (string, bool) {
 }
 
 // NoTrash keeps everything but an untracked file out of the trash: a delete
-// there is an unstage or a discard, not a delete of the file
-// (plugins/trash).
+// of it is a restore to HEAD, done by RemoveAll (plugins/trash).
 func (b *Backend) NoTrash(p string) bool {
-	group, _ := split(p)
-	return group != Untracked
+	s := b.cached()
+	if s == nil {
+		return true
+	}
+	it, ok := s.files[p]
+	return !ok || !it.untracked()
 }
 
-var errEdit = errors.New("git status: only moves between the groups (stage, unstage) and deletes are saved")
+var errEdit = errors.New("git status: only the status letters are edited, and lines deleted")
 
 func (b *Backend) Put(ctx context.Context, p string, r io.Reader, h backend.PutHint) (backend.Entry, error) {
 	return backend.Entry{}, fmt.Errorf("%s: %w", p, errEdit)
 }
 
-// Copy refuses (and so the filer does not copy through Open and Put).
+func (b *Backend) Mkdir(ctx context.Context, dir string) error {
+	return fmt.Errorf("%s: %w", dir, errEdit)
+}
+
+// Move and Copy refuse (and so the filer does not copy through Open and
+// Put).
+func (b *Backend) Move(ctx context.Context, src, dst string) error {
+	return fmt.Errorf("%s: %w", dst, errEdit)
+}
+
 func (b *Backend) Copy(ctx context.Context, src, dst string) error {
 	return fmt.Errorf("%s: %w", dst, errEdit)
 }
 
-// Mkdir makes a directory that lasts until the next change: a move into a
-// new directory of a group makes its parents first.
-func (b *Backend) Mkdir(ctx context.Context, dir string) error {
-	group, rel := split(dir)
-	if !isGroup(group) || rel == "" {
-		return fmt.Errorf("%s: %w", dir, errEdit)
+// change is what a change of the letters of a file does.
+type change struct {
+	add, unstage, discard bool
+}
+
+func letter(c byte) bool { return c != '.' && c != '?' && c != ' ' }
+
+// letters checks the change of the label of it from old to new.
+func letters(it item, old, new string) (change, error) {
+	var c change
+	if old != it.label() {
+		return c, fmt.Errorf("%s is %s now, not %s: read the list again", it.path, it.label(), old)
 	}
-	b.mu.Lock()
-	b.virtual[dir] = true
-	b.snap = nil
-	b.mu.Unlock()
+	if len(new) != 2 {
+		return c, fmt.Errorf("two letters: the index, then the work tree (. for none)")
+	}
+	ox, oy, nx, ny := it.x, it.y, new[0], new[1]
+	switch {
+	case it.conflict():
+		if !letter(nx) || nx == 'U' || ny != '.' {
+			return c, fmt.Errorf("a conflict: resolve it in the file, then mark it resolved with a letter (M.)")
+		}
+		c.add = true
+	case it.untracked():
+		if !letter(nx) {
+			return c, fmt.Errorf("an untracked file: A. adds it (delete the line to delete the file)")
+		}
+		c.add = true
+	case ox == '.' && letter(nx):
+		c.add = true
+	default:
+		if nx != ox {
+			if nx != '.' {
+				return c, fmt.Errorf("the index letter is %c: . unstages it", ox)
+			}
+			c.unstage = true
+		}
+		switch {
+		case ny == oy:
+		case ny == '.':
+			c.discard = true
+		case !c.unstage:
+			// (Unstaging may show a work tree letter: M. → .M.)
+			return c, fmt.Errorf("the work tree letter is %c: . discards the change", oy)
+		}
+		if c.unstage && c.discard && !it.inHead() {
+			return c, fmt.Errorf("a new file: unstage it (.%c), or delete the line to delete it", oy)
+		}
+	}
+	if c.add && ny != '.' && ny != oy {
+		return c, fmt.Errorf("staging leaves the work tree letter .")
+	}
+	return c, nil
+}
+
+func (b *Backend) item(ctx context.Context, p string) (item, error) {
+	s, err := b.status(ctx)
+	if err != nil {
+		return item{}, err
+	}
+	it, ok := s.files[p]
+	if !ok {
+		if _, dir := s.dirs[p]; dir {
+			return item{}, fmt.Errorf("a directory has no status: delete its line to put what is in it back to HEAD")
+		}
+		return item{}, fmt.Errorf("%s: %w", p, fs.ErrNotExist)
+	}
+	return it, nil
+}
+
+// CheckRelabel says what a change of the letters of p does.
+func (b *Backend) CheckRelabel(p, old, new string) (string, bool, error) {
+	it, err := b.item(context.Background(), p)
+	if err != nil {
+		return "", false, err
+	}
+	c, err := letters(it, old, new)
+	if err != nil {
+		return "", false, err
+	}
+	switch {
+	case c.add:
+		return "stage", true, nil
+	case c.unstage && c.discard:
+		return "unstage and discard the change", false, nil
+	case c.unstage:
+		return "unstage", true, nil
+	case c.discard:
+		return "discard the change in the work tree", false, nil
+	}
+	return "nothing", true, nil
+}
+
+// Relabel stages, unstages or discards, as the letters say.
+func (b *Backend) Relabel(ctx context.Context, p, old, new string) error {
+	it, err := b.item(ctx, p)
+	if err != nil {
+		return err
+	}
+	c, err := letters(it, old, new)
+	if err != nil {
+		return err
+	}
+	defer b.forget()
+	its := []item{it}
+	if c.add {
+		return b.add(ctx, its)
+	}
+	if c.unstage {
+		if err := b.unstage(ctx, its); err != nil {
+			return err
+		}
+	}
+	if c.discard {
+		return b.discard(ctx, its)
+	}
 	return nil
 }
 
-// Move stages or unstages: src and dst are the same path in two groups.
-func (b *Backend) Move(ctx context.Context, src, dst string) error {
-	g1, r1 := split(src)
-	g2, r2 := split(dst)
-	if r1 == "" || r1 != r2 || g1 == g2 {
-		return fmt.Errorf("%s -> %s: %w", src, dst, errEdit)
+// RemoveNote says what deleting the line of p does.
+func (b *Backend) RemoveNote(p string) string {
+	s := b.cached()
+	if s == nil {
+		return "back to HEAD"
 	}
-	s, err := b.status(ctx)
-	if err != nil {
-		return err
+	if it, ok := s.files[p]; ok {
+		switch {
+		case it.untracked():
+			return "delete the untracked file"
+		case !it.inHead():
+			return "back to HEAD: delete the new file"
+		}
+		return "back to HEAD"
 	}
-	its := s.under(src)
-	if len(its) == 0 {
-		return fmt.Errorf("%s: %w", src, fs.ErrNotExist)
+	n := 0
+	for _, it := range s.under(p) {
+		if !it.inHead() {
+			n++
+		}
 	}
-	defer b.forget()
-	switch {
-	case g2 == Staged && (g1 == Unstaged || g1 == Untracked || g1 == Unmerged):
-		return b.add(ctx, its)
-	case g1 == Staged && (g2 == Unstaged || g2 == Untracked):
-		return b.unstage(ctx, its)
+	if n > 0 {
+		return fmt.Sprintf("back to HEAD, deleting %d new or untracked files", n)
 	}
-	return fmt.Errorf("%s -> %s: %w", src, dst, errEdit)
+	return "back to HEAD"
 }
 
 func (b *Backend) Remove(ctx context.Context, p string) error {
-	s, err := b.status(ctx)
-	if err != nil {
-		return err
-	}
-	if _, ok := s.dirs[p]; ok {
-		if len(s.dirs[p]) > 0 {
-			return fmt.Errorf("%s: %w", p, backend.ErrNotEmpty)
-		}
-		b.mu.Lock()
-		delete(b.virtual, p)
-		b.snap = nil
-		b.mu.Unlock()
-		return nil
-	}
 	return b.RemoveAll(ctx, p)
 }
 
-// RemoveAll unstages (staged), discards (unstaged) or removes (untracked)
-// the file or directory p with what is in it.
+// RemoveAll puts the file or directory p back to HEAD: its changes in the
+// index and the work tree undone, and a file not in HEAD (new or
+// untracked) deleted.
 func (b *Backend) RemoveAll(ctx context.Context, p string) error {
-	group, rel := split(p)
-	if !isGroup(group) || rel == "" {
-		return fmt.Errorf("%s: a group cannot be deleted", p)
-	}
 	s, err := b.status(ctx)
 	if err != nil {
 		return err
 	}
 	its := s.under(p)
 	if len(its) == 0 {
-		if _, ok := s.dirs[p]; ok {
-			b.forget()
-			return nil
-		}
 		return fmt.Errorf("%s: %w", p, fs.ErrNotExist)
 	}
 	defer b.forget()
-	switch group {
-	case Staged:
-		return b.unstage(ctx, its)
-	case Unstaged:
-		return b.discard(ctx, its)
-	case Untracked:
-		return b.removeUntracked(its)
+	var tracked, untracked []item
+	for _, it := range its {
+		if it.untracked() {
+			untracked = append(untracked, it)
+		} else {
+			tracked = append(tracked, it)
+		}
 	}
-	return fmt.Errorf("%s: a conflict is resolved by staging it (move it to %s/)", p, Staged)
+	if len(tracked) > 0 {
+		if err := b.restoreHead(ctx, tracked); err != nil {
+			return err
+		}
+	}
+	return b.removeFiles(untracked)
 }
 
 func pathspec(its []item, origs bool) []byte {
@@ -523,6 +587,11 @@ func pathspec(its []item, origs bool) []byte {
 
 var specArgs = []string{"--pathspec-from-file=-", "--pathspec-file-nul"}
 
+func (b *Backend) hasHead(ctx context.Context) bool {
+	_, err := b.git(ctx, nil, "rev-parse", "--verify", "-q", "HEAD")
+	return err == nil
+}
+
 func (b *Backend) add(ctx context.Context, its []item) error {
 	_, err := b.git(ctx, pathspec(its, false), append([]string{"add", "-A"}, specArgs...)...)
 	return err
@@ -530,7 +599,7 @@ func (b *Backend) add(ctx context.Context, its []item) error {
 
 func (b *Backend) unstage(ctx context.Context, its []item) error {
 	ps := pathspec(its, true)
-	if _, err := b.git(ctx, nil, "rev-parse", "--verify", "-q", "HEAD"); err != nil {
+	if !b.hasHead(ctx) {
 		// No commit yet: take the paths out of the index.
 		_, err := b.git(ctx, ps, append([]string{"rm", "--cached", "-r", "-q"}, specArgs...)...)
 		return err
@@ -544,9 +613,23 @@ func (b *Backend) discard(ctx context.Context, its []item) error {
 	return err
 }
 
-// removeUntracked removes the untracked files (and not what else is in
-// their directories), then the directories they leave empty.
-func (b *Backend) removeUntracked(its []item) error {
+// restoreHead puts tracked files back to HEAD, in the index and the work
+// tree (a file not in HEAD is deleted from both).
+func (b *Backend) restoreHead(ctx context.Context, its []item) error {
+	ps := pathspec(its, true)
+	if !b.hasHead(ctx) {
+		if _, err := b.git(ctx, ps, append([]string{"rm", "--cached", "-r", "-q"}, specArgs...)...); err != nil {
+			return err
+		}
+		return b.removeFiles(its)
+	}
+	_, err := b.git(ctx, ps, append([]string{"restore", "--source=HEAD", "--staged", "--worktree"}, specArgs...)...)
+	return err
+}
+
+// removeFiles removes the files of its (and not what else is in their
+// directories), then the directories they leave empty.
+func (b *Backend) removeFiles(its []item) error {
 	dirs := map[string]bool{}
 	for _, it := range its {
 		full := filepath.Join(b.Top, filepath.FromSlash(it.path))
@@ -568,9 +651,10 @@ func (b *Backend) removeUntracked(its []item) error {
 	return nil
 }
 
-// Marker marks the entries of this backend: a file with its status in its
-// group ("M", "A", "D", "R", "?", the two letters of a conflict), a
-// directory with the number of files in it. Other backends get no marks.
+// Marker colours the letters of the files of this backend by their status
+// (a mark with no text), and marks a directory with the number of files in
+// it. Every entry of this backend gets one, so that no later marker marks
+// them; other backends get none.
 func Marker() plugins.Marker {
 	return plugins.MarkerFunc(func(ctx context.Context, bb backend.Backend, dir string, names []string) (map[string]plugins.Mark, error) {
 		b, ok := bb.(*Backend)
@@ -584,30 +668,28 @@ func Marker() plugins.Marker {
 		marks := map[string]plugins.Mark{}
 		for _, n := range names {
 			p := backend.Join(dir, n)
-			group, _ := split(p)
 			if it, ok := s.files[p]; ok {
-				marks[n] = mark(group, it)
-			} else if _, ok := s.dirs[p]; ok {
-				if c := len(s.under(p)); c > 0 {
-					marks[n] = plugins.Mark{Text: fmt.Sprint(c), Group: "Comment"}
-				}
+				marks[n] = mark(it)
+			} else if c := len(s.under(p)); c > 0 {
+				marks[n] = plugins.Mark{Text: fmt.Sprint(c), Group: "Comment"}
+			} else {
+				marks[n] = plugins.Mark{}
 			}
 		}
 		return marks, nil
 	})
 }
 
-func mark(group string, it item) plugins.Mark {
-	switch group {
-	case Staged:
-		return plugins.Mark{Text: string(it.x), Group: "GodaFilerGitStaged"}
-	case Unstaged:
-		if it.y == 'D' {
-			return plugins.Mark{Text: "D", Group: "GodaFilerGitDeleted"}
-		}
-		return plugins.Mark{Text: string(it.y), Group: "GodaFilerGitModified"}
-	case Untracked:
-		return plugins.Mark{Text: "?", Group: "GodaFilerGitUntracked"}
+func mark(it item) plugins.Mark {
+	switch {
+	case it.conflict():
+		return plugins.Mark{Group: "GodaFilerGitConflict"}
+	case it.untracked():
+		return plugins.Mark{Group: "GodaFilerGitUntracked"}
+	case it.y == 'D':
+		return plugins.Mark{Group: "GodaFilerGitDeleted"}
+	case it.y != '.':
+		return plugins.Mark{Group: "GodaFilerGitModified"}
 	}
-	return plugins.Mark{Text: string([]byte{it.x, it.y}), Group: "GodaFilerGitConflict"}
+	return plugins.Mark{Group: "GodaFilerGitStaged"}
 }
