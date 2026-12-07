@@ -53,7 +53,7 @@ a.txt       M
 new.txt     A
 ```
 
-コミットの一覧では、日付（`GodaFilerGitDate`、既定は `Comment`）、ハッシュ（`GodaFilerGitHash`、`Identifier`）、ブランチ・タグ（`GodaFilerGitRefs`、`Special`）に色が付く（`gitlog.Marker()` を並べたとき）。
+コミットの一覧では、日付（`GodaFilerGitDate`、既定は `Number`）、件名の頭の `nvim:`・`feat(ui):`・`Revert` など（`GodaFilerGitScope`、`Type`）、ハッシュ（`GodaFilerGitHash`、`Identifier`）、ブランチ・タグ（`GodaFilerGitRefs`、`Special`）に色が付き、アイコンはファイルのものではなくコミットの（Nerd Fonts の nf-oct-git_commit、`GodaFilerGitCommit`）になる（`gitlog.Marker()` を並べたとき）。
 
 変わったファイルには、名前の後ろに `git diff --name-status`（最初の親と比べる。最初のコミットは全部 `A`）の文字が出る。名前を変えたものは元の名前も出る。そのコミットで消えたファイルもツリーに出る。
 

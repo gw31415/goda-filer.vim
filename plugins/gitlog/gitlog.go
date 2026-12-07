@@ -42,6 +42,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -785,8 +786,9 @@ func Marker() plugins.Marker {
 					continue
 				}
 				m := plugins.Mark{
-					Spans:     []plugins.Span{{Col: 0, End: len("2006-01-02"), Group: "GodaFilerGitDate"}},
+					Spans:     labelSpans(c),
 					NameGroup: "GodaFilerGitHash",
+					Icon:      commitIcon, IconGroup: "GodaFilerGitCommit",
 				}
 				if c.refs != "" {
 					m.Text, m.Group = "("+c.refs+")", "GodaFilerGitRefs"
@@ -813,6 +815,24 @@ func Marker() plugins.Marker {
 		}
 		return marks, nil
 	})
+}
+
+// commitIcon is the icon of a commit (nf-oct-git_commit of Nerd Fonts).
+const commitIcon = "\uf417"
+
+// scopeRe is the scope before the subject of a commit ("nvim:",
+// "feat(ui)!:", "Revert").
+var scopeRe = regexp.MustCompile(`^(?:[\w./-]+(?:\([^)]*\))?!?:|Revert\b)`)
+
+// labelSpans colour the label of a commit: the date and the scope of its
+// subject.
+func labelSpans(c *commit) []plugins.Span {
+	date := len("2006-01-02")
+	spans := []plugins.Span{{Col: 0, End: date, Group: "GodaFilerGitDate"}}
+	if m := scopeRe.FindStringIndex(c.subject); m != nil {
+		spans = append(spans, plugins.Span{Col: date + 1 + m[0], End: date + 1 + m[1], Group: "GodaFilerGitScope"})
+	}
+	return spans
 }
 
 func mark(ch *change) plugins.Mark {

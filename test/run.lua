@@ -1182,7 +1182,8 @@ run('the history of a Git repository: the log, a tree, its changes', function()
       groups[chunk[2]] = true
     end
   end
-  check('log colours', { groups.GodaFilerGitDate, groups.GodaFilerGitHash, groups.GodaFilerGitRefs }, { true, true, true })
+  check('log colours', { groups.GodaFilerGitDate, groups.GodaFilerGitHash, groups.GodaFilerGitRefs, groups.GodaFilerGitCommit },
+    { true, true, true, true })
   -- zo on a commit: the files it changed, under it.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
   filer.actions.expand()

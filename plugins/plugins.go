@@ -40,6 +40,10 @@ type Mark struct {
 	// NameGroup colours the name shown after the label, in a buffer of a
 	// backend.Labeler ("": as the filer colours it).
 	NameGroup string `json:"name_group,omitempty"`
+	// Icon is the icon of the entry, in place of the one the icon plugins
+	// (Lua) give it (a commit, say), with its highlight group.
+	Icon      string `json:"icon,omitempty"`
+	IconGroup string `json:"icon_group,omitempty"`
 }
 
 // Span is a part of a label: its bytes [Col, End), and its highlight group.

@@ -29,8 +29,10 @@ local function hl()
   set('GodaFilerGitUntracked', 'DiagnosticHint')
   set('GodaFilerGitIgnored', 'Comment')
   set('GodaFilerGitRefs', 'Special')
-  set('GodaFilerGitDate', 'Comment')
+  set('GodaFilerGitDate', 'Number')
   set('GodaFilerGitHash', 'Identifier')
+  set('GodaFilerGitScope', 'Type')
+  set('GodaFilerGitCommit', 'Identifier')
   set('GodaFilerLabelName', 'Normal')
 end
 hl()
@@ -115,10 +117,16 @@ function M.decorate(buf, st)
       local open = dir and (next and vim.trim(next) ~= '' and M.parse(next).indent > p.indent
         or p.id and st.base and st.base.empty and st.base.empty[p.id])
       local name = labeled and meta and meta.name or p.name
-      local ic, ichl = icon(icons, {
-        name = name, dir = dir and true or false, open = open and true or false,
-        type = meta and meta.type or (p.dir and 'dir' or nil),
-      })
+      local ic, ichl
+      if meta and meta.mark and (meta.mark.icon or '') ~= '' then
+        -- The icon the marker gives (a commit), not the icon plugins'.
+        ic, ichl = meta.mark.icon, (meta.mark.icon_group or '') ~= '' and meta.mark.icon_group or 'GodaFilerIcon'
+      else
+        ic, ichl = icon(icons, {
+          name = name, dir = dir and true or false, open = open and true or false,
+          type = meta and meta.type or (p.dir and 'dir' or nil),
+        })
+      end
       local eol = {}
       if labeled then
         if meta then
