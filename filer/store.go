@@ -25,19 +25,30 @@ import (
 	"github.com/gw31415/goda-filer.vim/backend"
 )
 
-// Node is an entry with an ID. Its ID stays while it moves.
+// Node is an entry with an ID. Its ID stays while it moves, and after it is
+// deleted: a line with its ID, back by an undo, brings it back from the
+// trash.
 type Node struct {
 	ID   int
 	Key  string // the backend
-	Path string
+	Path string // where it is, or where it was when it was deleted
 	Type backend.Type
 	// LinkDir: a symbolic link to a directory (expandable).
 	LinkDir bool
+
+	// Gone: deleted (by the filer, or replaced). GoneRoot is the node that
+	// was deleted with what was in it; Trash its token in the trash ("" when
+	// deleted for good).
+	Gone     bool
+	GoneRoot int
+	Trash    string
 }
 
 func (n *Node) isDir() bool { return n.Type == backend.Dir || n.LinkDir }
 
-// View is what a buffer shows.
+// View is what a buffer shows. The editor keeps how it is shown (which
+// directories are open, the dot files) for each state of its undo, and sends
+// it with each rendering (State).
 type View struct {
 	Buf        int
 	Spec       string // as the user gave it
@@ -45,7 +56,20 @@ type View struct {
 	Root       int // the node of the root directory
 	ShowHidden bool
 	Expanded   map[int]bool // directories shown open
-	Visible    map[int]bool // the IDs in the lines as rendered
+}
+
+// State is how a buffer is shown.
+type State struct {
+	Hidden   bool  `json:"hidden"`
+	Expanded []int `json:"expanded"`
+}
+
+func (v *View) set(st State) {
+	v.ShowHidden = st.Hidden
+	v.Expanded = map[int]bool{}
+	for _, id := range st.Expanded {
+		v.Expanded[id] = true
+	}
 }
 
 // Options of a Session.
@@ -62,7 +86,8 @@ type Session struct {
 	opts     Options
 	backends map[string]backend.Backend
 	nodes    map[int]*Node
-	byPath   map[string]int // key + "\x00" + path
+	byPath   map[string]int // key + "\x00" + path, of the nodes not gone
+	gonePath map[string]int // the same, of the gone nodes (the last one)
 	nextID   int
 	views    map[int]*View
 	plans    map[int]*Plan
@@ -76,6 +101,7 @@ func NewSession(opts Options) *Session {
 		backends: map[string]backend.Backend{},
 		nodes:    map[int]*Node{},
 		byPath:   map[string]int{},
+		gonePath: map[string]int{},
 		nextID:   1,
 		views:    map[int]*View{},
 		plans:    map[int]*Plan{},
@@ -110,7 +136,7 @@ func (s *Session) lookup(key, p string) *Node {
 func (s *Session) moved(key, from, key2, to string) {
 	var ns []*Node
 	for _, n := range s.nodes {
-		if n.Key == key && backend.Within(n.Path, from) {
+		if !n.Gone && n.Key == key && backend.Within(n.Path, from) {
 			ns = append(ns, n)
 		}
 	}
@@ -121,29 +147,73 @@ func (s *Session) moved(key, from, key2, to string) {
 		n.Key = key2
 		n.Path = to + n.Path[len(from):]
 		if old, ok := s.byPath[pathKey(n.Key, n.Path)]; ok && old != n.ID {
-			delete(s.nodes, old) // a stale node of a path that was replaced
+			s.gone(s.nodes[old], old, "") // a stale node of a path that was replaced
 		}
 		s.byPath[pathKey(n.Key, n.Path)] = n.ID
 	}
 }
 
-// removed forgets (key, p) and what is in it.
-func (s *Session) removed(key, p string) {
-	for id, n := range s.nodes {
-		if n.Key == key && backend.Within(n.Path, p) {
-			delete(s.byPath, pathKey(n.Key, n.Path))
-			delete(s.nodes, id)
+// removed records that (key, p) and what is in it are deleted: in the trash
+// under token, or for good ("").
+func (s *Session) removed(key, p, token string) {
+	root := s.lookup(key, p)
+	rootID := 0
+	if root != nil {
+		rootID = root.ID
+	}
+	for _, n := range s.nodes {
+		if !n.Gone && n.Key == key && backend.Within(n.Path, p) {
+			s.gone(n, rootID, token)
 		}
 	}
 }
 
-// parentID is the ID of the directory that holds n, or 0.
+func (s *Session) gone(n *Node, root int, token string) {
+	delete(s.byPath, pathKey(n.Key, n.Path))
+	n.Gone, n.GoneRoot, n.Trash = true, root, ""
+	if n.ID == root {
+		n.Trash = token
+	}
+	s.gonePath[pathKey(n.Key, n.Path)] = n.ID
+}
+
+// revive records that the gone node root (with what was deleted with it) is
+// back at (key, p).
+func (s *Session) revive(root *Node, key, p string) {
+	from := root.Path
+	var ns []*Node
+	for _, n := range s.nodes {
+		if n.Gone && n.GoneRoot == root.ID && n.Key == root.Key && backend.Within(n.Path, from) {
+			ns = append(ns, n)
+		}
+	}
+	for _, n := range ns {
+		if s.gonePath[pathKey(n.Key, n.Path)] == n.ID {
+			delete(s.gonePath, pathKey(n.Key, n.Path))
+		}
+		n.Key, n.Path = key, p+n.Path[len(from):]
+		n.Gone, n.GoneRoot, n.Trash = false, 0, ""
+		if old, ok := s.byPath[pathKey(n.Key, n.Path)]; ok && old != n.ID {
+			s.gone(s.nodes[old], old, "")
+		}
+		s.byPath[pathKey(n.Key, n.Path)] = n.ID
+	}
+}
+
+// parentID is the ID of the directory that holds n, or 0. For a gone node,
+// the directory it was in (gone with it, or not).
 func (s *Session) parentID(n *Node) int {
 	if n.Path == "" {
 		return 0
 	}
-	if p := s.lookup(n.Key, backend.Parent(n.Path)); p != nil {
-		return p.ID
+	k := pathKey(n.Key, backend.Parent(n.Path))
+	if n.Gone {
+		if id, ok := s.gonePath[k]; ok && s.nodes[id].GoneRoot == n.GoneRoot {
+			return id
+		}
+	}
+	if id, ok := s.byPath[k]; ok {
+		return id
 	}
 	return 0
 }
@@ -181,7 +251,7 @@ func Display(key, p string) string {
 func (s *Session) display(key, p string) string { return Display(key, p) }
 
 // Open makes (or remakes) the view of buf for spec.
-func (s *Session) Open(ctx context.Context, buf int, spec string, showHidden bool) (*View, error) {
+func (s *Session) Open(ctx context.Context, buf int, spec string) (*View, error) {
 	r, err := s.openRoot(ctx, spec)
 	if err != nil {
 		return nil, err
@@ -197,12 +267,7 @@ func (s *Session) Open(ctx context.Context, buf int, spec string, showHidden boo
 	defer s.mu.Unlock()
 	s.backends[r.Key] = r.B
 	root := s.node(r.Key, r.Dir, backend.Dir, e.LinkDir)
-	v := &View{Buf: buf, Spec: spec, Key: r.Key, Root: root.ID, ShowHidden: showHidden,
-		Expanded: map[int]bool{}, Visible: map[int]bool{}}
-	if old, ok := s.views[buf]; ok && old.Key == v.Key && old.Root == v.Root {
-		v.Expanded = old.Expanded
-		v.ShowHidden = old.ShowHidden
-	}
+	v := &View{Buf: buf, Spec: spec, Key: r.Key, Root: root.ID, Expanded: map[int]bool{}}
 	s.views[buf] = v
 	return v, nil
 }
@@ -287,7 +352,6 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 			continue
 		}
 		n := s.node(key, backend.Join(p, e.Name), e.Type, e.LinkDir)
-		v.Visible[n.ID] = true
 		l := Line{
 			Text: LineText(depth, n.ID, e.Name, n.isDir()), ID: n.ID, Depth: depth,
 			Name: e.Name, Type: e.Type.String(), LinkDir: e.LinkDir, Target: e.Target,
@@ -310,19 +374,20 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	return nil
 }
 
-// Render renders the whole view of buf, and resets what it shows.
-func (s *Session) Render(ctx context.Context, buf int) ([]Line, error) {
+// Render renders the whole view of buf as st says. A directory that cannot
+// be read is shown closed (its line says so).
+func (s *Session) Render(ctx context.Context, buf int, st State) ([]Line, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.view(buf)
 	if err != nil {
 		return nil, err
 	}
+	v.set(st)
 	root, ok := s.nodes[v.Root]
-	if !ok {
+	if !ok || root.Gone {
 		return nil, fmt.Errorf("%s is gone", v.Spec)
 	}
-	v.Visible = map[int]bool{}
 	lines := []Line{}
 	if err := s.render(ctx, v, root, 0, &lines); err != nil {
 		return nil, err
@@ -331,17 +396,21 @@ func (s *Session) Render(ctx context.Context, buf int) ([]Line, error) {
 }
 
 // Expand shows the directory id of buf at depth: the lines to insert
-// under it.
-func (s *Session) Expand(ctx context.Context, buf, id, depth int) ([]Line, error) {
+// under it (and under the directories in it that st has open).
+func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State) ([]Line, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.view(buf)
 	if err != nil {
 		return nil, err
 	}
+	v.set(st)
 	n, ok := s.nodes[id]
 	if !ok || n.Key != v.Key {
 		return nil, fmt.Errorf("unknown entry %d", id)
+	}
+	if n.Gone {
+		return nil, fmt.Errorf("%s is deleted: save to bring it back first", s.display(n.Key, n.Path))
 	}
 	if !n.isDir() {
 		return nil, fmt.Errorf("%s is not a directory", s.display(n.Key, n.Path))
@@ -353,46 +422,6 @@ func (s *Session) Expand(ctx context.Context, buf, id, depth int) ([]Line, error
 		return nil, err
 	}
 	return lines, nil
-}
-
-// Collapse closes the directory id of buf, whose lines removed held ids.
-// An ID from elsewhere in those lines (moved there by the user) would be
-// lost, so it is an error.
-func (s *Session) Collapse(buf, id int, ids []int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v, err := s.view(buf)
-	if err != nil {
-		return err
-	}
-	n, ok := s.nodes[id]
-	if !ok {
-		return fmt.Errorf("unknown entry %d", id)
-	}
-	for _, c := range ids {
-		cn, ok := s.nodes[c]
-		if !ok || cn.Key != n.Key || !backend.Within(cn.Path, n.Path) || cn.ID == n.ID {
-			return errors.New("the lines under this directory hold entries moved from elsewhere: save or undo first")
-		}
-	}
-	for _, c := range ids {
-		delete(v.Visible, c)
-		delete(v.Expanded, c)
-	}
-	delete(v.Expanded, id)
-	return nil
-}
-
-// ToggleHidden flips whether buf shows dot files.
-func (s *Session) ToggleHidden(buf int) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v, err := s.view(buf)
-	if err != nil {
-		return false, err
-	}
-	v.ShowHidden = !v.ShowHidden
-	return v.ShowHidden, nil
 }
 
 // EntryInfo is what the editor needs to open an entry.
@@ -411,6 +440,9 @@ func (s *Session) Entry(id int) (EntryInfo, error) {
 	n, ok := s.nodes[id]
 	if !ok {
 		return EntryInfo{}, fmt.Errorf("unknown entry %d", id)
+	}
+	if n.Gone {
+		return EntryInfo{}, fmt.Errorf("%s is deleted: save to bring it back first", s.display(n.Key, n.Path))
 	}
 	info := EntryInfo{ID: id, Spec: s.display(n.Key, n.Path), Dir: n.isDir(), Name: backend.Base(n.Path)}
 	if l, ok := s.backends[n.Key].(backend.Localizer); ok {

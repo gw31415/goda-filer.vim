@@ -172,6 +172,155 @@ run('an rclone remote', function()
   check('written', filer._req('read', ':memory:box/x.txt'), 'hello\n')
 end)
 
+-- An undo step ends here, as when keys are typed.
+local function sync(buf)
+  vim.bo[buf].undolevels = vim.bo[buf].undolevels
+end
+
+local function undo(buf)
+  vim.api.nvim_buf_call(buf, function() vim.cmd('silent undo') end)
+  vim.api.nvim_exec_autocmds('TextChanged', { buffer = buf })
+end
+
+local function changed(buf)
+  vim.api.nvim_exec_autocmds('TextChanged', { buffer = buf })
+  return vim.bo[buf].modified
+end
+
+local function kinds(plan)
+  return plan and vim.tbl_map(function(o) return o.kind end, plan.ops)
+end
+
+run('undo of opening a directory', function()
+  local dir = tmp .. '/u1'
+  write(dir, { 'd/x', 'f' })
+  local buf = filer.open(dir, { kind = 'replace' })
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
+  filer.actions.select()
+  check('open', shown(buf), { 'd/', '  x', 'f' })
+  check('open unmodified', changed(buf), false)
+  -- An edit, then u twice: the edit, then the opening.
+  set(buf, find(buf, 'x'), (line(buf, find(buf, 'x')):gsub('x$', 'y')))
+  sync(buf)
+  check('edited', changed(buf), true)
+  undo(buf)
+  check('edit undone', changed(buf), false)
+  undo(buf)
+  check('closed again', shown(buf), { 'd/', 'f' })
+  check('closed unmodified', changed(buf), false)
+  vim.cmd('write')
+  check('nothing to do', asked, nil)
+end)
+
+run('undo of a save, then write', function()
+  local dir = tmp .. '/u2'
+  write(dir, { 'a', 'b' })
+  local buf = filer.open(dir, { kind = 'replace' })
+  set(buf, find(buf, 'a'), (line(buf, find(buf, 'a')):gsub('a$', 'c')))
+  sync(buf)
+  vim.cmd('write')
+  check('renamed', ls(dir), { 'b', 'c' })
+  check('saved', changed(buf), false)
+  undo(buf)
+  check('back', shown(buf), { 'a', 'b' })
+  check('undo is a change', changed(buf), true)
+  vim.cmd('write')
+  check('moved back', kinds(asked), { 'move' })
+  check('files back', ls(dir), { 'a', 'b' })
+  -- And redo.
+  vim.api.nvim_buf_call(buf, function() vim.cmd('silent redo') end)
+  vim.cmd('write')
+  check('redone', ls(dir), { 'b', 'c' })
+end)
+
+run('undo of a delete restores from the trash', function()
+  filer._req('set_trash', true)
+  local dir = tmp .. '/u3'
+  write(dir, { 'keep', 'gone/', 'gone/inside' })
+  local buf = filer.open(dir, { kind = 'replace' })
+  local i = find(buf, 'gone/')
+  vim.api.nvim_buf_set_lines(buf, i - 1, i, false, {})
+  sync(buf)
+  vim.cmd('write')
+  check('trashed', kinds(asked), { 'trash' })
+  check('gone', ls(dir), { 'keep' })
+  undo(buf)
+  vim.cmd('write')
+  check('restore', kinds(asked), { 'restore' })
+  check('restored', ls(dir), { 'gone/', 'gone/inside', 'keep' })
+  check('content', vim.fn.readfile(dir .. '/gone/inside'), { 'content of gone/inside' })
+  filer._req('set_trash', false)
+end)
+
+run('undo of a delete for good', function()
+  local dir = tmp .. '/u4'
+  write(dir, { 'keep', 'lost' })
+  local buf = filer.open(dir, { kind = 'replace' })
+  local i = find(buf, 'lost')
+  vim.api.nvim_buf_set_lines(buf, i - 1, i, false, {})
+  sync(buf)
+  vim.cmd('write')
+  undo(buf)
+  vim.cmd('write')
+  check('lost', kinds(asked), { 'lost' })
+  check('still gone', ls(dir), { 'keep' })
+  check('line dropped', shown(buf), { 'keep' })
+end)
+
+run('closing a directory with edits in it', function()
+  local dir = tmp .. '/u5'
+  write(dir, { 'd/x', 'e/y' })
+  local buf = filer.open(dir, { kind = 'replace' })
+  for _, name in ipairs({ 'd/', 'e/' }) do
+    vim.api.nvim_win_set_cursor(0, { find(buf, name), 0 })
+    filer.actions.select()
+  end
+  set(buf, find(buf, 'x'), (line(buf, find(buf, 'x')):gsub('x$', 'z')))
+  sync(buf)
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
+  filer.actions.select()
+  check('refused', shown(buf), { 'd/', '  z', 'e/', '  y' })
+  filer.actions.collapse_all()
+  check('zM keeps it open', shown(buf), { 'd/', '  z', 'e/' })
+  vim.cmd('write')
+  check('saved', ls(dir), { 'd/', 'd/z', 'e/', 'e/y' })
+end)
+
+run('undo of a move between buffers', function()
+  local a, b = tmp .. '/uA', tmp .. '/uB'
+  write(a, { 'm', 's' })
+  write(b, { 'o' })
+  local ba = filer.open(a, { kind = 'replace' })
+  local bb = filer.open(b, { kind = 'replace' })
+  local i = find(ba, 'm')
+  local text = line(ba, i)
+  vim.api.nvim_buf_set_lines(ba, i - 1, i, false, {})
+  vim.api.nvim_buf_set_lines(bb, -1, -1, false, { text })
+  sync(ba)
+  sync(bb)
+  vim.cmd('write')
+  check('moved', ls(b), { 'm', 'o' })
+  vim.cmd('GodaFilerUndoWrite')
+  check('moved back', ls(a), { 'm', 's' })
+  check('B again', ls(b), { 'o' })
+  check('A shown', shown(ba), { 'm', 's' })
+  check('B shown', shown(bb), { 'o' })
+  check('A saved', changed(ba), false)
+end)
+
+run('leaving a buffer with edits keeps them', function()
+  local dir = tmp .. '/u6'
+  write(dir, { 'sub/x' })
+  local buf = filer.open(dir .. '/sub', { kind = 'replace' })
+  set(buf, 1, (line(buf, 1):gsub('x$', 'y')))
+  sync(buf)
+  filer.actions.parent()
+  check('parent', vim.api.nvim_buf_get_name(0), 'goda-filer://' .. dir)
+  check('kept', shown(buf), { 'y' })
+  vim.cmd('write')
+  check('saved from the parent', ls(dir), { 'sub/', 'sub/y' })
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

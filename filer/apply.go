@@ -127,16 +127,19 @@ func (r *run) do(p *Plan) error {
 	// 3. Deletes.
 	for _, op := range p.deletes {
 		n := op.node
-		var err error
+		var (
+			token string
+			err   error
+		)
 		if op.Kind == "trash" {
-			err = s.backends[n.Key].(backend.Trasher).Trash(r.ctx, n.Path)
+			token, err = s.backends[n.Key].(backend.Trasher).Trash(r.ctx, n.Path)
 		} else {
 			err = r.removeTree(n.Key, n.Path)
 		}
 		if err != nil {
 			return fail(op, err)
 		}
-		s.removed(n.Key, n.Path)
+		s.removed(n.Key, n.Path, token)
 		op.Status = "done"
 	}
 
@@ -157,6 +160,27 @@ func (r *run) do(p *Plan) error {
 			}
 			if err := r.mkdirAll(key, backend.Join(base, backend.Parent(pl.name))); err != nil {
 				return fail(op, err)
+			}
+		}
+		switch pl.kind {
+		case kLost:
+			op.Status = "skipped"
+			continue
+		case kMove:
+			if n := s.nodes[pl.id]; n != nil && n.Gone {
+				t, ok := b.(backend.Trasher)
+				if !ok {
+					return fail(op, fmt.Errorf("%s: %w", op.Dst, backend.ErrNotSupported))
+				}
+				if err := r.ensureFree(key, pl.final, nil); err != nil {
+					return fail(op, err)
+				}
+				if err := t.Restore(r.ctx, n.Trash, pl.final); err != nil {
+					return fail(op, err)
+				}
+				s.revive(n, key, pl.final)
+				op.Status = "done"
+				continue
 			}
 		}
 		switch pl.kind {

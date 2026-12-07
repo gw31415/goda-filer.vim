@@ -15,6 +15,8 @@ local function hl()
   set('GodaFilerOpDelete', 'DiagnosticError')
   set('GodaFilerOpFailed', 'DiagnosticError')
   set('GodaFilerOpNotRun', 'Comment')
+  set('GodaFilerOpRestore', 'DiagnosticOk')
+  set('GodaFilerOpLost', 'Comment')
 end
 hl()
 vim.api.nvim_create_autocmd('ColorScheme', { callback = hl })
@@ -25,6 +27,9 @@ local labels = {
   copy = { 'Copy', 'GodaFilerOpCopy' },
   trash = { 'Trash', 'GodaFilerOpTrash' },
   delete = { 'Delete for good', 'GodaFilerOpDelete' },
+  restore = { 'Restore', 'GodaFilerOpRestore' },
+  -- Deleted for good: an undo cannot bring it back.
+  lost = { 'Cannot restore', 'GodaFilerOpLost' },
 }
 
 local function dirmark(op, p)
@@ -32,8 +37,12 @@ local function dirmark(op, p)
 end
 
 local function describe(op)
-  if op.kind == 'move' or op.kind == 'copy' then
+  if op.kind == 'restore' and op.src == op.dst then
+    return dirmark(op, op.dst) .. '  (from the trash)'
+  elseif op.kind == 'move' or op.kind == 'copy' or op.kind == 'restore' then
     return dirmark(op, op.src) .. ' → ' .. dirmark(op, op.dst)
+  elseif op.kind == 'lost' then
+    return dirmark(op, op.src) .. '  (deleted for good)'
   elseif op.kind == 'create' then
     return dirmark(op, op.dst)
   end
@@ -54,6 +63,9 @@ local function lines_of(ops, with_status)
       if op.status == 'failed' then
         text = text .. '  ✗ ' .. (op.error or '')
         group = 'GodaFilerOpFailed'
+      elseif op.status == 'skipped' then
+        text = text .. '  (skipped)'
+        group = 'GodaFilerOpNotRun'
       elseif op.status == 'not_run' then
         text = text .. '  (not run)'
         group = 'GodaFilerOpNotRun'

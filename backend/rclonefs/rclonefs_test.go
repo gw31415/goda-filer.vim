@@ -97,17 +97,17 @@ func TestMoveAcrossBackends(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := filer.NewSession(filer.Options{Openers: []backend.Opener{local.Opener(), rclonefs.Opener()}})
-	if _, err := s.Open(ctx, 1, dir, true); err != nil {
+	if _, err := s.Open(ctx, 1, dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Open(ctx, 2, ":memory:box", true); err != nil {
+	if _, err := s.Open(ctx, 2, ":memory:box"); err != nil {
 		t.Fatal(err)
 	}
-	l1, err := s.Render(ctx, 1)
+	l1, err := s.Render(ctx, 1, filer.State{Hidden: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Render(ctx, 2); err != nil {
+	if _, err := s.Render(ctx, 2, filer.State{Hidden: true}); err != nil {
 		t.Fatal(err)
 	}
 	p, err := s.Plan(ctx, []filer.Edit{{Buf: 1, Lines: nil}, {Buf: 2, Lines: []string{l1[0].Text, "new/x.txt"}}})

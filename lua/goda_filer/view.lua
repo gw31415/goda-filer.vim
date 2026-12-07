@@ -138,21 +138,8 @@ function M.decorate_later(buf, st)
   end)
 end
 
--- Change the lines without an undo step (an undo across a render would
--- bring back lines of what is not shown any more) and keep 'modified'.
-local function quietly(buf, f)
-  local modified = vim.bo[buf].modified
-  local modifiable = vim.bo[buf].modifiable
-  local ul = vim.bo[buf].undolevels
-  vim.bo[buf].modifiable = true
-  vim.bo[buf].undolevels = -1
-  f()
-  vim.bo[buf].undolevels = ul
-  vim.bo[buf].modifiable = modifiable
-  vim.bo[buf].modified = modified
-end
-
-local function texts(lines, st)
+-- The texts of lines from the Go side, their metadata kept in st.meta.
+function M.texts(lines, st)
   local out = {}
   for i, l in ipairs(lines) do
     out[i] = l.text
@@ -161,33 +148,37 @@ local function texts(lines, st)
   return out
 end
 
-function M.set_lines(buf, lines, st)
-  local cursor = {}
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    cursor[win] = vim.api.nvim_win_get_cursor(win)
+-- Set the lines of buf to texts, changing only the lines between the
+-- common start and end (so that marks and the cursor stay where they are).
+-- Returns false when nothing changed.
+function M.replace(buf, texts)
+  local old = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local a = 0
+  while a < #old and a < #texts and old[a + 1] == texts[a + 1] do
+    a = a + 1
   end
-  quietly(buf, function()
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, texts(lines, st))
-  end)
+  if a == #old and a == #texts then
+    return false
+  end
+  local b = 0
+  while b < #old - a and b < #texts - a and old[#old - b] == texts[#texts - b] do
+    b = b + 1
+  end
+  vim.api.nvim_buf_set_lines(buf, a, #old - b, false, vim.list_slice(texts, a + 1, #texts - b))
+  return true
+end
+
+-- Set the lines of a buffer loaded for the first time: no undo history
+-- before them.
+function M.reset(buf, texts)
+  local modifiable = vim.bo[buf].modifiable
+  local ul = vim.bo[buf].undolevels
+  vim.bo[buf].modifiable = true
+  vim.bo[buf].undolevels = -1
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, texts)
+  vim.bo[buf].undolevels = ul
+  vim.bo[buf].modifiable = modifiable
   vim.bo[buf].modified = false
-  for win, c in pairs(cursor) do
-    pcall(vim.api.nvim_win_set_cursor, win, { math.min(c[1], vim.api.nvim_buf_line_count(buf)), c[2] })
-  end
-  M.decorate(buf, st)
-end
-
-function M.insert_lines(buf, after, lines, st)
-  quietly(buf, function()
-    vim.api.nvim_buf_set_lines(buf, after, after, false, texts(lines, st))
-  end)
-  M.decorate(buf, st)
-end
-
-function M.delete_lines(buf, from, to, st)
-  quietly(buf, function()
-    vim.api.nvim_buf_set_lines(buf, from, to, false, {})
-  end)
-  M.decorate(buf, st)
 end
 
 function M.window_options(win)

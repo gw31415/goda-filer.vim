@@ -12,7 +12,7 @@ import (
 )
 
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
-const ScriptVersion = 1
+const ScriptVersion = 2
 
 // Options of the plugin.
 type Options struct {
@@ -57,47 +57,44 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 		// The configuration is fine: nothing to check.
 		"status": func(context.Context, sdk.Host, []any) (any, error) { return "", nil },
 
-		// open(buf, spec, {hidden}) -> {root, lines}
+		// open(buf, spec, state) -> {root, lines}
 		"open": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
 				buf  int
 				spec string
-				o    openOpts
+				st   filer.State
 			)
-			if err := sdk.DecodeArgs(params, &buf, &spec, sdk.Optional(&o)); err != nil {
+			if err := sdk.DecodeArgs(params, &buf, &spec, sdk.Optional(&st)); err != nil {
 				return nil, err
 			}
-			if _, err := p.s.Open(ctx, buf, spec, o.Hidden); err != nil {
+			if _, err := p.s.Open(ctx, buf, spec); err != nil {
 				return nil, err
 			}
-			return p.page(ctx, buf)
+			return p.page(ctx, buf, st)
 		},
-		// render(buf) -> {root, lines}: the view again, edits dropped.
+		// render(buf, state) -> {root, lines}: the view again, as state
+		// shows it (the directories open, the dot files).
 		"render": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			var buf int
-			if err := sdk.DecodeArgs(params, &buf); err != nil {
-				return nil, err
-			}
-			return p.page(ctx, buf)
-		},
-		// expand(buf, id, depth) -> lines to insert under the line of id.
-		"expand": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			var buf, id, depth int
-			if err := sdk.DecodeArgs(params, &buf, &id, &depth); err != nil {
-				return nil, err
-			}
-			return p.s.Expand(ctx, buf, id, depth)
-		},
-		// collapse(buf, id, ids): the lines of ids under id were removed.
-		"collapse": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
-				buf, id int
-				ids     []int
+				buf int
+				st  filer.State
 			)
-			if err := sdk.DecodeArgs(params, &buf, &id, &ids); err != nil {
+			if err := sdk.DecodeArgs(params, &buf, sdk.Optional(&st)); err != nil {
 				return nil, err
 			}
-			return nil, p.s.Collapse(buf, id, ids)
+			return p.page(ctx, buf, st)
+		},
+		// expand(buf, id, depth, state) -> lines to insert under the line
+		// of id.
+		"expand": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var (
+				buf, id, depth int
+				st             filer.State
+			)
+			if err := sdk.DecodeArgs(params, &buf, &id, &depth, sdk.Optional(&st)); err != nil {
+				return nil, err
+			}
+			return p.s.Expand(ctx, buf, id, depth, st)
 		},
 		"close": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var buf int
@@ -107,13 +104,6 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			p.s.Close(buf)
 			return nil, nil
 		},
-		"toggle_hidden": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			var buf int
-			if err := sdk.DecodeArgs(params, &buf); err != nil {
-				return nil, err
-			}
-			return p.s.ToggleHidden(buf)
-		},
 		// entry(id) -> {id, spec, local_path, dir, name}
 		"entry": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var id int
@@ -122,7 +112,7 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.s.Entry(id)
 		},
-		// plan([{buf, lines}]) -> {id, ops, simple, bufs}
+		// plan([{buf, lines, visible}]) -> {id, ops, simple, bufs}
 		"plan": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var edits []filer.Edit
 			if err := sdk.DecodeArgs(params, &edits); err != nil {
@@ -173,8 +163,8 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 	}
 }
 
-func (p *plugin) page(ctx context.Context, buf int) (any, error) {
-	lines, err := p.s.Render(ctx, buf)
+func (p *plugin) page(ctx context.Context, buf int, st filer.State) (any, error) {
+	lines, err := p.s.Render(ctx, buf, st)
 	if err != nil {
 		return nil, err
 	}

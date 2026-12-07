@@ -177,7 +177,11 @@ func (l *FS) Symlink(ctx context.Context, target, p string) error {
 
 func (l *FS) LocalPath(p string) (string, bool) { return l.abs(p), true }
 
-func (l *FS) Trash(ctx context.Context, p string) error { return trash(l.abs(p)) }
+func (l *FS) Trash(ctx context.Context, p string) (string, error) { return trash(l.abs(p)) }
+
+func (l *FS) Restore(ctx context.Context, token, dst string) error {
+	return restore(token, l.abs(dst))
+}
 
 func (l *FS) Decorate(ctx context.Context, dir string, names []string) (map[string]backend.Mark, error) {
 	return gitDecorate(ctx, l.abs(dir), names)

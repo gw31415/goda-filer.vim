@@ -73,11 +73,16 @@ func content(t *testing.T, p string) string {
 	return string(b)
 }
 
+// buf is a filer buffer: its lines, and its base (the IDs it showed and the
+// directories open) as the editor keeps it.
 type buf struct {
-	t     *testing.T
-	s     *filer.Session
-	n     int
-	lines []string
+	t        *testing.T
+	s        *filer.Session
+	n        int
+	lines    []string
+	visible  []int
+	expanded []int
+	noHidden bool
 }
 
 func newSession() *filer.Session {
@@ -86,7 +91,7 @@ func newSession() *filer.Session {
 
 func open(t *testing.T, s *filer.Session, n int, dir string) *buf {
 	t.Helper()
-	if _, err := s.Open(ctx, n, dir, true); err != nil {
+	if _, err := s.Open(ctx, n, dir); err != nil {
 		t.Fatal(err)
 	}
 	b := &buf{t: t, s: s, n: n}
@@ -96,14 +101,39 @@ func open(t *testing.T, s *filer.Session, n int, dir string) *buf {
 
 func (b *buf) render() {
 	b.t.Helper()
-	ls, err := b.s.Render(ctx, b.n)
+	ls, err := b.s.Render(ctx, b.n, filer.State{Hidden: !b.noHidden, Expanded: b.expanded})
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	b.lines = nil
+	b.lines, b.visible, b.expanded = nil, nil, nil
 	for _, l := range ls {
 		b.lines = append(b.lines, l.Text)
+		b.visible = append(b.visible, l.ID)
+		if l.Expanded {
+			b.expanded = append(b.expanded, l.ID)
+		}
 	}
+}
+
+// snap is what the editor keeps for an undo state: the lines and the
+// directories open.
+type snap struct {
+	lines    []string
+	expanded []int
+}
+
+func (b *buf) snap() snap {
+	return snap{slices.Clone(b.lines), slices.Clone(b.expanded)}
+}
+
+// undoTo goes back to a state: its base is the disk now, seen with that
+// state's directories open, and its lines are as they were.
+func (b *buf) undoTo(st snap) {
+	b.t.Helper()
+	b.expanded = slices.Clone(st.expanded)
+	b.render()
+	b.expanded = slices.Clone(st.expanded)
+	b.lines = slices.Clone(st.lines)
 }
 
 var idRe = regexp.MustCompile(`/\d+ `)
@@ -142,13 +172,18 @@ func (b *buf) expand(name string) {
 	l := b.lines[i]
 	depth = (len(l) - len(strings.TrimLeft(l, " "))) / 2
 	fmt.Sscanf(strings.TrimSpace(l), "/%d ", &id)
-	ls, err := b.s.Expand(ctx, b.n, id, depth+1)
+	ls, err := b.s.Expand(ctx, b.n, id, depth+1, filer.State{Hidden: !b.noHidden, Expanded: b.expanded})
 	if err != nil {
 		b.t.Fatal(err)
 	}
+	b.expanded = append(b.expanded, id)
 	var add []string
 	for _, x := range ls {
 		add = append(add, x.Text)
+		b.visible = append(b.visible, x.ID)
+		if x.Expanded {
+			b.expanded = append(b.expanded, x.ID)
+		}
 	}
 	b.lines = slices.Insert(b.lines, i+1, add...)
 }
@@ -180,7 +215,7 @@ func save(t *testing.T, s *filer.Session, bufs ...*buf) *filer.Result {
 func trySave(s *filer.Session, bufs ...*buf) (*filer.Result, error) {
 	var edits []filer.Edit
 	for _, b := range bufs {
-		edits = append(edits, filer.Edit{Buf: b.n, Lines: b.lines})
+		edits = append(edits, filer.Edit{Buf: b.n, Lines: b.lines, Visible: b.visible})
 	}
 	p, err := s.Plan(ctx, edits)
 	if err != nil {
@@ -335,10 +370,10 @@ func TestNeverOverwrite(t *testing.T) {
 	dir := t.TempDir()
 	tree(t, dir, "a", ".hidden")
 	s := newSession()
-	if _, err := s.Open(ctx, 1, dir, false); err != nil {
+	if _, err := s.Open(ctx, 1, dir); err != nil {
 		t.Fatal(err)
 	}
-	b := &buf{t: t, s: s, n: 1}
+	b := &buf{t: t, s: s, n: 1, noHidden: true}
 	b.render()
 	eq(t, b.shown(), []string{"a"})
 	b.set(0, b.id("a")+".hidden")
@@ -397,24 +432,6 @@ func TestTwoBuffersSameRootOnlyOneSaved(t *testing.T) {
 	eq(t, list(t, dir), []string{"f"})
 }
 
-func TestCollapseRefusesForeign(t *testing.T) {
-	dir := t.TempDir()
-	tree(t, dir, "d/x", "f")
-	s := newSession()
-	b := open(t, s, 1, dir)
-	b.expand("d/")
-	var did, xid, fid int
-	fmt.Sscanf(b.id("d/"), "/%d ", &did)
-	fmt.Sscanf(b.id("x"), "/%d ", &xid)
-	fmt.Sscanf(b.id("f"), "/%d ", &fid)
-	if err := s.Collapse(1, did, []int{xid, fid}); err == nil {
-		t.Fatal("collapse took a foreign entry")
-	}
-	if err := s.Collapse(1, did, []int{xid}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestParseErrors(t *testing.T) {
 	dir := t.TempDir()
 	tree(t, dir, "f")
@@ -427,5 +444,177 @@ func TestParseErrors(t *testing.T) {
 	b.lines = []string{b.lines[0], "x", "x"}
 	if _, err := trySave(s, b); err == nil {
 		t.Fatal("no error for two lines of one name")
+	}
+}
+
+func plan(t *testing.T, s *filer.Session, bufs ...*buf) []string {
+	t.Helper()
+	var edits []filer.Edit
+	for _, b := range bufs {
+		edits = append(edits, filer.Edit{Buf: b.n, Lines: b.lines, Visible: b.visible})
+	}
+	p, err := s.Plan(ctx, edits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Discard(p.ID)
+	var out []string
+	for _, op := range p.Ops {
+		base := func(p string) string {
+			if p == "" {
+				return ""
+			}
+			return filepath.Base(p)
+		}
+		out = append(out, op.Kind+" "+base(op.Src)+">"+base(op.Dst))
+	}
+	return out
+}
+
+func trashSession(t *testing.T) *filer.Session {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	return filer.NewSession(filer.Options{Openers: []backend.Opener{local.Opener()}, Trash: true})
+}
+
+func TestUndoRename(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a", "d/x")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	b.expand("d/")
+	old := b.snap()
+	b.set(b.find("a"), b.id("a")+"b")
+	b.set(b.find("d/"), b.id("d/")+"e/")
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"b", "e/", "e/x"})
+	b.undoTo(old)
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"a", "d/", "d/x"})
+}
+
+func TestUndoTrash(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "f", "d/x", "d/y/z")
+	s := trashSession(t)
+	b := open(t, s, 1, dir)
+	b.expand("d/")
+	old := b.snap()
+	b.del("f")
+	b.lines = b.lines[:1] // d/ without what is in it: deletes x and y/
+	b.del("d/")
+	b.add("g")
+	r := save(t, s, b)
+	if len(r.Ops) != 3 {
+		t.Fatalf("ops %+v", r.Ops)
+	}
+	eq(t, list(t, dir), []string{"g"})
+	b.undoTo(old)
+	got := plan(t, s, b)
+	eq(t, got, []string{"restore d>d", "restore f>f", "trash g>"})
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"d/", "d/x", "d/y/", "d/y/z", "f"})
+	if c := content(t, filepath.Join(dir, "d/y/z")); c != "content of d/y/z" {
+		t.Fatal(c)
+	}
+	// The IDs came back: the lines of before are what a render shows.
+	b.render()
+	eq(t, b.lines, old.lines)
+}
+
+func TestUndoTrashRenamed(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "f")
+	s := trashSession(t)
+	b := open(t, s, 1, dir)
+	old := b.snap()
+	b.del("f")
+	save(t, s, b)
+	b.undoTo(old)
+	b.set(0, b.id("f")+"back")
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"back"})
+}
+
+func TestUndoDeleteForGood(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "f", "g")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	old := b.snap()
+	b.del("f")
+	save(t, s, b)
+	b.undoTo(old)
+	eq(t, plan(t, s, b), []string{"lost f>f"})
+	r := save(t, s, b)
+	if r.Ops[0].Status != "skipped" {
+		t.Fatalf("%+v", r.Ops[0])
+	}
+	eq(t, list(t, dir), []string{"g"})
+}
+
+func TestUndoCreateAndCopy(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a")
+	s := trashSession(t)
+	b := open(t, s, 1, dir)
+	old := b.snap()
+	b.add("new/")
+	b.add(b.id("a") + "a2")
+	typed := b.snap()
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"a", "a2", "new/"})
+	// Back to the lines as typed: the same entries, nothing to do.
+	b.undoTo(typed)
+	eq(t, plan(t, s, b), nil)
+	// Back to before: what was made goes.
+	b.undoTo(old)
+	eq(t, plan(t, s, b), []string{"trash a2>", "trash new>"})
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"a"})
+}
+
+func TestTypedAgainIsTheSame(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "d/x", "f")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	b.set(b.find("d/"), "d/")
+	b.set(b.find("f"), "f")
+	eq(t, plan(t, s, b), nil)
+	// A directory where a file was is another entry.
+	b.set(b.find("f"), "f/")
+	eq(t, plan(t, s, b), []string{"create >f", "delete f>"})
+}
+
+func TestUndoMoveBetweenBuffers(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "A/f", "B/")
+	s := newSession()
+	a := open(t, s, 1, filepath.Join(dir, "A"))
+	b := open(t, s, 2, filepath.Join(dir, "B"))
+	oldA := a.snap()
+	line := a.lines[a.find("f")]
+	a.del("f")
+	b.add(line)
+	save(t, s, a, b)
+	eq(t, list(t, dir), []string{"A/", "B/", "B/f"})
+	// An undo in A only: back from B.
+	a.undoTo(oldA)
+	eq(t, plan(t, s, a), []string{"move f>f"})
+	save(t, s, a)
+	eq(t, list(t, dir), []string{"A/", "A/f", "B/"})
+}
+
+func TestExpandGone(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "d/x")
+	s := trashSession(t)
+	b := open(t, s, 1, dir)
+	var id int
+	fmt.Sscanf(b.id("d/"), "/%d ", &id)
+	b.del("d/")
+	save(t, s, b)
+	if _, err := s.Expand(ctx, 1, id, 1, filer.State{}); err == nil {
+		t.Fatal("expanded a deleted directory")
 	}
 }

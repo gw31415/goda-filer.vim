@@ -9,19 +9,25 @@ import (
 	"github.com/gw31415/goda-filer.vim/backend"
 )
 
-// Edit is the text of a modified buffer.
+// Edit is the text of a modified buffer, and the IDs that its base (what
+// the buffer would show of the disk now, as it is shown at this state of its
+// undo) holds: an ID of the base that is on no line is deleted.
 type Edit struct {
-	Buf   int      `json:"buf"`
-	Lines []string `json:"lines"`
+	Buf     int      `json:"buf"`
+	Lines   []string `json:"lines"`
+	Visible []int    `json:"visible"`
 }
 
 // Op is one change of a plan, for the user to confirm.
 type Op struct {
-	Kind   string `json:"kind"` // create, move, copy, trash, delete
+	// create, move, copy, trash, delete; restore (from the trash, the line
+	// of a deleted entry back by an undo); lost (the same, of an entry
+	// deleted for good: not run).
+	Kind   string `json:"kind"`
 	Src    string `json:"src,omitempty"`
 	Dst    string `json:"dst,omitempty"`
 	Dir    bool   `json:"dir"`
-	Status string `json:"status,omitempty"` // done, failed, not_run
+	Status string `json:"status,omitempty"` // done, failed, not_run, skipped
 	Error  string `json:"error,omitempty"`
 
 	pl   *pline
@@ -46,6 +52,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	defer s.mu.Unlock()
 	p := &Plan{}
 	views := map[int]*View{}
+	visible := map[int]map[int]bool{} // buf -> IDs of its base
 	for _, e := range edits {
 		v, err := s.view(e.Buf)
 		if err != nil {
@@ -55,13 +62,17 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			continue
 		}
 		views[e.Buf] = v
+		visible[e.Buf] = map[int]bool{}
+		for _, id := range e.Visible {
+			visible[e.Buf][id] = true
+		}
 		p.Bufs = append(p.Bufs, e.Buf)
 		pls, err := s.parseBuffer(v, e.Lines)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %v", v.Spec, err)
 		}
 		root := s.nodes[v.Root]
-		if root == nil {
+		if root == nil || root.Gone {
 			return nil, fmt.Errorf("%s is gone", v.Spec)
 		}
 		for _, pl := range pls {
@@ -83,9 +94,24 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		return i != nil && i.view.Key == pl.view.Key && i.final == pl.final
 	}
 	for _, pl := range p.lines {
+		n := s.nodes[pl.id]
 		switch {
 		case pl.id == 0:
 			pl.kind = kNew
+		case n.Gone && ident[pl.id] != pl:
+			return nil, fmt.Errorf("line %d: %s is deleted: it can come back on one line only", pl.lnum, s.display(n.Key, n.Path))
+		case n.Gone && n.GoneRoot == n.ID:
+			// Back by an undo: from the trash, where the line is.
+			pl.kind = kMove
+			if n.Trash == "" || n.Key != pl.view.Key {
+				pl.kind = kLost
+			}
+		case n.Gone:
+			// In a deleted directory: it comes back (or not) with it, in it.
+			pl.kind = kLost
+			if s.carried(pl) {
+				pl.kind = kStay
+			}
 		case real(pl):
 			if ident[pl.id] == pl && !s.carried(pl) {
 				pl.kind = kMove
@@ -99,25 +125,45 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		}
 	}
 
-	if err := s.checkViews(p.lines, views, real); err != nil {
+	// The entries of the bases that are on no line.
+	gone := map[int]*Node{}
+	for _, vis := range visible {
+		for id := range vis {
+			if ident[id] == nil {
+				if n, ok := s.nodes[id]; ok && !n.Gone {
+					gone[id] = n
+				}
+			}
+		}
+	}
+	// A new line, or a copy with nothing under it, that names such an entry
+	// (the same place, a directory or not alike) is that entry: a line typed
+	// again, or one of before a save that made it, back by an undo.
+	for _, pl := range p.lines {
+		if pl.kind != kNew && pl.kind != kCopy {
+			continue
+		}
+		if pl.kind == kCopy && hasChild(p.lines, pl) {
+			continue
+		}
+		for id, n := range gone {
+			if n.Key == pl.view.Key && n.Path == pl.final && n.isDir() == pl.dir {
+				pl.id, pl.kind = id, kStay
+				ident[id] = pl
+				delete(gone, id)
+				break
+			}
+		}
+	}
+
+	if err := s.checkViews(p.lines, visible); err != nil {
 		return nil, err
 	}
 	if err := s.checkFinals(p.lines); err != nil {
 		return nil, err
 	}
 
-	// Deletes: the IDs shown in the saved buffers that are nowhere now. Only
-	// the top one of a deleted tree.
-	gone := map[int]*Node{}
-	for _, v := range views {
-		for id := range v.Visible {
-			if ident[id] == nil {
-				if n, ok := s.nodes[id]; ok {
-					gone[id] = n
-				}
-			}
-		}
-	}
+	// Deletes: only the top one of a deleted tree.
 	var deletes []*Node
 	for _, n := range gone {
 		top := true
@@ -148,8 +194,13 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			op.Kind = "create"
 		case kMove:
 			op.Kind = "move"
+			if s.nodes[pl.id].Gone {
+				op.Kind = "restore"
+			}
 		case kCopy:
 			op.Kind = "copy"
+		case kLost:
+			op.Kind = "lost"
 		default:
 			continue
 		}
@@ -162,8 +213,16 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 				}
 			}
 		}
+		if op.Kind == "lost" {
+			simple = false
+			p.Ops = append(p.Ops, op)
+			continue
+		}
 		if err := s.writable(pl.view.Key, op.Dst); err != nil {
 			return nil, err
+		}
+		if op.Kind == "restore" {
+			simple = false
 		}
 		if !s.backends[pl.view.Key].Info().Local || (op.node != nil && !s.backends[op.node.Key].Info().Local) {
 			simple = false
@@ -254,15 +313,24 @@ func (s *Session) identities(lines []*pline) map[int]*pline {
 	}
 }
 
+func hasChild(lines []*pline, pl *pline) bool {
+	for _, c := range lines {
+		if c.parent == pl {
+			return true
+		}
+	}
+	return false
+}
+
 // checkViews: an entry shown in two saved buffers must be changed the same
 // way in both, else what to do is not clear.
-func (s *Session) checkViews(lines []*pline, views map[int]*View, real func(*pline) bool) error {
-	if len(views) < 2 {
+func (s *Session) checkViews(lines []*pline, visible map[int]map[int]bool) error {
+	if len(visible) < 2 {
 		return nil
 	}
 	inPlace := map[int]map[int]bool{} // id -> buf -> stays
 	for _, pl := range lines {
-		if pl.id == 0 || !pl.view.Visible[pl.id] {
+		if pl.id == 0 || !visible[pl.buf][pl.id] {
 			continue
 		}
 		if inPlace[pl.id] == nil {
@@ -273,21 +341,24 @@ func (s *Session) checkViews(lines []*pline, views map[int]*View, real func(*pli
 		}
 	}
 	ids := map[int]bool{}
-	for _, v := range views {
-		for id := range v.Visible {
+	for _, vis := range visible {
+		for id := range vis {
 			ids[id] = true
 		}
 	}
 	for id := range ids {
+		n, ok := s.nodes[id]
+		if !ok || n.Gone {
+			continue
+		}
 		var seen []bool
-		for buf, v := range views {
-			if v.Visible[id] {
+		for buf, vis := range visible {
+			if vis[id] {
 				seen = append(seen, inPlace[id][buf])
 			}
 		}
 		for _, x := range seen[1:] {
 			if x != seen[0] {
-				n := s.nodes[id]
 				return fmt.Errorf("%s is changed in one buffer but not in another: make the change in one buffer", s.display(n.Key, n.Path))
 			}
 		}

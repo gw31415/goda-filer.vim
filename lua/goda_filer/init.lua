@@ -9,6 +9,7 @@
 -- this side shows and edits.
 local view = require('goda_filer.view')
 local confirm = require('goda_filer.confirm')
+local history = require('goda_filer.history')
 
 local M = {}
 
@@ -69,36 +70,119 @@ local function errmsg(e)
 end
 
 -- The state of the filer buffers: buf -> {spec, root, meta (id -> line),
--- win_kind}.
+-- kind (of window), snaps (seq -> snapshot, see history.lua)}.
 M.bufs = {}
+
+-- The renders of the disk so far: a snapshot of an older one is rendered
+-- again before it is the base of a state.
+local gen = 0
+
+-- The buffers of the last save that applied something, and the seq each was
+-- left at: buf -> seq.
+M.last_write = nil
 
 local function is_filer(buf)
   return M.bufs[buf] ~= nil and vim.api.nvim_buf_is_valid(buf)
 end
 
-local function render(buf, page)
-  local st = M.bufs[buf]
-  st.root = page.root
-  st.meta = {}
-  view.set_lines(buf, page.lines, st)
-  vim.bo[buf].modifiable = not page.root.read_only
+local function lines_of(buf)
+  return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 end
 
--- Render buf again from the backend (edits are dropped).
-local function refresh(buf)
-  local ok, page = pcall(req, 'render', buf)
+-- The snapshot that is the base of the undo state of buf, rendered again
+-- when the disk was rendered since. Returns nil and an error when the
+-- directory cannot be listed.
+local function current(buf)
+  local st = M.bufs[buf]
+  if not next(st.snaps) then
+    return nil, 'not loaded'
+  end
+  local s = st.snaps[history.nearest(buf, st.snaps)]
+  if s.gen < gen then
+    local ok, page = pcall(req, 'render', buf, history.state(s))
+    if not ok then
+      return nil, errmsg(page)
+    end
+    st.root = page.root
+    s.lines = view.texts(page.lines, st)
+    s.gen = gen
+  end
+  return s
+end
+
+-- 'modified' of buf: its text is not its base. (Vim's own flag would say
+-- that a directory opened or a render after a save is a change, and an
+-- undo puts back the flag of the time of the change.)
+local function update_modified(buf)
+  if not M.bufs[buf] or not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+  local s = next(M.bufs[buf].snaps) and current(buf)
+  if s then
+    vim.bo[buf].modified = not vim.deep_equal(lines_of(buf), s.lines)
+  end
+end
+
+-- Keep a snapshot of the state buf is in: exp, hidden and the lines of the
+-- base.
+local function snapshot(buf, exp, hidden, lines)
+  M.bufs[buf].snaps[history.seq(buf)] = { exp = exp, hidden = hidden, gen = gen, lines = lines }
+end
+
+local function exp_of(lines)
+  local exp = {}
+  for _, l in ipairs(lines) do
+    if l.expanded then
+      exp[l.id] = true
+    end
+  end
+  return exp
+end
+
+-- Render buf from the disk again with the view of its state (or hidden
+-- flipped), as an undo step (joined to the last one when join). The text
+-- becomes the base: edits are dropped, and an undo brings them back.
+local function rerender(buf, join, flip_hidden)
+  local st = M.bufs[buf]
+  local s = st.snaps[history.nearest(buf, st.snaps)]
+  local state = history.state(s)
+  if flip_hidden then
+    state.hidden = not state.hidden
+  end
+  local ok, page = pcall(req, 'render', buf, state)
   if not ok then
     notify(errmsg(page), vim.log.levels.ERROR)
     return false
   end
-  render(buf, page)
+  st.root = page.root
+  local texts = view.texts(page.lines, st)
+  if not vim.deep_equal(lines_of(buf), texts) then
+    history.step(buf, join, function() view.replace(buf, texts) end)
+  end
+  snapshot(buf, exp_of(page.lines), state.hidden, texts)
+  vim.bo[buf].modifiable = not page.root.read_only
+  update_modified(buf)
+  view.decorate(buf, st)
   return true
+end
+
+-- Read the directory of buf again (refused when it has edits).
+local function refresh(buf)
+  update_modified(buf)
+  if vim.bo[buf].modified then
+    notify('save or undo the changes before reading the directory again', vim.log.levels.WARN)
+    return false
+  end
+  gen = gen + 1
+  return rerender(buf, false)
 end
 
 local function setup_buffer(buf)
   vim.bo[buf].buftype = 'acwrite'
   vim.bo[buf].bufhidden = 'hide'
   vim.bo[buf].swapfile = false
+  -- The IDs mean nothing in another session.
+  vim.bo[buf].undofile = false
   vim.bo[buf].filetype = 'goda_filer'
   local group = vim.api.nvim_create_augroup('goda_filer_buf_' .. buf, { clear = true })
   vim.api.nvim_create_autocmd('BufWriteCmd', {
@@ -108,6 +192,10 @@ local function setup_buffer(buf)
   vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
     group = group, buffer = buf,
     callback = function() view.decorate_later(buf, M.bufs[buf]) end,
+  })
+  vim.api.nvim_create_autocmd({ 'TextChanged', 'InsertLeave' }, {
+    group = group, buffer = buf,
+    callback = function() update_modified(buf) end,
   })
   -- Keep the cursor off the hidden ID, so that an edit starts at the name.
   vim.api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI' }, {
@@ -140,12 +228,14 @@ local function setup_buffer(buf)
   end
 end
 
--- Open spec in buf (a new buffer when nil). Returns the buffer or nil.
+-- Open spec in buf (a new buffer when nil), with no undo history. Returns
+-- the buffer or nil.
 local function load(buf, spec)
   local new = buf == nil
   buf = buf or vim.api.nvim_create_buf(true, false)
-  M.bufs[buf] = M.bufs[buf] or { meta = {} }
-  local ok, page = pcall(req, 'open', buf, spec, { hidden = M.config.hidden })
+  local st = { meta = {}, snaps = {} }
+  M.bufs[buf] = st
+  local ok, page = pcall(req, 'open', buf, spec, { hidden = M.config.hidden, expanded = {} })
   if not ok then
     M.bufs[buf] = nil
     if new then
@@ -154,9 +244,14 @@ local function load(buf, spec)
     notify(errmsg(page), vim.log.levels.ERROR)
     return nil
   end
-  M.bufs[buf].spec = spec
+  st.spec = spec
+  st.root = page.root
   setup_buffer(buf)
-  render(buf, page)
+  local texts = view.texts(page.lines, st)
+  view.reset(buf, texts)
+  snapshot(buf, {}, M.config.hidden, texts)
+  vim.bo[buf].modifiable = not page.root.read_only
+  view.decorate(buf, st)
   return buf
 end
 
@@ -229,8 +324,12 @@ function M.open(spec, opts)
       return
     end
     vim.api.nvim_buf_set_name(buf, name)
-  elseif not vim.bo[buf].modified then
-    refresh(buf)
+  else
+    update_modified(buf)
+    if not vim.bo[buf].modified then
+      gen = gen + 1
+      rerender(buf, false)
+    end
   end
   show(buf, opts.kind or M.config.kind)
   return buf
@@ -251,10 +350,11 @@ function M._reopen(buf)
   local name = vim.api.nvim_buf_get_name(buf)
   local spec = name:gsub('^goda%-filer://', ''):gsub(' %(%d+%)$', '')
   if is_filer(buf) then
-    if vim.bo[buf].modified then
-      return
+    update_modified(buf)
+    if not vim.bo[buf].modified then
+      gen = gen + 1
+      rerender(buf, false)
     end
-    refresh(buf)
   else
     load(buf, spec)
   end
@@ -277,37 +377,151 @@ local function next_is_child(buf, lnum, indent)
   return view.parse(next).indent > indent
 end
 
-local function expand(buf, lnum, p)
-  local depth = math.floor(p.indent / 2) + 1
-  local ok, lines = pcall(req, 'expand', buf, p.id, depth)
-  if not ok then
-    notify(errmsg(lines), vim.log.levels.ERROR)
-    return
+-- The line of id in lines: its index, and how many lines have it.
+local function find(lines, id)
+  local at, n = nil, 0
+  for i, l in ipairs(lines) do
+    if view.parse(l).id == id then
+      at = at or i
+      n = n + 1
+    end
   end
-  view.insert_lines(buf, lnum, lines, M.bufs[buf])
+  return at, n
+end
+
+-- The lines under line i (of indent) in lines: the index of the last one
+-- (i when none), and their texts with the indent from line i, blank lines
+-- left out.
+local function subtree(lines, i, indent)
+  local last, out = i, {}
+  for j = i + 1, #lines do
+    local l = lines[j]
+    if vim.trim(l) ~= '' then
+      local c = view.parse(l)
+      if c.indent <= indent then
+        break
+      end
+      table.insert(out, string.rep(' ', c.indent - indent) .. l:gsub('^[ \t]*', ''))
+      last = j
+    end
+  end
+  return last, out
+end
+
+local function warn(msg)
+  notify(msg, vim.log.levels.WARN)
+end
+
+local function expand(buf, lnum, p)
+  local st = M.bufs[buf]
+  local s, err = current(buf)
+  if not s then
+    return notify(err, vim.log.levels.ERROR)
+  end
+  local bi = find(s.lines, p.id)
+  local _, n = find(lines_of(buf), p.id)
+  if not bi then
+    return warn(p.name .. '/ is not on the disk yet: save first')
+  elseif n > 1 then
+    return warn(p.name .. '/ is on ' .. n .. ' lines: save first')
+  end
+  local bp = view.parse(s.lines[bi])
+  if subtree(s.lines, bi, bp.indent) > bi then
+    return warn('the lines in ' .. p.name .. '/ were deleted: save or undo first')
+  end
+  local exp = vim.deepcopy(s.exp)
+  exp[p.id] = true
+  local state = history.state({ exp = exp, hidden = s.hidden })
+  local ok, lines = pcall(req, 'expand', buf, p.id, math.floor(bp.indent / 2) + 1, state)
+  if not ok then
+    return notify(errmsg(lines), vim.log.levels.ERROR)
+  end
+  local add = view.texts(lines, st)
+  for id in pairs(exp_of(lines)) do
+    exp[id] = true
+  end
+  -- The text of the directory may be indented otherwise than its base.
+  local shift = p.indent - bp.indent
+  local shown = {}
+  for i, t in ipairs(add) do
+    local ws = t:match('^ *')
+    shown[i] = string.rep(' ', math.max(0, #ws + shift)) .. t:sub(#ws + 1)
+  end
+  local base = vim.list_extend(vim.list_slice(s.lines, 1, bi), add)
+  vim.list_extend(base, s.lines, bi + 1)
+  history.step(buf, false, function()
+    vim.api.nvim_buf_set_lines(buf, lnum, lnum, false, shown)
+  end)
+  snapshot(buf, exp, s.hidden, base)
+  update_modified(buf)
+  view.decorate(buf, st)
+end
+
+-- Can the directory of line i (p) of text be closed? Returns the index of
+-- its last line in text, and the index of its line in base (nil when it
+-- is not there), or nil when the lines in it were edited.
+local function closable(text, i, p, base)
+  local last, inside = subtree(text, i, p.indent)
+  local bi = p.id and find(base, p.id)
+  local was = {}
+  if bi then
+    was = select(2, subtree(base, bi, view.parse(base[bi]).indent))
+  end
+  if not vim.deep_equal(inside, was) then
+    return nil
+  end
+  return last, bi
+end
+
+-- Close the directories of lines (text index -> parse of the line, none
+-- inside another) in one undo step.
+local function close(buf, s, dirs)
+  local text = lines_of(buf)
+  local exp = vim.deepcopy(s.exp)
+  local cut = {} -- base indexes to drop
+  local ranges = {}
+  for i, d in pairs(dirs) do
+    table.insert(ranges, { i, d.last })
+    if d.bi then
+      local blast = subtree(s.lines, d.bi, view.parse(s.lines[d.bi]).indent)
+      for j = d.bi + 1, blast do
+        cut[j] = true
+        local id = view.parse(s.lines[j]).id
+        if id then
+          exp[id] = nil
+        end
+      end
+    end
+    exp[d.p.id] = nil
+  end
+  table.sort(ranges, function(a, b) return a[1] > b[1] end)
+  local base = {}
+  for j, l in ipairs(s.lines) do
+    if not cut[j] then
+      table.insert(base, l)
+    end
+  end
+  history.step(buf, false, function()
+    for _, r in ipairs(ranges) do
+      vim.api.nvim_buf_set_lines(buf, r[1], r[2], false, {})
+    end
+  end)
+  snapshot(buf, exp, s.hidden, base)
+  update_modified(buf)
+  view.decorate(buf, M.bufs[buf])
+  return #text
 end
 
 local function collapse(buf, lnum, p)
-  local all = vim.api.nvim_buf_get_lines(buf, lnum, -1, false)
-  local ids, n = {}, 0
-  for _, l in ipairs(all) do
-    if vim.trim(l) ~= '' then
-      local c = view.parse(l)
-      if c.indent <= p.indent then
-        break
-      end
-      if c.id then
-        table.insert(ids, c.id)
-      end
-    end
-    n = n + 1
+  local s, err = current(buf)
+  if not s then
+    return notify(err, vim.log.levels.ERROR)
   end
-  local ok, err = pcall(req, 'collapse', buf, p.id, ids)
-  if not ok then
-    notify(errmsg(err), vim.log.levels.WARN)
-    return
+  local last, bi = closable(lines_of(buf), lnum, p, s.lines)
+  if not last then
+    return warn('the lines in ' .. p.name .. '/ were edited: save or undo them first')
   end
-  view.delete_lines(buf, lnum, lnum + n, M.bufs[buf])
+  close(buf, s, { [lnum] = { p = p, last = last, bi = bi } })
 end
 
 -- The window to open a file in, from a filer window.
@@ -345,14 +559,6 @@ local function entry(id)
     return nil
   end
   return e
-end
-
-local function guard_modified(buf, what)
-  if vim.bo[buf].modified then
-    notify('save or undo the changes before ' .. what, vim.log.levels.WARN)
-    return true
-  end
-  return false
 end
 
 M.actions = {}
@@ -406,25 +612,43 @@ function M.actions.collapse()
   end
 end
 
+-- Close every directory whose lines were not edited, and say how many were
+-- left open.
 function M.actions.collapse_all()
   local buf = vim.api.nvim_get_current_buf()
-  if guard_modified(buf, 'closing every directory') then
-    return
+  local s, err = current(buf)
+  if not s then
+    return notify(err, vim.log.levels.ERROR)
   end
-  local lnum = 1
-  while lnum <= vim.api.nvim_buf_line_count(buf) do
-    local p = view.parse(vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1])
-    if p.id and p.indent == 0 and next_is_child(buf, lnum, p.indent) then
-      collapse(buf, lnum, p)
+  local text = lines_of(buf)
+  local dirs, left, any = {}, {}, false
+  local i = 1
+  while i <= #text do
+    local p = view.parse(text[i])
+    if vim.trim(text[i]) ~= '' and next_is_child(buf, i, p.indent) then
+      local last, bi = closable(text, i, p, s.lines)
+      if last then
+        dirs[i] = { p = p, last = last, bi = bi }
+        any = true
+        i = last
+      else
+        table.insert(left, p.name .. '/')
+      end
     end
-    lnum = lnum + 1
+    i = i + 1
+  end
+  if any then
+    close(buf, s, dirs)
+  end
+  if #left > 0 then
+    warn('left open, with edits inside: ' .. table.concat(left, ' '))
   end
 end
 
 function M.actions.parent()
   local buf = vim.api.nvim_get_current_buf()
   local st = M.bufs[buf]
-  if not st.root.parent or guard_modified(buf, 'leaving this directory') then
+  if not st.root.parent then
     return
   end
   local from = st.root.spec
@@ -448,11 +672,11 @@ end
 
 function M.actions.toggle_hidden()
   local buf = vim.api.nvim_get_current_buf()
-  if guard_modified(buf, 'showing or hiding dot files') then
-    return
+  update_modified(buf)
+  if vim.bo[buf].modified then
+    return warn('save or undo the changes before showing or hiding dot files')
   end
-  pcall(req, 'toggle_hidden', buf)
-  refresh(buf)
+  rerender(buf, false, true)
 end
 
 function M.actions.system_open()
@@ -464,11 +688,7 @@ function M.actions.system_open()
 end
 
 function M.actions.refresh()
-  local buf = vim.api.nvim_get_current_buf()
-  if guard_modified(buf, 'reading the directory again') then
-    return
-  end
-  refresh(buf)
+  refresh(vim.api.nvim_get_current_buf())
 end
 
 function M.actions.close()
@@ -484,12 +704,41 @@ function M.actions.close()
   end
 end
 
+-- After a save, render every filer buffer again. A buffer that was saved
+-- gets the render joined to its last change when the save did all it had
+-- to (so that u goes back to before it, and :write undoes the save), and
+-- as a step of its own when it stopped (u brings back what is left to do).
+local function after_save(saved, joined)
+  gen = gen + 1
+  for buf in pairs(M.bufs) do
+    if is_filer(buf) then
+      rerender(buf, joined and saved[buf])
+    end
+  end
+  M.last_write = {}
+  for buf in pairs(saved) do
+    if is_filer(buf) then
+      M.last_write[buf] = history.seq(buf)
+    end
+  end
+end
+
 -- Save every modified filer buffer together.
 function M.save()
-  local edits = {}
+  local edits, saved = {}, {}
   for buf in pairs(M.bufs) do
-    if is_filer(buf) and vim.bo[buf].modified then
-      table.insert(edits, { buf = buf, lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false) })
+    if is_filer(buf) then
+      local s, err = current(buf)
+      if not s then
+        return notify(err, vim.log.levels.ERROR)
+      end
+      update_modified(buf)
+      if vim.bo[buf].modified then
+        table.insert(edits, {
+          buf = buf, lines = lines_of(buf), visible = history.ids(s.lines, view.parse),
+        })
+        saved[buf] = true
+      end
     end
   end
   if #edits == 0 then
@@ -501,19 +750,12 @@ function M.save()
     return
   end
   if #plan.ops == 0 then
-    for _, e in ipairs(edits) do
-      refresh(e.buf)
-    end
     pcall(req, 'discard', plan.id)
-    return
+    return after_save(saved, true)
   end
   local function apply()
     local ok2, res = pcall(req, 'apply', plan.id)
-    for buf in pairs(M.bufs) do
-      if is_filer(buf) and (not vim.bo[buf].modified or vim.tbl_contains(plan.bufs, buf)) then
-        refresh(buf)
-      end
-    end
+    after_save(saved, ok2 and res.ok)
     if not ok2 then
       notify(errmsg(res), vim.log.levels.ERROR)
       return
@@ -536,6 +778,24 @@ function M.save()
       end
     end)
   end)
+end
+
+-- Undo the last save in every buffer it saved, and save that: what the
+-- save did is undone on the disk (what it deleted for good stays deleted).
+function M.undo_write()
+  if not M.last_write or next(M.last_write) == nil then
+    return warn('no save to undo')
+  end
+  for buf, seq in pairs(M.last_write) do
+    if not is_filer(buf) or history.seq(buf) ~= seq then
+      return warn('a buffer of the last save changed since: undo in each buffer, then :write')
+    end
+  end
+  for buf in pairs(M.last_write) do
+    vim.api.nvim_buf_call(buf, function() vim.cmd('silent undo') end)
+  end
+  M.last_write = nil
+  M.save()
 end
 
 -- Files of a backend without a local path (goda-filer-file://spec).

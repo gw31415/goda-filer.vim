@@ -8,6 +8,10 @@ let g:loaded_goda_filer = 1
 command! -bang -nargs=? -complete=dir GodaFiler
       \ lua require('goda_filer').open(<q-args>, { new = ('<bang>' == '!') })
 
+" :GodaFilerUndoWrite  undo the last save: u in each buffer it saved, then
+"                     :write
+command! GodaFilerUndoWrite lua require('goda_filer').undo_write()
+
 augroup goda_filer
   autocmd!
   autocmd BufReadCmd goda-filer://* lua require('goda_filer')._reopen(tonumber(vim.fn.expand('<abuf>')))

@@ -30,6 +30,7 @@ const (
 	kMove             // the entry itself, moved here
 	kCopy             // a copy of the entry
 	kCarriedCopy      // inside a copied directory: copied with it
+	kLost             // a deleted entry that cannot come back
 )
 
 func indentWidth(s string) (int, string) {
