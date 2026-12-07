@@ -230,6 +230,7 @@ local function reload(buf, flip_hidden)
   st.root = page.root
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
+  st.holds = {}
   set_base(buf, exp_of(page.lines), state.hidden, texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
@@ -245,6 +246,10 @@ local function refresh(buf)
   end
   return reload(buf)
 end
+
+-- Open the directories that the current undo state holds closed (set
+-- below).
+local reopen
 
 local function setup_buffer(buf)
   vim.bo[buf].buftype = 'acwrite'
@@ -282,6 +287,7 @@ local function setup_buffer(buf)
   vim.api.nvim_create_autocmd({ 'TextChanged', 'InsertLeave' }, {
     group = group, buffer = buf,
     callback = function()
+      reopen(buf)
       update_modified(buf)
       recolor_later()
     end,
@@ -349,6 +355,7 @@ local function load(buf, spec)
   setup_buffer(buf)
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
+  st.holds = {}
   set_base(buf, {}, config.get('hidden'), texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
@@ -464,6 +471,43 @@ local function subtree(lines, i, indent)
   return last, out
 end
 
+-- The text of an undo state with its hold: the lines with the directories
+-- that it holds closed opened (real), and the IDs of those (hidden).
+local function held(text, hold)
+  if hold then
+    return vim.deepcopy(hold.real), vim.deepcopy(hold.hidden)
+  end
+  return text, {}
+end
+
+-- The lines shown for real with the directories of hidden closed, and the
+-- hold to keep (nil when none is closed).
+local function shown_of(real, hidden)
+  if next(hidden) == nil then
+    return real, nil
+  end
+  local drop = {}
+  for id in pairs(hidden) do
+    local at, n = find(real, id)
+    if n == 1 then
+      for j = at + 1, subtree(real, at, view.parse(real[at]).indent) do
+        drop[j] = true
+      end
+    end
+  end
+  local out, line = {}, nil
+  for j, l in ipairs(real) do
+    if not drop[j] then
+      table.insert(out, l)
+      local id = view.parse(l).id
+      if not line and id and hidden[id] then
+        line = #out
+      end
+    end
+  end
+  return out, { real = real, hidden = hidden, line = line }
+end
+
 local function warn(msg)
   notify(msg, vim.log.levels.WARN)
 end
@@ -498,10 +542,14 @@ local function expand(buf, lnum, p)
   end
   -- Put the lines under the directory in a text (the base, the lines and
   -- every state of the undo history), indented as the directory is there.
-  -- A text where it is not on one line is kept as it is.
+  -- A text where it is not on one line, or open already, is kept as it is.
   local function put(text)
     local at, n = find(text, p.id)
     if n ~= 1 then
+      return text
+    end
+    local next = text[at + 1]
+    if next and vim.trim(next) ~= '' and view.parse(next).indent > view.parse(text[at]).indent then
       return text
     end
     local shift = view.parse(text[at]).indent - bp.indent
@@ -512,14 +560,77 @@ local function expand(buf, lnum, p)
     end
     return vim.list_extend(out, text, at + 1)
   end
+  -- A state that holds the directory closed shows the lines it held.
+  local function open(text, hold)
+    local real, hidden = held(text, hold)
+    if hidden[p.id] then
+      hidden[p.id] = nil
+    else
+      real = put(real)
+    end
+    return shown_of(real, hidden)
+  end
   local col = vim.api.nvim_win_get_cursor(0)[2]
-  history.rebuild(buf, put)
+  st.holds = history.rebuild(buf, open, st.holds)
   if vim.api.nvim_get_current_buf() == buf then
     vim.api.nvim_win_set_cursor(0, { lnum, col })
   end
   set_base(buf, exp, s.hidden, put(s.lines))
   update_modified(buf)
   view.decorate(buf, st)
+end
+
+-- An undo or redo onto a state that holds directories closed (their lines
+-- changed by an edit there) opens them, so the edit shows. The cursor goes
+-- to the first line that the opening brings and the base does not have.
+local reopening = false
+reopen = function(buf)
+  local st = M.bufs[buf]
+  if reopening or not (st and st.holds and next(st.holds)) or vim.api.nvim_get_current_buf() ~= buf then
+    return
+  end
+  local seq = vim.fn.undotree().seq_cur
+  if not st.holds[seq] then
+    return
+  end
+  reopening = true
+  local before = {}
+  for _, l in ipairs(lines_of(buf)) do
+    before[l] = true
+  end
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  for _ = 1, 100 do
+    local hold = st.holds[vim.fn.undotree().seq_cur]
+    if not hold then
+      break
+    end
+    local text, opened = lines_of(buf), false
+    for id in pairs(hold.hidden) do
+      local at, n = find(text, id)
+      if n == 1 then
+        expand(buf, at, view.parse(text[at]))
+        opened = true
+        break
+      end
+    end
+    if not opened then
+      st.holds[vim.fn.undotree().seq_cur] = nil
+      break
+    end
+  end
+  local base = {}
+  for _, l in ipairs(st.base and st.base.lines or {}) do
+    base[l] = true
+  end
+  local text = lines_of(buf)
+  for j, l in ipairs(text) do
+    if not before[l] and not base[l] then
+      cursor = { j, 0 }
+      break
+    end
+  end
+  vim.api.nvim_win_set_cursor(0, { math.min(cursor[1], #text), cursor[2] })
+  reopening = false
 end
 
 -- Can the directory of line i (p) of text be closed? Returns the index of
@@ -578,14 +689,37 @@ local function close(buf, s, dirs)
     end
     return drop
   end
-  local function shut(t)
-    local drop, out = dropped(t), {}
-    for j, l in ipairs(t) do
+  -- The lines under each directory in the base, as subtree gives them.
+  local was = {}
+  for _, d in pairs(dirs) do
+    was[d.p.id] = d.bi and select(2, subtree(s.lines, d.bi, view.parse(s.lines[d.bi]).indent)) or {}
+  end
+  -- A state whose lines under a directory are not those of the base (an
+  -- edit undone, or one to redo) keeps them in its hold, and the
+  -- directory opens again when the state is shown (reopen).
+  local function shut(text, hold)
+    local real, hidden = held(text, hold)
+    local drop = {}
+    for _, d in pairs(dirs) do
+      local at, n = find(real, d.p.id)
+      if n == 1 then
+        local last, inside = subtree(real, at, view.parse(real[at]).indent)
+        if vim.deep_equal(inside, was[d.p.id]) then
+          for j = at + 1, last do
+            drop[j] = true
+          end
+        else
+          hidden[d.p.id] = true
+        end
+      end
+    end
+    local out = {}
+    for j, l in ipairs(real) do
       if not drop[j] then
         table.insert(out, l)
       end
     end
-    return out
+    return shown_of(out, hidden)
   end
   -- The cursor stays on its line, or goes to the line above the ones
   -- dropped.
@@ -596,7 +730,8 @@ local function close(buf, s, dirs)
       row = row + 1
     end
   end
-  history.rebuild(buf, shut)
+  local st = M.bufs[buf]
+  st.holds = history.rebuild(buf, shut, st.holds)
   if vim.api.nvim_get_current_buf() == buf then
     vim.api.nvim_win_set_cursor(0, { math.max(1, row), drop[cur[1]] and 0 or cur[2] })
   end
