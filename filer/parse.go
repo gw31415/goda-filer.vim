@@ -17,6 +17,9 @@ type pline struct {
 	parent *pline
 	indent int
 
+	col, endCol int  // the bytes of the name in the line
+	bad         bool // a problem of its own or of a line above it: not checked further
+
 	kind  kind
 	final string // the path it ends at (in view.Key)
 }
@@ -47,8 +50,9 @@ func indentWidth(s string) (int, string) {
 	return w, ""
 }
 
-// parseLine splits a line into its indent, ID (0 for none) and name.
-func parseLine(s string) (indent, id int, name string, dir bool) {
+// parseLine splits a line into its indent, ID (0 for none) and name, and
+// the bytes [col, endCol) of the name (with its "/") in the line.
+func parseLine(s string) (indent, id int, name string, dir bool, col, endCol int) {
 	s = strings.TrimRight(s, "\r")
 	indent, rest := indentWidth(s)
 	if strings.HasPrefix(rest, "/") {
@@ -58,12 +62,14 @@ func parseLine(s string) (indent, id int, name string, dir bool) {
 			}
 		}
 	}
+	col = len(s) - len(rest)
 	rest = strings.TrimRight(rest, " \t")
+	endCol = col + len(rest)
 	if strings.HasSuffix(rest, "/") {
 		dir = true
 		rest = strings.TrimRight(rest, "/")
 	}
-	return indent, id, rest, dir
+	return indent, id, rest, dir, col, endCol
 }
 
 func checkName(name string) error {
@@ -85,8 +91,9 @@ func checkName(name string) error {
 }
 
 // parseBuffer parses the lines of a buffer into a tree. A line under a line
-// with a smaller indent belongs to it, which must be a directory.
-func (s *Session) parseBuffer(v *View, lines []string) ([]*pline, error) {
+// with a smaller indent belongs to it, which must be a directory. A line
+// with a problem is kept, marked bad, and so is every line under it.
+func (s *Session) parseBuffer(v *View, lines []string, ps *problems) []*pline {
 	type frame struct {
 		indent int
 		pl     *pline
@@ -97,17 +104,19 @@ func (s *Session) parseBuffer(v *View, lines []string) ([]*pline, error) {
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
-		indent, id, name, dir := parseLine(text)
+		indent, id, name, dir, col, endCol := parseLine(text)
+		pl := &pline{buf: v.Buf, view: v, lnum: i + 1, id: id, name: name, dir: dir, indent: indent, col: col, endCol: endCol}
 		if err := checkName(name); err != nil {
-			return nil, fmt.Errorf("line %d: %v", i+1, err)
+			ps.at(pl, "bad-name", err.Error())
 		}
-		pl := &pline{buf: v.Buf, view: v, lnum: i + 1, id: id, name: name, dir: dir, indent: indent}
 		if id != 0 {
 			n, ok := s.nodes[id]
-			if !ok {
-				return nil, fmt.Errorf("line %d: unknown entry /%d", i+1, id)
+			if ok {
+				pl.dir = n.isDir()
+			} else {
+				ps.at(pl, "unknown-entry", fmt.Sprintf("unknown entry /%d: type the line again without it", id))
+				pl.id = 0
 			}
-			pl.dir = n.isDir()
 		}
 		for len(stack) > 0 && stack[len(stack)-1].indent >= indent {
 			stack = stack[:len(stack)-1]
@@ -117,10 +126,13 @@ func (s *Session) parseBuffer(v *View, lines []string) ([]*pline, error) {
 		}
 		// Every line is pushed: a deeper line under a file is an error.
 		stack = append(stack, frame{indent, pl})
-		if pl.parent != nil && !pl.parent.dir {
-			return nil, fmt.Errorf("line %d: %q is under the file %q", i+1, name, pl.parent.name)
+		if pl.parent != nil && !pl.parent.dir && !pl.parent.bad {
+			ps.at(pl, "under-file", fmt.Sprintf("%q is under the file %q", name, pl.parent.name))
+		}
+		if pl.parent != nil && pl.parent.bad {
+			pl.bad = true
 		}
 		out = append(out, pl)
 	}
-	return out, nil
+	return out
 }

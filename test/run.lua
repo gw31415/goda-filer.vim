@@ -810,6 +810,71 @@ run('lines put take the depth of where they land', function()
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
+-- The problems that keep the edits from being saved, in the three modes of
+-- g:goda_filer_diagnostics.
+run('problems, in the three display modes', function()
+  local dir = tmp .. '/diag'
+  write(dir, { 'a', 'b' })
+  local function dup(buf)
+    set(buf, find(buf, 'b'), (line(buf, find(buf, 'b')):gsub('b$', 'a')))
+    changed(buf)
+    vim.wait(200, function() return false end)
+  end
+  local function lnums(ds)
+    local out = vim.tbl_map(function(d) return d.lnum .. ' ' .. d.code end, ds)
+    table.sort(out)
+    return out
+  end
+  -- 'diagnostic', the default in Neovim.
+  vim.g.goda_filer_diagnostics = nil
+  local buf = filer.open('local:' .. dir)
+  dup(buf)
+  local ns = filer.diagnostic_namespace()
+  check('diagnostic ns', ns, require('goda_filer.diagnostic').ns)
+  check('diagnostic', lnums(vim.diagnostic.get(buf, { namespace = ns })), { '0 duplicate', '1 duplicate' })
+  local msg
+  local notify = vim.notify
+  vim.notify = function(m) msg = m end
+  save()
+  vim.notify = notify
+  check('not saved', asked, nil)
+  check('message', msg and msg:find('two lines are') ~= nil, true)
+  check('files kept', ls(dir), { 'a', 'b' })
+  -- Undone: nothing shown.
+  set(buf, 2, (line(buf, 2):gsub('a$', 'b')))
+  changed(buf)
+  vim.wait(200, function() return false end)
+  check('cleared', #vim.diagnostic.get(buf, { namespace = ns }), 0)
+  vim.api.nvim_buf_delete(buf, { force = true })
+  -- 'lsp': a language server of the plugin's own.
+  vim.g.goda_filer_diagnostics = 'lsp'
+  buf = filer.open('local:' .. dir)
+  dup(buf)
+  local client = vim.lsp.get_clients({ bufnr = buf, name = 'goda-filer' })[1]
+  check('lsp attached', client ~= nil, true)
+  local got = {}
+  vim.wait(1000, function()
+    got = vim.diagnostic.get(buf, { namespace = filer.diagnostic_namespace() })
+    return #got == 2
+  end)
+  check('lsp', lnums(got), { '0 duplicate', '1 duplicate' })
+  check('lsp not in the plugin ns', #vim.diagnostic.get(buf, { namespace = require('goda_filer.diagnostic').ns }), 0)
+  vim.api.nvim_buf_delete(buf, { force = true })
+  -- 'none': nothing shown, :write still refuses.
+  vim.g.goda_filer_diagnostics = 'none'
+  buf = filer.open('local:' .. dir)
+  dup(buf)
+  check('none ns', filer.diagnostic_namespace(), nil)
+  check('none', #vim.diagnostic.get(buf), 0)
+  vim.notify = function() end
+  save()
+  vim.notify = notify
+  check('none not saved', asked, nil)
+  check('none files kept', ls(dir), { 'a', 'b' })
+  vim.api.nvim_buf_delete(buf, { force = true })
+  vim.g.goda_filer_diagnostics = nil
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

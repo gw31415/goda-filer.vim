@@ -2,6 +2,7 @@ package filer_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -359,12 +360,12 @@ func TestNeverOverwrite(t *testing.T) {
 	b.render()
 	eq(t, b.shown(), []string{"a"})
 	b.set(0, b.id("a")+".hidden")
-	r, err := trySave(s, b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.OK || r.Ops[0].Status != "failed" {
-		t.Fatalf("not refused: %+v", r.Ops[0])
+	// Refused by the plan, before anything is done: something not shown is
+	// there.
+	_, err := trySave(s, b)
+	var pe *filer.ProblemsError
+	if !errors.As(err, &pe) || pe.Problems[0].Code != "exists" || pe.Problems[0].Line != 0 {
+		t.Fatalf("not refused as exists: %v", err)
 	}
 	if content(t, filepath.Join(dir, ".hidden")) != "content of .hidden" {
 		t.Fatal("replaced")
@@ -648,4 +649,95 @@ func TestMoveUnderNewOfSameName(t *testing.T) {
 	b.lines = []string{"a/", "  " + strings.TrimSpace(b.lines[b.find("a/")])}
 	save(t, s, b)
 	eq(t, list(t, dir), []string{"a/", "a/a/", "a/a/x"})
+}
+
+// check is the problems of the buffers' edits: "code buf:line" (1-based),
+// in order.
+func check(s *filer.Session, bufs ...*buf) []string {
+	var edits []filer.Edit
+	for _, b := range bufs {
+		edits = append(edits, filer.Edit{Buf: b.n, Lines: b.lines, Visible: b.visible})
+	}
+	var out []string
+	for _, p := range s.Check(edits).Problems {
+		out = append(out, fmt.Sprintf("%s %d:%d", p.Code, p.Buf, p.Line+1))
+	}
+	return out
+}
+
+// Every problem is found, not only the first, each on its line, and the
+// lines that are fine keep their states.
+func TestCheckFindsAll(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "d/x", "f", "g")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	eq(t, b.shown(), []string{"d/", "f", "g"})
+	b.add("f")      // line 4: f again
+	b.add("  oops") // line 5: under the file f
+	b.add("n")      // line 6: new, fine
+	b.add("..")     // line 7: not a name
+	eq(t, check(s, b), []string{"duplicate 1:2", "duplicate 1:4", "under-file 1:5", "bad-name 1:7"})
+	c := s.Check([]filer.Edit{{Buf: 1, Lines: b.lines, Visible: b.visible}})
+	eq(t, c.States[0].States, []string{"", "", "", "", "", "new", ""})
+	var dup filer.Problem
+	for _, p := range c.Problems {
+		if p.Code == "duplicate" && p.Line == 1 {
+			dup = p
+		}
+	}
+	if len(dup.Related) != 1 || dup.Related[0].Line != 3 || dup.Col != len(b.id("f")) || dup.EndCol != dup.Col+1 {
+		t.Fatalf("duplicate: %+v", dup)
+	}
+	if _, err := trySave(s, b); err == nil || !strings.Contains(err.Error(), "and 3 more") {
+		t.Fatalf("save: %v", err)
+	}
+}
+
+// Two directories of one name: the lines under them are not reported too.
+func TestCheckDuplicateDirs(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a/x", "b/x")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	b.expand("a/")
+	b.expand("b/")
+	eq(t, b.shown(), []string{"a/", "  x", "b/", "  x"})
+	b.set(2, b.id("b/")+"a/")
+	eq(t, check(s, b), []string{"duplicate 1:1", "duplicate 1:3"})
+}
+
+// A duplicate across two buffers names the other buffer.
+func TestCheckDuplicateAcrossBuffers(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "d/", "f")
+	s := newSession()
+	a := open(t, s, 1, dir)
+	b := open(t, s, 2, filepath.Join(dir, "d"))
+	a.lines = slices.Insert(a.lines, a.find("d/")+1, "  n")
+	b.add("n")
+	got := s.Check([]filer.Edit{{Buf: 1, Lines: a.lines, Visible: a.visible}, {Buf: 2, Lines: b.lines, Visible: b.visible}}).Problems
+	if len(got) != 2 || got[0].Code != "duplicate" || !strings.Contains(got[0].Message, "of local:") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Something hidden already there is found when the plan asks the backend,
+// and a directory that moves away takes what is in it along.
+func TestPlanExists(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "d/x", "e/")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	b.add("d/x")
+	if _, err := trySave(s, b); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("not refused: %v", err)
+	}
+	b.render()
+	// d moves to e/d: d/x goes with it, so a new d/x is fine.
+	b.set(b.find("d/"), b.id("d/")+"e/d/")
+	b.add("d/")
+	b.add("  x")
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"d/", "d/x", "e/", "e/d/", "e/d/x"})
 }

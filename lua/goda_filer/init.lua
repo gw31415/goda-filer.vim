@@ -12,6 +12,7 @@ local confirm = require('goda_filer.confirm')
 local config = require('goda_filer.config')
 local history = require('goda_filer.history')
 local paste = require('goda_filer.paste')
+local diagnostic = require('goda_filer.diagnostic')
 
 local M = {}
 
@@ -205,15 +206,17 @@ local function edits()
 end
 
 -- Colour the lines of every filer buffer by what saving does (new, a copy,
--- moved or renamed): st.states, line text -> state. What a line is can
--- hang on the edits of another buffer (a line cut there and put here is a
--- move), so all of them are read again. Edits that cannot be saved as they
--- are keep only the colour of the new lines.
+-- moved or renamed): st.states, line text -> state, and show the problems
+-- that keep the edits from being saved (diagnostic.lua). What a line is
+-- can hang on the edits of another buffer (a line cut there and put here is
+-- a move), so all of them are read again. A problem that only a save finds
+-- (something not shown is already there: st.save_problems) stays until the
+-- buffer changes.
 local function recolor()
   local es = edits()
-  local ok, res = true, {}
+  local ok, res = true, { states = {}, problems = {} }
   if #es > 0 then
-    ok, res = pcall(req, 'states', es)
+    ok, res = pcall(req, 'check', es)
   end
   local by = {}
   for _, e in ipairs(es) do
@@ -222,7 +225,7 @@ local function recolor()
   for buf, st in pairs(M.bufs) do
     st.states = nil
   end
-  for _, r in ipairs(ok and res or {}) do
+  for _, r in ipairs(ok and res.states or {}) do
     local st, lines = M.bufs[r.buf], by[r.buf]
     if st and lines then
       st.states = {}
@@ -233,11 +236,29 @@ local function recolor()
       end
     end
   end
+  local probs = {}
   for buf, st in pairs(M.bufs) do
     if live(buf) then
       view.decorate(buf, st)
+      probs[buf] = {}
+      local sp = st.save_problems
+      if sp and sp.tick == vim.b[buf].changedtick then
+        for _, p in ipairs(sp.list) do
+          if p.code == 'exists' or p.code == 'read-only' then
+            table.insert(probs[buf], p)
+          end
+        end
+      else
+        st.save_problems = nil
+      end
     end
   end
+  for _, p in ipairs(ok and res.problems or {}) do
+    if probs[p.buf] then
+      table.insert(probs[p.buf], p)
+    end
+  end
+  diagnostic.show(probs)
 end
 
 local recolor_pending = false
@@ -1035,6 +1056,22 @@ function M.save()
     notify(errmsg(plan), vim.log.levels.ERROR)
     return
   end
+  if plan.problems then
+    -- Not saved: shown on their lines, in every mode but 'none'.
+    local by = {}
+    for _, p in ipairs(plan.problems) do
+      by[p.buf] = by[p.buf] or {}
+      table.insert(by[p.buf], p)
+    end
+    for buf, st in pairs(M.bufs) do
+      if live(buf) then
+        st.save_problems = { tick = vim.b[buf].changedtick, list = by[buf] or {} }
+      end
+    end
+    recolor()
+    notify('not saved: ' .. plan.message, vim.log.levels.ERROR)
+    return
+  end
   if #plan.ops == 0 then
     pcall(req, 'discard', plan.id)
     after_save()
@@ -1160,6 +1197,13 @@ function M.run(name)
   if is_filer(vim.api.nvim_get_current_buf()) then
     M.actions[name]()
   end
+end
+
+-- The namespace of the diagnostics of the filer buffers, for
+-- vim.diagnostic.config() and the like (diagnostic.lua): nil in the mode
+-- 'none'.
+function M.diagnostic_namespace()
+  return diagnostic.namespace()
 end
 
 -- What saving does to each line of buf, for a test: line -> state.

@@ -50,7 +50,7 @@ type Plan struct {
 func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.plan(edits)
+	return s.plan(ctx, edits)
 }
 
 // analysis is what the lines of the edits are: each line's kind, the
@@ -63,15 +63,19 @@ type analysis struct {
 	bufs    []int
 }
 
-// analyze reads the edits against s.nodes.
-func (s *Session) analyze(edits []Edit) (*analysis, error) {
+// analyze reads the edits against s.nodes. It goes on past a problem, so
+// that it finds them all (and the rest is coloured): a plan is made only of
+// an analysis with none.
+func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	a := &analysis{}
+	var ps problems
 	views := map[int]*View{}
 	visible := map[int]map[int]bool{} // buf -> IDs of its base
 	for _, e := range edits {
 		v, err := s.view(e.Buf)
 		if err != nil {
-			return nil, err
+			ps.atBuf(e.Buf, "gone", err.Error())
+			continue
 		}
 		if _, dup := views[e.Buf]; dup {
 			continue
@@ -82,14 +86,12 @@ func (s *Session) analyze(edits []Edit) (*analysis, error) {
 			visible[e.Buf][id] = true
 		}
 		a.bufs = append(a.bufs, e.Buf)
-		pls, err := s.parseBuffer(v, e.Lines)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %v", v.Spec, err)
-		}
 		root := s.nodes[v.Root]
 		if root == nil {
-			return nil, fmt.Errorf("%s is gone", v.Spec)
+			ps.atBuf(e.Buf, "gone", v.Spec+" is gone")
+			continue
 		}
+		pls := s.parseBuffer(v, e.Lines, &ps)
 		for _, pl := range pls {
 			parent := root.Path
 			if pl.parent != nil {
@@ -167,12 +169,8 @@ func (s *Session) analyze(edits []Edit) (*analysis, error) {
 		}
 	}
 
-	if err := s.checkViews(a.lines, visible); err != nil {
-		return nil, err
-	}
-	if err := s.checkFinals(a.lines); err != nil {
-		return nil, err
-	}
+	s.checkViews(a.lines, visible, &ps)
+	s.checkFinals(a.lines, &ps)
 
 	// Deletes: only the top one of a deleted tree.
 	for _, n := range gone {
@@ -194,15 +192,13 @@ func (s *Session) analyze(edits []Edit) (*analysis, error) {
 		return a.deletes[i].Path < a.deletes[j].Path
 	})
 
-	if err := s.checkInside(a.lines); err != nil {
-		return nil, err
-	}
-	return a, nil
+	s.checkInside(a.lines, &ps)
+	return a, ps
 }
 
-func (s *Session) plan(edits []Edit) (*Plan, error) {
-	a, err := s.analyze(edits)
-	if err != nil {
+func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
+	a, ps := s.analyze(edits)
+	if err := ps.err(); err != nil {
 		return nil, err
 	}
 	p := &Plan{lines: a.lines, Bufs: a.bufs}
@@ -227,12 +223,14 @@ func (s *Session) plan(edits []Edit) (*Plan, error) {
 			op.Src = s.display(op.node.Key, op.node.Path)
 			if op.Kind == "move" {
 				if err := s.writable(op.node.Key, op.Src); err != nil {
-					return nil, err
+					ps.at(pl, "read-only", err.Error())
 				}
 			}
 		}
 		if err := s.writable(pl.view.Key, op.Dst); err != nil {
-			return nil, err
+			ps.at(pl, "read-only", err.Error())
+		} else if s.taken(ctx, a, pl, op.node) {
+			ps.at(pl, "exists", op.Dst+" already exists (not shown in the buffers)")
 		}
 		if !s.backends[pl.view.Key].Info().Local || (op.node != nil && !s.backends[op.node.Key].Info().Local) {
 			simple = false
@@ -255,6 +253,9 @@ func (s *Session) plan(edits []Edit) (*Plan, error) {
 		p.Ops = append(p.Ops, op)
 		p.deletes = append(p.deletes, op)
 	}
+	if err := ps.err(); err != nil {
+		return nil, err
+	}
 	p.Simple = simple && counts["create"] <= 5 && counts["move"] <= 1 && counts["copy"] <= 1
 	if p.Ops == nil {
 		p.Ops = []*Op{}
@@ -268,13 +269,13 @@ func (s *Session) plan(edits []Edit) (*Plan, error) {
 // checkInside refuses to move a directory into itself or below it: the
 // move would never end. It is fine when another line takes the
 // directory's place, as the directory is then moved out of the way first.
-func (s *Session) checkInside(lines []*pline) error {
+func (s *Session) checkInside(lines []*pline, ps *problems) {
 	taken := map[loc]bool{}
 	for _, pl := range lines {
 		taken[loc{pl.view.Key, pl.final}] = true
 	}
 	for _, pl := range lines {
-		if pl.kind != kMove {
+		if pl.kind != kMove || pl.bad {
 			continue
 		}
 		n := s.nodes[pl.id]
@@ -282,10 +283,9 @@ func (s *Session) checkInside(lines []*pline) error {
 			continue
 		}
 		if pl.final != n.Path && backend.Within(pl.final, n.Path) && !taken[loc{n.Key, n.Path}] {
-			return fmt.Errorf("cannot move %s into itself (%s)", s.display(n.Key, n.Path), s.display(n.Key, pl.final))
+			ps.at(pl, "into-itself", fmt.Sprintf("cannot move %s into itself (%s)", s.display(n.Key, n.Path), s.display(n.Key, pl.final)))
 		}
 	}
-	return nil
 }
 
 // carried: the line is where the entry was, relative to its parent line
@@ -363,10 +363,11 @@ func hasChild(lines []*pline, pl *pline) bool {
 }
 
 // checkViews: an entry shown in two saved buffers must be changed the same
-// way in both, else what to do is not clear.
-func (s *Session) checkViews(lines []*pline, visible map[int]map[int]bool) error {
+// way in both, else what to do is not clear. The problem is on each line of
+// the entry, or at the top of a buffer that has none (deleted there).
+func (s *Session) checkViews(lines []*pline, visible map[int]map[int]bool, ps *problems) {
 	if len(visible) < 2 {
-		return nil
+		return
 	}
 	inPlace := map[int]map[int]bool{} // id -> buf -> stays
 	for _, pl := range lines {
@@ -386,40 +387,163 @@ func (s *Session) checkViews(lines []*pline, visible map[int]map[int]bool) error
 			ids[id] = true
 		}
 	}
+	sorted := make([]int, 0, len(ids))
 	for id := range ids {
+		sorted = append(sorted, id)
+	}
+	sort.Ints(sorted)
+	for _, id := range sorted {
 		n, ok := s.nodes[id]
 		if !ok {
 			continue
 		}
 		var seen []bool
+		var bufs []int
 		for buf, vis := range visible {
 			if vis[id] {
 				seen = append(seen, inPlace[id][buf])
+				bufs = append(bufs, buf)
 			}
 		}
+		differ := false
 		for _, x := range seen[1:] {
 			if x != seen[0] {
-				return fmt.Errorf("%s is changed in one buffer but not in another: make the change in one buffer", s.display(n.Key, n.Path))
+				differ = true
+			}
+		}
+		if !differ {
+			continue
+		}
+		msg := fmt.Sprintf("%s is changed in one buffer but not in another: make the change in one buffer", s.display(n.Key, n.Path))
+		on := map[int]bool{}
+		for _, pl := range lines {
+			if pl.id == id && visible[pl.buf][id] {
+				ps.at(pl, "views-differ", msg)
+				on[pl.buf] = true
+			}
+		}
+		sort.Ints(bufs)
+		for _, b := range bufs {
+			if !on[b] {
+				ps.atBuf(b, "views-differ", msg)
 			}
 		}
 	}
-	return nil
 }
 
-// checkFinals: two lines cannot end at one path.
-func (s *Session) checkFinals(lines []*pline) error {
-	at := map[string]*pline{}
-	for _, pl := range lines {
-		k := pathKey(pl.view.Key, pl.final)
-		if o, ok := at[k]; ok {
-			if o.id != 0 && o.id == pl.id {
-				continue // the same entry in two buffers
+// checkFinals: two lines cannot end at one path. Each of them gets the
+// problem, with the others as related lines; the lines under them, which
+// would clash as well, are left out.
+func (s *Session) checkFinals(lines []*pline, ps *problems) {
+	group := func(ls []*pline) ([]string, map[string][]*pline) {
+		at := map[string][]*pline{}
+		var keys []string
+		for _, pl := range ls {
+			k := pathKey(pl.view.Key, pl.final)
+			same := false
+			for _, o := range at[k] {
+				if o.id != 0 && o.id == pl.id {
+					same = true // the same entry in two buffers
+				}
 			}
-			return fmt.Errorf("two lines are %s (line %d and line %d)", s.display(pl.view.Key, pl.final), o.lnum, pl.lnum)
+			if same {
+				continue
+			}
+			if at[k] == nil {
+				keys = append(keys, k)
+			}
+			at[k] = append(at[k], pl)
 		}
-		at[k] = pl
+		return keys, at
 	}
-	return nil
+	var ok []*pline
+	for _, pl := range lines {
+		if !pl.bad {
+			ok = append(ok, pl)
+		}
+	}
+	keys, at := group(ok)
+	dup := map[*pline]bool{}
+	for _, k := range keys {
+		if len(at[k]) > 1 {
+			for _, pl := range at[k] {
+				dup[pl] = true
+			}
+		}
+	}
+	under := func(pl *pline) bool {
+		for q := pl.parent; q != nil; q = q.parent {
+			if dup[q] {
+				return true
+			}
+		}
+		return false
+	}
+	var top []*pline
+	for _, pl := range ok {
+		if !under(pl) {
+			top = append(top, pl)
+		}
+	}
+	keys, at = group(top)
+	for _, k := range keys {
+		g := at[k]
+		if len(g) < 2 {
+			continue
+		}
+		for _, pl := range g {
+			var others []*pline
+			for _, o := range g {
+				if o != pl {
+					others = append(others, o)
+				}
+			}
+			p := ps.at(pl, "duplicate", fmt.Sprintf("two lines are %s: this one and %s", s.display(pl.view.Key, pl.final), joinWhere(others, pl)))
+			for _, o := range others {
+				p.Related = append(p.Related, relatedOf(o, "the same path"))
+			}
+		}
+	}
+	for _, pl := range lines {
+		if under(pl) {
+			pl.bad = true
+		}
+	}
+}
+
+// taken: something the buffers do not show is already where pl goes (in a
+// directory not open, hidden, or made since), and does not leave it in the
+// save. self is the entry moved or copied there. It asks the backend.
+func (s *Session) taken(ctx context.Context, a *analysis, pl *pline, self *Node) bool {
+	key, p := pl.view.Key, pl.final
+	leaves := func(n *Node) bool {
+		if i := a.ident[n.ID]; i != nil {
+			return i.view.Key != n.Key || i.final != n.Path
+		}
+		return a.gone[n.ID] != nil
+	}
+	// A directory above that moves or goes takes what is in it along.
+	for q := p; q != ""; {
+		q = backend.Parent(q)
+		if n := s.lookup(key, q); n != nil && leaves(n) {
+			return false
+		}
+	}
+	if n := s.lookup(key, p); n != nil {
+		if self != nil && n.ID == self.ID {
+			return false
+		}
+		if a.ident[n.ID] != nil || a.gone[n.ID] != nil {
+			// Shown: a line of its own says where it goes (a duplicate
+			// is checkFinals').
+			return false
+		}
+	}
+	if self != nil && self.Key == key && strings.EqualFold(self.Path, p) {
+		return false // a rename of the case
+	}
+	_, err := s.backends[key].Stat(ctx, p)
+	return err == nil
 }
 
 func (s *Session) writable(key, what string) error {
@@ -442,18 +566,39 @@ type BufStates struct {
 	States []string `json:"states"`
 }
 
-// States says what saving the edits does to each of their lines: "new",
-// "copy", "moved" (moved or renamed) or "" (in place, or carried with its
-// directory). Nothing when the edits cannot be saved as they are. It
-// changes nothing.
-func (s *Session) States(edits []Edit) []BufStates {
+// Check is what saving the edits would do, without asking the backends:
+// for each line, its state ("new", "copy", "moved" (moved or renamed) or ""
+// (in place, or carried with its directory), "" too on a line with a
+// problem), and the problems that keep the edits from being saved. Plan
+// finds one more kind, "exists", as it asks the backends. It changes
+// nothing.
+type Check struct {
+	States   []BufStates `json:"states"`
+	Problems []Problem   `json:"problems"`
+}
+
+func (s *Session) Check(edits []Edit) Check {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := []BufStates{}
-	a, err := s.analyze(edits)
-	if err != nil {
-		return out
+	a, ps := s.analyze(edits)
+	if ps == nil {
+		ps = problems{}
 	}
+	ps.sort()
+	return Check{States: states(edits, a), Problems: ps}
+}
+
+// States is Check's states, nothing when the edits cannot be saved.
+func (s *Session) States(edits []Edit) []BufStates {
+	c := s.Check(edits)
+	if len(c.Problems) > 0 {
+		return []BufStates{}
+	}
+	return c.States
+}
+
+func states(edits []Edit, a *analysis) []BufStates {
+	out := []BufStates{}
 	by := map[int][]string{}
 	for _, e := range edits {
 		if by[e.Buf] == nil {
@@ -470,6 +615,9 @@ func (s *Session) States(edits []Edit) []BufStates {
 			st = "moved"
 		case kCopy, kCarriedCopy:
 			st = "copy"
+		}
+		if pl.bad {
+			st = ""
 		}
 		if ss := by[pl.buf]; pl.lnum >= 1 && pl.lnum <= len(ss) {
 			ss[pl.lnum-1] = st

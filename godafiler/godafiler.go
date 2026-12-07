@@ -4,6 +4,7 @@ package godafiler
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Shougo/goda.vim/sdk"
 
@@ -129,13 +130,20 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.s.Entry(id)
 		},
-		// plan([{buf, lines, visible}]) -> {id, ops, simple, bufs}
+		// plan([{buf, lines, visible}]) -> {id, ops, simple, bufs}, or
+		// {problems, message} when the edits cannot be saved
 		"plan": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var edits []filer.Edit
 			if err := sdk.DecodeArgs(params, &edits); err != nil {
 				return nil, err
 			}
-			return p.s.Plan(ctx, edits)
+			plan, err := p.s.Plan(ctx, edits)
+			var pe *filer.ProblemsError
+			if errors.As(err, &pe) {
+				// Not an error of the call: the edits have problems.
+				return map[string]any{"problems": pe.Problems, "message": pe.Error()}, nil
+			}
+			return plan, err
 		},
 		// states([{buf, lines, visible}]) -> [{buf, states}]: what saving
 		// does to each line ("new", "copy", "moved" or ""), for the colours.
@@ -145,6 +153,16 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 				return nil, err
 			}
 			return p.s.States(edits), nil
+		},
+		// check([{buf, lines, visible}]) -> {states, problems}: the states,
+		// and the problems that keep the edits from being saved (Diagnostic
+		// shaped, 0-based lines), for the colours and the diagnostics.
+		"check": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var edits []filer.Edit
+			if err := sdk.DecodeArgs(params, &edits); err != nil {
+				return nil, err
+			}
+			return p.s.Check(edits), nil
 		},
 		// apply(plan) -> {ok, ops (with status), left}
 		"apply": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
