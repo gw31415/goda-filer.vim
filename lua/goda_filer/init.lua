@@ -474,22 +474,16 @@ local function route(data)
   return true
 end
 
--- The filer buffer that going to spec may read spec in, in place of a new
--- buffer (reuse of GodaFilerOpen): the alternate buffer (#) of the current
--- window, so that a window has at most two filer buffers and <C-^> goes
--- back to the directory before. It has no edits, no window shows it, it is
--- # of no other window, and no buffer shows spec yet. A buffer with edits
--- is never used, so that a line cut from it can be put in another one.
+-- The filer buffer of the current window, when a move inside the filer
+-- (<CR>, the parent) to spec may read spec in it in place of a new buffer
+-- (reuse of GodaFilerOpen): it has no edits, no other window shows it, and
+-- no buffer shows spec yet. A buffer with edits stays, so that a line cut
+-- from it can be put in the next one. Opening a filer from outside (open())
+-- never reuses one.
 local function reusable(spec)
-  local buf = vim.fn.bufnr('#')
-  if buf < 1 or not live(buf) or M.bufs[buf].spec == spec or #vim.fn.win_findbuf(buf) > 0 then
+  local buf = vim.api.nvim_get_current_buf()
+  if not live(buf) or M.bufs[buf].spec == spec or #vim.fn.win_findbuf(buf) ~= 1 then
     return nil
-  end
-  local cur = vim.api.nvim_get_current_win()
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
-    if win ~= cur and vim.api.nvim_win_call(win, function() return vim.fn.bufnr('#') end) == buf then
-      return nil
-    end
   end
   for b, st in pairs(M.bufs) do
     if st.spec == spec and is_filer(b) then
@@ -511,7 +505,7 @@ end
 -- buffer of the same spec is left as it is, as it reads itself; one of
 -- another spec, with no edits, reads spec in place of its own).
 -- Returns the filer buffer shown, or nil.
-function M.open(spec, opts)
+local function open_dir(spec, opts, moving)
   opts = opts or {}
   if opts.buf and is_filer(opts.buf) then
     local st = M.bufs[opts.buf]
@@ -543,7 +537,7 @@ function M.open(spec, opts)
   if opts.buf then
     return load(opts.buf, spec)
   end
-  local reuse = not opts.new and reusable(spec) or nil
+  local reuse = moving and not opts.new and reusable(spec) or nil
   if not route({ spec = spec, dir = true, new = opts.new and true or false, reuse = reuse }) then
     return nil
   end
@@ -565,6 +559,16 @@ function M.open(spec, opts)
     end
   end
   return buf
+end
+
+function M.open(spec, opts)
+  return open_dir(spec, opts, false)
+end
+
+-- Go to the directory spec from the filer of the current window (<CR>, the
+-- parent): in the same buffer when it has no edits.
+local function move(spec)
+  return open_dir(spec, {}, true)
 end
 
 -- The entry of the cursor line: {id, depth, line} or nil.
@@ -901,7 +905,7 @@ end
 
 local function open_entry(e)
   if e.dir then
-    return M.open(e.spec)
+    return move(e.spec)
   end
   route({ spec = e.spec, dir = false, new = false, local_path = e.local_path, name = e.name })
 end
@@ -1029,7 +1033,7 @@ function M.actions.parent()
     return
   end
   local from = st.root.spec
-  local nb = M.open(st.root.parent)
+  local nb = move(st.root.parent)
   if nb then
     view.cursor_to_name(nb, vim.fn.fnamemodify(from, ':t'))
   end
@@ -1043,7 +1047,7 @@ function M.actions.enter()
   end
   local e = entry(p.id)
   if e and e.dir then
-    M.open(e.spec)
+    move(e.spec)
   end
 end
 
