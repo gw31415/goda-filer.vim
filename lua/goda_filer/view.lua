@@ -168,29 +168,36 @@ function M.replace(buf, texts)
   return true
 end
 
--- Set the lines of buf to texts read from the disk, and drop its undo
--- history: an undo does not go back past a read of the disk.
-function M.reset(buf, texts)
+-- Run f, which changes the lines of buf, out of its undo history. Vim
+-- cannot leave a change out and keep the history: a change with
+-- 'undolevels' -1 drops it.
+function M.unrecorded(buf, f)
   local modifiable = vim.bo[buf].modifiable
   local ul = vim.bo[buf].undolevels
   vim.bo[buf].modifiable = true
   vim.bo[buf].undolevels = -1
-  -- A change with 'undolevels' -1 is what drops the history.
-  if not M.replace(buf, texts) then
-    vim.api.nvim_buf_set_lines(buf, 0, 1, false, vim.api.nvim_buf_get_lines(buf, 0, 1, false))
-  end
+  f()
   vim.bo[buf].undolevels = ul
   vim.bo[buf].modifiable = modifiable
+end
+
+-- Set the lines of buf to texts read from the disk, and drop its undo
+-- history: an undo does not go back past a read of the disk.
+function M.reset(buf, texts)
+  M.unrecorded(buf, function()
+    if not M.replace(buf, texts) then
+      -- No change: one that changes nothing, to drop the history.
+      vim.api.nvim_buf_set_lines(buf, 0, 1, false, vim.api.nvim_buf_get_lines(buf, 0, 1, false))
+    end
+  end)
   vim.bo[buf].modified = false
 end
 
+-- The IDs ("/12 ") are hidden by conceal. The rest of the look of the
+-- window is the user's (ftplugin/goda_filer).
 function M.window_options(win)
   vim.wo[win].conceallevel = 2
   vim.wo[win].concealcursor = 'nvic'
-  vim.wo[win].wrap = false
-  vim.wo[win].cursorline = true
-  vim.wo[win].spell = false
-  vim.wo[win].list = false
 end
 
 function M.cursor_to_name(buf, name)

@@ -10,7 +10,7 @@ import (
 )
 
 // Edit is the text of a modified buffer, and the IDs that its base (what
-// the buffer read of the disk, as it is shown at this state of its undo)
+// the buffer read of the disk, shown with the directories that are open)
 // holds: an ID of the base that is on no line is deleted. An entry the
 // buffer did not read (made since, by something else) is never deleted.
 type Edit struct {

@@ -9,17 +9,11 @@
 -- this side shows and edits.
 local view = require('goda_filer.view')
 local confirm = require('goda_filer.confirm')
-local history = require('goda_filer.history')
 
 local M = {}
 
 local defaults = {
-  -- How :GodaFiler and open() show the filer: 'float', 'split' (on the
-  -- left) or 'replace' (the current window).
-  kind = 'replace',
-  float = { width = 0.6, height = 0.7, border = 'rounded' },
-  split = { width = 32 },
-  -- Show dot files at first (g. flips it in a buffer).
+  -- Show dot files at first (<Plug>(goda-filer-toggle-hidden) flips it).
   hidden = false,
   -- Delete to the trash when the backend has one (local files).
   trash = true,
@@ -30,19 +24,6 @@ local defaults = {
   default_explorer = false,
   -- Icons from mini.icons or nvim-web-devicons when either is there.
   icons = true,
-  -- Keys of the filer buffers: a key = the name of an action (or false).
-  -- Only keys whose meaning Vim already has (netrw, folds, gx) are mapped;
-  -- the other actions (enter, toggle_hidden, close) have no key unless one
-  -- is given here.
-  mappings = {
-    ['<CR>'] = 'select',
-    ['-'] = 'parent',
-    ['za'] = 'toggle',
-    ['zc'] = 'collapse',
-    ['zM'] = 'collapse_all',
-    ['gx'] = 'system_open',
-    ['<C-l>'] = 'refresh',
-  },
 }
 
 M.config = vim.deepcopy(defaults)
@@ -70,7 +51,19 @@ local function errmsg(e)
 end
 
 -- The state of the filer buffers: buf -> {spec, root, meta (id -> line),
--- kind (of window), snaps (seq -> snapshot, see history.lua)}.
+-- base}.
+--
+-- The base of a buffer is what it read of the disk, shown with the
+-- directories that are open: {exp (id -> true), hidden, lines}. Its text
+-- against its base is what :write applies; an entry the buffer did not read
+-- (made since by something else) is in no base and is never deleted.
+--
+-- Undo is for edits only. Like oil.nvim, a buffer drops its undo history
+-- when it reads the disk (opened, read again with <C-l>, :edit or dot files
+-- shown or hidden, and after every save), so an undo never goes back past a
+-- save. Opening and closing a directory is not an edit: it changes the
+-- base, and leaves no undo step (it drops the history too, as Vim cannot
+-- change lines out of it).
 M.bufs = {}
 
 local function is_filer(buf)
@@ -81,35 +74,51 @@ local function lines_of(buf)
   return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 end
 
--- The snapshot that is the base of the undo state of buf, or nil and an
--- error.
+-- The base of buf, or nil and an error.
 local function current(buf)
-  local st = M.bufs[buf]
-  if not next(st.snaps) then
+  local s = M.bufs[buf].base
+  if not s then
     return nil, 'not loaded'
   end
-  return st.snaps[history.nearest(buf, st.snaps)]
+  return s
 end
 
 -- 'modified' of buf: its text is not its base. (Vim's own flag would say
--- that a directory opened is a change, and an undo puts back the flag of
--- the time of the change.)
+-- that a directory opened is a change.)
 local function update_modified(buf)
   if not M.bufs[buf] or not vim.api.nvim_buf_is_valid(buf) then
     return
   end
-  local s = next(M.bufs[buf].snaps) and current(buf)
+  local s = M.bufs[buf].base
   if s then
     vim.bo[buf].modified = not vim.deep_equal(lines_of(buf), s.lines)
   end
 end
 
--- Keep a snapshot of the state buf is in: exp, hidden and the lines of the
--- base. A read of the disk is kept under 0, the root of the undo tree (Vim
--- goes on counting changes after the history is dropped, and an undo to the
--- start of it is at seq 0, not at the seq of the read).
-local function snapshot(buf, exp, hidden, lines, read)
-  M.bufs[buf].snaps[read and 0 or history.seq(buf)] = { exp = exp, hidden = hidden, lines = lines }
+local function set_base(buf, exp, hidden, lines)
+  M.bufs[buf].base = { exp = exp, hidden = hidden, lines = lines }
+end
+
+-- {hidden, expanded} of a base, for the Go side.
+local function state_of(s)
+  local ids = {}
+  for id in pairs(s.exp) do
+    table.insert(ids, id)
+  end
+  table.sort(ids)
+  return { hidden = s.hidden, expanded = ids }
+end
+
+-- The IDs on lines.
+local function ids_of(lines)
+  local out = {}
+  for _, l in ipairs(lines) do
+    local id = view.parse(l).id
+    if id then
+      table.insert(out, id)
+    end
+  end
+  return out
 end
 
 local function exp_of(lines)
@@ -127,8 +136,7 @@ end
 -- so is the undo history: an undo does not go back past a read.
 local function reload(buf, flip_hidden)
   local st = M.bufs[buf]
-  local s = st.snaps[history.nearest(buf, st.snaps)]
-  local state = history.state(s)
+  local state = state_of(st.base)
   if flip_hidden then
     state.hidden = not state.hidden
   end
@@ -140,8 +148,7 @@ local function reload(buf, flip_hidden)
   st.root = page.root
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
-  st.snaps = {}
-  snapshot(buf, exp_of(page.lines), state.hidden, texts, true)
+  set_base(buf, exp_of(page.lines), state.hidden, texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
   return true
@@ -200,12 +207,6 @@ local function setup_buffer(buf)
     group = group, buffer = buf,
     callback = function() view.window_options(vim.api.nvim_get_current_win()) end,
   })
-  for key, action in pairs(M.config.mappings) do
-    if action then
-      vim.keymap.set('n', key, function() M.actions[action]() end,
-        { buffer = buf, nowait = true, desc = 'goda-filer: ' .. action })
-    end
-  end
 end
 
 -- Open spec in buf (a new buffer when nil), with no undo history. Returns
@@ -213,7 +214,7 @@ end
 local function load(buf, spec)
   local new = buf == nil
   buf = buf or vim.api.nvim_create_buf(true, false)
-  local st = { meta = {}, snaps = {} }
+  local st = { meta = {} }
   M.bufs[buf] = st
   local ok, page = pcall(req, 'open', buf, spec, { hidden = M.config.hidden, expanded = {} })
   if not ok then
@@ -229,7 +230,7 @@ local function load(buf, spec)
   setup_buffer(buf)
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
-  snapshot(buf, {}, M.config.hidden, texts, true)
+  set_base(buf, {}, M.config.hidden, texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
   return buf
@@ -252,37 +253,8 @@ local function normalize(spec)
   return spec
 end
 
-local float_win = nil
-
-local function show(buf, kind)
-  if kind == 'float' then
-    local c = M.config.float
-    local w = math.floor(vim.o.columns * c.width)
-    local h = math.floor((vim.o.lines - vim.o.cmdheight) * c.height)
-    if float_win and vim.api.nvim_win_is_valid(float_win) then
-      vim.api.nvim_win_set_buf(float_win, buf)
-    else
-      float_win = vim.api.nvim_open_win(buf, true, {
-        relative = 'editor', width = w, height = h,
-        row = math.floor((vim.o.lines - h) / 2) - 1, col = math.floor((vim.o.columns - w) / 2),
-        border = c.border, style = 'minimal',
-      })
-    end
-    M.bufs[buf].kind = 'float'
-  elseif kind == 'split' then
-    vim.cmd('topleft vertical ' .. M.config.split.width .. 'split')
-    vim.api.nvim_win_set_buf(0, buf)
-    vim.wo.winfixwidth = true
-    M.bufs[buf].kind = 'split'
-  else
-    vim.api.nvim_win_set_buf(0, buf)
-    M.bufs[buf].kind = 'replace'
-  end
-  view.window_options(vim.api.nvim_get_current_win())
-end
-
--- Open the directory spec ("" for the current directory). opts: kind,
--- new (a new buffer even when spec is open).
+-- Open the directory spec ("" for the current directory) in the current
+-- window. opts: new (a new buffer even when spec is open).
 function M.open(spec, opts)
   opts = opts or {}
   spec = normalize(spec)
@@ -310,27 +282,17 @@ function M.open(spec, opts)
       reload(buf)
     end
   end
-  show(buf, opts.kind or M.config.kind)
+  vim.api.nvim_win_set_buf(0, buf)
   return buf
 end
 
--- Open or close the floating filer.
-function M.toggle(spec)
-  if float_win and vim.api.nvim_win_is_valid(float_win) then
-    vim.api.nvim_win_close(float_win, false)
-    float_win = nil
-    return
-  end
-  M.open(spec, { kind = 'float' })
-end
-
--- :edit of a goda-filer:// buffer.
+-- :edit of a goda-filer:// buffer (:edit! drops the edits).
 function M._reopen(buf)
   local name = vim.api.nvim_buf_get_name(buf)
   local spec = name:gsub('^goda%-filer://', ''):gsub(' %(%d+%)$', '')
   if is_filer(buf) then
     update_modified(buf)
-    if not vim.bo[buf].modified then
+    if vim.v.cmdbang == 1 or not vim.bo[buf].modified then
       reload(buf)
     end
   else
@@ -409,7 +371,7 @@ local function expand(buf, lnum, p)
   end
   local exp = vim.deepcopy(s.exp)
   exp[p.id] = true
-  local state = history.state({ exp = exp, hidden = s.hidden })
+  local state = state_of({ exp = exp, hidden = s.hidden })
   local ok, lines = pcall(req, 'expand', buf, p.id, math.floor(bp.indent / 2) + 1, state)
   if not ok then
     return notify(errmsg(lines), vim.log.levels.ERROR)
@@ -427,10 +389,10 @@ local function expand(buf, lnum, p)
   end
   local base = vim.list_extend(vim.list_slice(s.lines, 1, bi), add)
   vim.list_extend(base, s.lines, bi + 1)
-  history.step(buf, false, function()
+  view.unrecorded(buf, function()
     vim.api.nvim_buf_set_lines(buf, lnum, lnum, false, shown)
   end)
-  snapshot(buf, exp, s.hidden, base)
+  set_base(buf, exp, s.hidden, base)
   update_modified(buf)
   view.decorate(buf, st)
 end
@@ -452,7 +414,7 @@ local function closable(text, i, p, base)
 end
 
 -- Close the directories of lines (text index -> parse of the line, none
--- inside another) in one undo step.
+-- inside another).
 local function close(buf, s, dirs)
   local text = lines_of(buf)
   local exp = vim.deepcopy(s.exp)
@@ -479,12 +441,12 @@ local function close(buf, s, dirs)
       table.insert(base, l)
     end
   end
-  history.step(buf, false, function()
+  view.unrecorded(buf, function()
     for _, r in ipairs(ranges) do
       vim.api.nvim_buf_set_lines(buf, r[1], r[2], false, {})
     end
   end)
-  snapshot(buf, exp, s.hidden, base)
+  set_base(buf, exp, s.hidden, base)
   update_modified(buf)
   view.decorate(buf, M.bufs[buf])
   return #text
@@ -502,27 +464,10 @@ local function collapse(buf, lnum, p)
   close(buf, s, { [lnum] = { p = p, last = last, bi = bi } })
 end
 
--- The window to open a file in, from a filer window.
-local function target_window()
-  local st = M.bufs[vim.api.nvim_get_current_buf()]
-  if st and st.kind == 'float' then
-    vim.api.nvim_win_close(0, false)
-    float_win = nil
-    return
-  end
-  if st and st.kind == 'split' then
-    vim.cmd('wincmd p')
-    if M.bufs[vim.api.nvim_get_current_buf()] then
-      vim.cmd('rightbelow vnew')
-    end
-  end
-end
-
 local function open_entry(e)
   if e.dir then
-    return M.open(e.spec, { kind = 'replace' })
+    return M.open(e.spec)
   end
-  target_window()
   if e.local_path then
     vim.cmd.edit(vim.fn.fnameescape(e.local_path))
   else
@@ -630,7 +575,7 @@ function M.actions.parent()
     return
   end
   local from = st.root.spec
-  local nb = M.open(st.root.parent, { kind = 'replace' })
+  local nb = M.open(st.root.parent)
   if nb then
     view.cursor_to_name(nb, vim.fn.fnamemodify(from, ':t'))
   end
@@ -644,7 +589,7 @@ function M.actions.enter()
   end
   local e = entry(p.id)
   if e and e.dir then
-    M.open(e.spec, { kind = 'replace' })
+    M.open(e.spec)
   end
 end
 
@@ -669,19 +614,6 @@ function M.actions.refresh()
   refresh(vim.api.nvim_get_current_buf())
 end
 
-function M.actions.close()
-  local buf = vim.api.nvim_get_current_buf()
-  local st = M.bufs[buf]
-  if st and st.kind == 'float' then
-    vim.api.nvim_win_close(0, false)
-    float_win = nil
-  elseif st and st.kind == 'split' and #vim.api.nvim_list_wins() > 1 then
-    vim.api.nvim_win_close(0, false)
-  else
-    vim.cmd('silent! buffer #')
-  end
-end
-
 -- After a save (done or not), every filer buffer reads the disk again,
 -- with no undo history: a save cannot be undone.
 local function after_save()
@@ -704,7 +636,7 @@ function M.save()
       update_modified(buf)
       if vim.bo[buf].modified then
         table.insert(edits, {
-          buf = buf, lines = lines_of(buf), visible = history.ids(s.lines, view.parse),
+          buf = buf, lines = lines_of(buf), visible = ids_of(s.lines),
         })
       end
     end
@@ -801,7 +733,7 @@ local function hijack(buf)
       return
     end
     vim.api.nvim_win_call(win, function()
-      M.open(name, { kind = 'replace' })
+      M.open(name)
     end)
     if vim.api.nvim_buf_is_valid(buf) and vim.fn.bufwinid(buf) == -1 then
       pcall(vim.api.nvim_buf_delete, buf, { force = true })
@@ -809,12 +741,16 @@ local function hijack(buf)
   end)
 end
 
+-- Run the action name in the current buffer, when it is a filer buffer
+-- (the <Plug>(goda-filer-...) maps of plugin/goda_filer.vim).
+function M.run(name)
+  if is_filer(vim.api.nvim_get_current_buf()) then
+    M.actions[name]()
+  end
+end
+
 function M.setup(opts)
   M.config = vim.tbl_deep_extend('force', vim.deepcopy(defaults), opts or {})
-  if opts and opts.mappings then
-    -- Keys set to false are removed; the others are added or replaced.
-    M.config.mappings = vim.tbl_extend('force', vim.deepcopy(defaults.mappings), opts.mappings)
-  end
   view.setup(M.config)
   if trash_sent then
     pcall(req, 'set_trash', M.config.trash)

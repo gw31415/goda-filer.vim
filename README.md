@@ -50,6 +50,10 @@ goda.vim と一緒に入れる。Go のコードを含むので、遅延読み�
 :GodaFiler! ~/src     " 開いていても新しいバッファで
 ```
 
+ファイラは今のウィンドウに開き、ファイルも同じウィンドウで開く（netrw と同じ）。
+分割・タブ・浮動窓などのウィンドウの扱いはこのプラグインでは持たない。`:vsplit | GodaFiler` のように Vim の操作や自分の設定で組む。
+戻るには `<C-^>` や `:b#` を使う。
+
 キーは Vim に元からある意味のものだけを割り当てる（netrw・折りたたみ・`gx`）。
 
 | キー | 動作 | 元の意味 |
@@ -60,8 +64,25 @@ goda.vim と一緒に入れる。Go のコードを含むので、遅延読み�
 | `gx` | OS の既定のアプリで開く（ローカルのみ） | `gx` |
 | `<C-l>` | 読み直す | netrw |
 
-ほかの動作（`enter`: カーソルのディレクトリをルートにする、`toggle_hidden`: 隠しファイルの表示、`close`: 閉じる）にはキーが無い。
-使うなら `setup()` の `mappings` で割り当てる。
+キーは Vim の普通の仕組みで決める。どの動作にも `<Plug>(goda-filer-…)` の割り当てがあり、上の既定は `ftplugin/goda_filer.vim` の buffer-local な `nmap` にすぎない。
+既定のキーを使わないなら `let g:no_goda_filer_maps = 1`（`g:no_plugin_maps` でもよい）。
+足すときや変えるときは `after/ftplugin/goda_filer.vim` か `FileType goda_filer` の autocmd で `nmap <buffer>` する。
+
+```vim
+" ~/.config/nvim/after/ftplugin/goda_filer.vim
+nmap <buffer> g. <Plug>(goda-filer-toggle-hidden)
+nmap <buffer> <C-]> <Plug>(goda-filer-enter)
+```
+
+| `<Plug>` | 動作 |
+|---|---|
+| `(goda-filer-select)` | ディレクトリなら開閉、ファイルなら開く |
+| `(goda-filer-parent)` | 親ディレクトリへ |
+| `(goda-filer-toggle)` / `(goda-filer-collapse)` / `(goda-filer-collapse-all)` | 開閉 / 閉じる / 全部閉じる |
+| `(goda-filer-system-open)` | OS の既定のアプリで開く |
+| `(goda-filer-refresh)` | 読み直す |
+| `(goda-filer-enter)` | カーソルのディレクトリをルートにする（既定のキーなし） |
+| `(goda-filer-toggle-hidden)` | 隠しファイルの表示を切り替える（既定のキーなし） |
 
 - 末尾に `/` を付けた名前はディレクトリになる。`a/b/c.txt` のように書くと途中のディレクトリも作る。
 - 小さなローカルの変更（作成 5 件・移動 1 件・コピー 1 件まで、削除なし）は確認なしで実行する。
@@ -71,11 +92,12 @@ goda.vim と一緒に入れる。Go のコードを含むので、遅延読み�
 
 ### undo
 
-oil.nvim と同じく、undo は保存をまたがない。バッファがディスクを読むたび（開いたとき、`<C-l>` や `:edit` で読み直したとき、隠しファイルを切り替えたとき、保存のあと）に undo の履歴を消す。
+undo は編集だけのもの。oil.nvim と同じく、undo は保存をまたがない。バッファがディスクを読むたび（開いたとき、`<C-l>` や `:edit` で読み直したとき、隠しファイルを切り替えたとき、保存のあと）に undo の履歴を消す。
 
 - 保存前の編集は `u` で戻せる。保存は `u` で取り消せない。消したものは、ゴミ箱を使う設定（既定）ならゴミ箱から手で戻す。
 - 保存すると、変更のなかったものも含めて全てのファイラのバッファがディスクを読み直す。
-- 読み直しの間では、ディレクトリの開閉も 1 つの変更として残り、`u` で戻せる。開閉だけの状態は変更扱いにならない（`'modified'` は「読んだディスクをその状態の開き方で見たもの」との差で決まる）。
+- ディレクトリの開閉はファイルの操作ではないので undo に入らず、`u` で開閉は戻らない。開閉だけでは変更扱いにならない（`'modified'` は「読んだディスクを今の開き方で見たもの」との差で決まる）。
+- Vim は履歴を残したまま行を変えられないので、開閉でも undo の履歴は消える。開閉より前の編集は残るが、`u` では戻せない。編集をまとめて捨てるのは `:edit!`。
 - 消すのは、バッファが読んだ時点で見えていて、今の行に無いものだけ。読んだ後に外で作られたファイルは消さない。
 - 消した行を打ち直しただけ（同じ場所・同じ名前・同じ種類）なら、元のものとして扱い、何もしない。
 - 編集を含むディレクトリは閉じられない。`zM` は編集のないディレクトリだけを閉じ、残したものを知らせる。
@@ -86,23 +108,21 @@ oil.nvim と同じく、undo は保存をまたがない。バッファがディ
 
 ```lua
 require('goda_filer').setup({
-  kind = 'replace',          -- 'float'、'split'、'replace'
-  float = { width = 0.6, height = 0.7, border = 'rounded' },
-  split = { width = 32 },
   hidden = false,            -- 隠しファイルを最初から見せる
   trash = true,              -- 削除はゴミ箱へ（ローカル）
   auto_confirm_simple = true,
   default_explorer = false,  -- :edit . などのディレクトリをファイラで開く
   icons = true,              -- mini.icons か nvim-web-devicons があれば使う
-  mappings = { ['g.'] = 'toggle_hidden', q = 'close' }, -- false で外す
 })
 ```
+
+ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor` だけをウィンドウに設定する。`cursorline` や `wrap` などの見た目は `ftplugin/goda_filer.lua` などで自分で決める。
 
 ## しくみ
 
 - Go 側（`backend`）: ローカル・rclone などに共通の最小の API と、移動・コピー・ゴミ箱などの任意の機能。
 - Go 側（`filer`）: バッファの行と前回の表示の差から操作を計画し、上書きしない順で実行する。
-- Lua 側: 表示と編集、保存の流れ、読み直しの間の undo の状態ごとの基準（`history.lua`）。
+- Lua 側: 表示と編集、保存の流れ、バッファごとの基準（読んだディスクを今の開き方で見たもの）。
 
 ## テスト
 

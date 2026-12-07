@@ -8,6 +8,15 @@ let g:loaded_goda_filer = 1
 command! -bang -nargs=? -complete=dir GodaFiler
       \ lua require('goda_filer').open(<q-args>, { new = ('<bang>' == '!') })
 
+" The actions, for the maps of the filer buffers (see ftplugin/goda_filer.vim):
+"   nmap <buffer> <Leader>. <Plug>(goda-filer-toggle-hidden)
+for s:action in ['select', 'parent', 'toggle', 'collapse', 'collapse_all',
+      \ 'system_open', 'refresh', 'enter', 'toggle_hidden']
+  execute printf('nnoremap <silent> <Plug>(goda-filer-%s) <Cmd>lua require(''goda_filer'').run(''%s'')<CR>',
+        \ substitute(s:action, '_', '-', 'g'), s:action)
+endfor
+unlet s:action
+
 augroup goda_filer
   autocmd!
   autocmd BufReadCmd goda-filer://* lua require('goda_filer')._reopen(tonumber(vim.fn.expand('<abuf>')))
