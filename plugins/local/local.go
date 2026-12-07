@@ -185,6 +185,7 @@ func (l *FS) LocalPath(p string) (string, bool) { return l.abs(p), true }
 
 var (
 	_ backend.Mover     = shared
+	_ backend.Copier    = shared
 	_ backend.Purger    = shared
 	_ backend.Linker    = shared
 	_ backend.Localizer = shared
