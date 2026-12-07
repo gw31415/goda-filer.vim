@@ -5,7 +5,7 @@ vim.opt.rtp:prepend(assert(os.getenv('GODA_FILER_GODA')))
 vim.opt.rtp:prepend(assert(os.getenv('GODA_FILER_ROOT')))
 vim.g['goda_filer#binary'] = assert(os.getenv('GODA_FILER_BIN'))
 vim.cmd('runtime plugin/goda_filer.vim')
-vim.cmd('filetype plugin on')
+vim.cmd('filetype plugin indent on')
 vim.o.hidden = true
 
 local filer = require('goda_filer')
@@ -356,6 +356,87 @@ end
 local function kinds(plan)
   return plan and vim.tbl_map(function(o) return o.kind end, plan.ops)
 end
+
+run('an empty directory opens, shows so, closes, and takes a line with o', function()
+  local dir = tmp .. '/emptydir'
+  write(dir, { 'p/e/', 'p/g' })
+  local buf = filer.open('local:' .. dir)
+  local ns = vim.api.nvim_create_namespace('goda_filer')
+  local function icon(name)
+    local l = find(buf, name) - 1
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, { l, 0 }, { l, -1 }, { details = true })) do
+      if m[4].virt_text_pos == 'inline' then
+        return m[4].virt_text[1][1]
+      end
+    end
+  end
+  local function at(name)
+    vim.api.nvim_win_set_cursor(0, { find(buf, name), 0 })
+    vim.api.nvim_exec_autocmds('CursorMoved', { buffer = buf })
+  end
+  at('p/')
+  filer.actions.toggle()
+  at('e/')
+  check('closed', icon('e/'), '▸ ')
+  filer.actions.select()
+  check('open: no line under it', shown(buf), { 'p/', '  e/', '  g' })
+  check('open: the icon says so', icon('e/'), '▾ ')
+  check('not modified', changed(buf), false)
+  filer.actions.expand()
+  check('expand on an open one: nothing', shown(buf), { 'p/', '  e/', '  g' })
+  -- zc on it closes it, not the directory it is in.
+  filer.actions.collapse()
+  check('collapse closes it', { shown(buf), icon('e/') }, { { 'p/', '  e/', '  g' }, '▸ ' })
+  filer.actions.toggle()
+  check('toggle opens it', icon('e/'), '▾ ')
+  filer.actions.toggle()
+  check('toggle closes it', icon('e/'), '▸ ')
+  filer.actions.expand()
+  check('expand opens it', icon('e/'), '▾ ')
+  -- o on it: a line in it. O on the line after it: beside it.
+  check('indentexpr', vim.bo[buf].indentexpr, "v:lua.require'goda_filer'.indent()")
+  at('e/')
+  sync(buf)
+  vim.cmd('normal! onew')
+  changed(buf)
+  check('o on an open empty directory: in it', shown(buf), { 'p/', '  e/', '    new', '  g' })
+  undo(buf)
+  at('g')
+  sync(buf)
+  vim.cmd('normal! Oside')
+  changed(buf)
+  check('O after it: beside it', shown(buf), { 'p/', '  e/', '  side', '  g' })
+  undo(buf)
+  at('e/')
+  filer.actions.collapse()
+  at('e/')
+  sync(buf)
+  vim.cmd('normal! oclosed')
+  changed(buf)
+  check('o on a closed directory: beside it', shown(buf), { 'p/', '  e/', '  closed', '  g' })
+  undo(buf)
+  at('e/')
+  filer.actions.expand()
+  at('e/')
+  sync(buf)
+  vim.cmd('normal! onew')
+  changed(buf)
+  save()
+  check('made in it', ls(dir), { 'p/', 'p/e/', 'p/e/new', 'p/g' })
+  check('open after the save', shown(buf), { 'p/', '  e/', '    new', '  g' })
+  -- zM closes an open empty directory too.
+  set(buf, find(buf, 'new'), '')
+  vim.api.nvim_buf_set_lines(buf, find(buf, 'e/'), find(buf, 'e/') + 1, false, {})
+  save()
+  check('emptied', shown(buf), { 'p/', '  e/', '  g' })
+  check('open and empty after the save', icon('e/'), '▾ ')
+  filer.actions.collapse_all()
+  check('zM closes all', shown(buf), { 'p/' })
+  at('p/')
+  filer.actions.toggle()
+  check('zM closed it too', { shown(buf), icon('e/') }, { { 'p/', '  e/', '  g' }, '▸ ' })
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
 
 run('an empty directory is not modified', function()
   local dir = tmp .. '/empty'

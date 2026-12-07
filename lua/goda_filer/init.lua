@@ -111,8 +111,28 @@ local function settle(buf)
   end
 end
 
+-- The open directories of lines (exp) with no line under them: they were
+-- read empty. Without this, an open empty directory would look closed (no
+-- line under it) and open again on a toggle.
+local function empty_of(exp, lines)
+  local out = {}
+  for i, l in ipairs(lines) do
+    local p = view.parse(l)
+    if p.id and exp[p.id] then
+      local j = i + 1
+      while lines[j] and vim.trim(lines[j]) == '' do
+        j = j + 1
+      end
+      if not (lines[j] and view.parse(lines[j]).indent > p.indent) then
+        out[p.id] = true
+      end
+    end
+  end
+  return out
+end
+
 local function set_base(buf, exp, hidden, lines)
-  M.bufs[buf].base = { exp = exp, hidden = hidden, lines = lines }
+  M.bufs[buf].base = { exp = exp, hidden = hidden, lines = lines, empty = empty_of(exp, lines) }
   settle(buf)
 end
 
@@ -597,6 +617,16 @@ local function next_is_child(buf, lnum, indent)
   return view.parse(next).indent > indent
 end
 
+-- Is the directory of line lnum (p) of buf open: lines under it, or open
+-- and read empty.
+local function is_open(buf, lnum, p)
+  if next_is_child(buf, lnum, p.indent) then
+    return true
+  end
+  local s = M.bufs[buf] and M.bufs[buf].base
+  return p.id ~= nil and s ~= nil and s.empty[p.id] == true
+end
+
 -- The line of id in lines: its index, and how many lines have it.
 local function find(lines, id)
   local at, n = nil, 0
@@ -961,7 +991,7 @@ function M.actions.select()
   local st = M.bufs[buf]
   local meta = st.meta[p.id]
   if meta and (meta.type == 'dir' or meta.linkdir) then
-    if next_is_child(buf, lnum, p.indent) then
+    if is_open(buf, lnum, p) then
       collapse(buf, lnum, p)
     else
       expand(buf, lnum, p)
@@ -980,9 +1010,44 @@ function M.actions.toggle()
   if not (meta and (meta.type == 'dir' or meta.linkdir)) then
     return M.actions.collapse()
   end
-  if next_is_child(buf, lnum, p.indent) then
+  if is_open(buf, lnum, p) then
     collapse(buf, lnum, p)
   else
+    expand(buf, lnum, p)
+  end
+end
+
+-- The indent of a new line lnum of the current buffer ('indentexpr' of
+-- indent/goda_filer.vim), in the way of a put (paste.lua): a line opened
+-- after an open directory (o on it) goes into it, as its first line, even
+-- when it is empty. -1 (keep the indent, 'autoindent') for any other line:
+-- a line opened above another (O) goes beside it. Which one it was is told
+-- by the cursor line before the change (st.cur), as for a put.
+function M.indent(lnum)
+  lnum = lnum or vim.v.lnum
+  local buf = vim.api.nvim_get_current_buf()
+  local st = M.bufs[buf]
+  if not (st and st.base) or lnum < 2 or st.cur ~= lnum - 1 then
+    return -1
+  end
+  local p = view.parse(vim.api.nvim_buf_get_lines(buf, lnum - 2, lnum - 1, false)[1])
+  if not (p.id and is_dir(st, p)) then
+    return -1
+  end
+  -- Under the directory: the line after the new one, or nothing when it
+  -- was read empty.
+  local after = vim.api.nvim_buf_get_lines(buf, lnum, lnum + 1, false)[1]
+  if (after and vim.trim(after) ~= '' and view.parse(after).indent > p.indent) or st.base.empty[p.id] then
+    return p.indent + 2
+  end
+  return -1
+end
+
+-- Open the directory of the cursor line (nothing when it is open).
+function M.actions.expand()
+  local buf, lnum, p = cursor_entry()
+  local meta = p.id and M.bufs[buf].meta[p.id]
+  if meta and (meta.type == 'dir' or meta.linkdir) and not is_open(buf, lnum, p) then
     expand(buf, lnum, p)
   end
 end
@@ -990,7 +1055,7 @@ end
 -- Close the directory of the cursor line, or the one it is in.
 function M.actions.collapse()
   local buf, lnum, p = cursor_entry()
-  if p.id and next_is_child(buf, lnum, p.indent) then
+  if p.id and is_open(buf, lnum, p) then
     return collapse(buf, lnum, p)
   end
   for l = lnum - 1, 1, -1 do
@@ -1015,7 +1080,7 @@ function M.actions.collapse_all()
   local i = 1
   while i <= #text do
     local p = view.parse(text[i])
-    if vim.trim(text[i]) ~= '' and next_is_child(buf, i, p.indent) then
+    if vim.trim(text[i]) ~= '' and is_open(buf, i, p) then
       local last, bi = closable(text, i, p, s.lines)
       if last then
         dirs[i] = { p = p, last = last, bi = bi }
