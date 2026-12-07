@@ -8,7 +8,7 @@
 
 Neovim 0.11 以降と Go 1.26 以降が要る。[goda.vim](https://github.com/Shougo/goda.vim) と一緒に入れる。
 
-[lazy.nvim](https://github.com/folke/lazy.nvim) の例:
+[lazy.nvim](https://github.com/folke/lazy.nvim) では次のように書く。
 
 ```lua
 {
