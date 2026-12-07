@@ -20,8 +20,12 @@ UI は [fyler.nvim](https://github.com/A7Lavinraj/fyler.nvim) を参考にして
 
 ## 入れ方
 
-goda.vim と一緒に入れる。Go のコードを含むので、遅延読み込みにはしない
-（goda.vim の `g:goda#workspace` が見つけられなくなる）。
+goda.vim と一緒に入れる。遅延読み込みにしてよい（`:GodaFiler` や、
+`g:goda_filer_default_explorer` ならディレクトリを開いたときに読む）。
+ただし、まだ読んでいないプラグインの Go のコードを goda.vim が見つけられない
+プラグインマネージャー（プラグインを別々の場所に置くもの、古い版を残すもの）では、
+goda.vim の `g:goda#workspace` に入っているプラグインの場所を設定する。
+設定しないと、このプラグインは go.mod の版でビルドされる。
 
 初めて使うとき、または更新したあとにバイナリを作る。
 
