@@ -66,8 +66,6 @@ return {
 
 Vim からは `goda_filer#open()` と `goda_filer#open_file()` で同じものを呼べる。
 
-組み込みの `git_status` もこの形で、能力を持たない。Git の状態をステージと作業ツリーに分けてサイン列に出し、`g:goda_filer_git_status` を真にすると入る（[git_status.md](git_status.md)）。
-
 goda-filer はユーザーコマンドを持たず、次のものも同梱しない。どれも `open()` と `open_file()` を使う普通の設定やプラグインとして作る（[details.md](details.md) の「開くバッファと名前」）。
 
 - ディレクトリのバッファ（`:edit .`）を netrw の代わりに開く「既定のファイラ」
