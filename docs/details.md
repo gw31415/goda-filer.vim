@@ -25,9 +25,19 @@ undo は編集だけのもの。oil.nvim と同じく、undo は保存をまた�
 - 編集のあるバッファからも `-` や別のディレクトリへ移れる。各バッファが自分の履歴を持ち、`:write` は変更のあるバッファをまとめて保存する。読み直し（`<C-l>`）と隠しファイルの切り替えは、編集を保存するか取り消してから行う。
 - 履歴はファイルに残さない（`undofile` は使わない）。
 
-## キーを変える
+## 開き方とキー
 
-キーは Vim の普通の仕組みで決める。どの動作にも `<Plug>(goda-filer-…)` の割り当てがあり、README の既定のキーは `ftplugin/goda_filer.vim` の buffer-local な `nmap` にすぎない。
+ユーザーコマンドは用意しない。開くのは次のどれか。
+
+| 開き方 | 開くもの |
+|---|---|
+| `<Plug>(goda-filer-open)` | 今のディレクトリ |
+| `goda_filer#open([spec [, opts]])` | spec（ローカルのパスか `remote:path`）。省くと今のディレクトリ |
+| `require('goda_filer').open(spec, opts)` | 同じ（Lua） |
+
+`opts` の `new` を真にすると、開いていても新しいバッファで開く（`call goda_filer#open('~/src', #{new: v:true})`）。
+
+ファイラの中のキーは Vim の普通の仕組みで決める。どの動作にも `<Plug>(goda-filer-…)` の割り当てがあり、README の既定のキーは `ftplugin/goda_filer.vim` の buffer-local な `nmap` にすぎない。
 既定のキーを使わないなら `let g:no_goda_filer_maps = 1`（`g:no_plugin_maps` でもよい）。
 足すときや変えるときは `after/ftplugin/goda_filer.vim` か `FileType goda_filer` の autocmd で `nmap <buffer>` する。
 
@@ -49,15 +59,15 @@ nmap <buffer> <C-]> <Plug>(goda-filer-enter)
 
 ## ウィンドウと見た目
 
-ファイラは今のウィンドウに開き、ファイルも同じウィンドウで開く（netrw と同じ）。分割・タブ・浮動窓などのウィンドウの扱いはこのプラグインでは持たない。`:vsplit | GodaFiler` のように Vim の操作や自分の設定で組む。戻るには `<C-^>` や `:b#` を使う。
+ファイラは今のウィンドウに開き、ファイルも同じウィンドウで開く（netrw と同じ）。分割・タブ・浮動窓などのウィンドウの扱いはこのプラグインでは持たない。`:vsplit | call goda_filer#open()` のように Vim の操作や自分の設定で組む。戻るには `<C-^>` や `:b#` を使う。
 
 ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor` だけをウィンドウに設定する。`cursorline` や `wrap` などの見た目は `ftplugin/goda_filer.lua` などで自分で決める。
 
 ## 遅延読み込み
 
-遅延読み込みにしてよい（`:GodaFiler` で読む）。ただし、まだ読んでいないプラグインの Go のコードを goda.vim が見つけられないプラグインマネージャー（プラグインを別々の場所に置くもの、古いバージョンを残すもの）では、goda.vim の `g:goda#workspace` に入っているプラグインの場所を設定する。設定しないと、このプラグインは go.mod に書いたバージョンでビルドされる。
+遅延読み込みにしてよい（`<Plug>(goda-filer-open)` か `goda_filer#open()` で読む）。ただし、まだ読んでいないプラグインの Go のコードを goda.vim が見つけられないプラグインマネージャー（プラグインを別々の場所に置くもの、古いバージョンを残すもの）では、goda.vim の `g:goda#workspace` に入っているプラグインの場所を設定する。設定しないと、このプラグインは go.mod に書いたバージョンでビルドされる。
 
-`require('goda_filer')` から読み込むと、プラグインマネージャーによっては goda.vim が読まれない（rsplug など）。そのときは `:GodaFiler` から開く。
+`require('goda_filer')` から読み込むと、プラグインマネージャーによっては goda.vim が読まれない（rsplug など）。そのときは `goda_filer#open()` から開く（rsplug なら `on_func`）。
 
 バイナリは `stdpath('cache')/goda-filer/` にできる。既定ではこのプラグインの `config/` をそのまま設定として使う。`config/` が取り込む rclone のバックエンドは alias・crypt・drive・local・s3・sftp・webdav。
 

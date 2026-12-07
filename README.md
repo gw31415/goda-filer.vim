@@ -14,8 +14,8 @@ Neovim 0.11 以降と Go 1.26 以降が要る。[goda.vim](https://github.com/Sh
 {
   'gw31415/goda-filer.vim',
   dependencies = { 'Shougo/goda.vim' },
-  cmd = 'GodaFiler',
   build = ':call goda_filer#build()',
+  keys = { { '<Leader>e', '<Plug>(goda-filer-open)' } },
 }
 ```
 
@@ -23,10 +23,17 @@ Neovim 0.11 以降と Go 1.26 以降が要る。[goda.vim](https://github.com/Sh
 
 ## 使い方
 
+コマンドは無い。開くキーを自分で割り当てる（上の例では `<Leader>e` で今のディレクトリが開く）。
+
 ```vim
-:GodaFiler              " 今のディレクトリを開く
-:GodaFiler ~/src        " 場所を指定して開く
-:GodaFiler gdrive:docs  " rclone のリモートを開く
+nmap <Leader>e <Plug>(goda-filer-open)
+```
+
+場所を指定するときは関数で開く。
+
+```vim
+call goda_filer#open('~/src')        " ローカルのディレクトリ
+call goda_filer#open('gdrive:docs')  " rclone のリモート
 ```
 
 | こうすると | こうなる |

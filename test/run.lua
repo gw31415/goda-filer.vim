@@ -436,6 +436,21 @@ run('edits kept while another buffer reads the disk', function()
   local _ = ba
 end)
 
+run('no user command; open by the function and the Plug map', function()
+  check('no :GodaFiler', vim.fn.exists(':GodaFiler'), 0)
+  local dir = tmp .. '/entry'
+  write(dir, { 'a.txt' })
+  vim.fn['goda_filer#open'](dir)
+  check('function', vim.api.nvim_buf_get_name(0), 'goda-filer://' .. dir)
+  check('function shown', shown(vim.api.nvim_get_current_buf()), { 'a.txt' })
+  local cwd = vim.fn.getcwd()
+  vim.cmd.cd(vim.fn.fnameescape(dir))
+  vim.cmd('enew')
+  vim.cmd('execute "normal \\<Plug>(goda-filer-open)"')
+  vim.cmd.cd(vim.fn.fnameescape(cwd))
+  check('Plug map', vim.api.nvim_buf_get_name(0), 'goda-filer://' .. dir)
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

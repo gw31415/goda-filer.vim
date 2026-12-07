@@ -6,3 +6,10 @@
 function! goda_filer#build() abort
   call goda_filer#internal#goda#build()
 endfunction
+
+" Open the directory spec in the current window: a local path, or an rclone
+" remote ("remote:path"). With no spec, the current directory. opts: new (a
+" new buffer even when spec is open). Same as require('goda_filer').open().
+function! goda_filer#open(spec = '', opts = {}) abort
+  call luaeval("require('goda_filer').open(_A[1], _A[2])", [a:spec, a:opts])
+endfunction
