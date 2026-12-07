@@ -297,6 +297,9 @@ func (r *run) mkdirAll(key, dir string) error {
 // move moves (k1, p1) to (k2, p2): within a backend by its Mover, else by
 // a copy and a remove.
 func (r *run) move(k1, p1, k2, p2 string) error {
+	if k1 == k2 && p1 != p2 && p1 != "" && backend.Within(p2, p1) {
+		return fmt.Errorf("cannot move %s into itself (%s)", r.s.display(k1, p1), r.s.display(k2, p2))
+	}
 	if k1 == k2 {
 		if m, ok := r.s.backends[k1].(backend.Mover); ok {
 			err := m.Move(r.ctx, p1, p2)

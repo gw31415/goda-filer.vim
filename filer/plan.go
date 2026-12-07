@@ -169,6 +169,10 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		return deletes[i].Path < deletes[j].Path
 	})
 
+	if err := s.checkInside(p.lines); err != nil {
+		return nil, err
+	}
+
 	// The ops, in the order of the lines, then the deletes.
 	counts := map[string]int{}
 	simple := true
@@ -225,6 +229,29 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	s.nextPlan++
 	s.plans[p.ID] = p
 	return p, nil
+}
+
+// checkInside refuses to move a directory into itself or below it: the
+// move would never end. It is fine when another line takes the
+// directory's place, as the directory is then moved out of the way first.
+func (s *Session) checkInside(lines []*pline) error {
+	taken := map[loc]bool{}
+	for _, pl := range lines {
+		taken[loc{pl.view.Key, pl.final}] = true
+	}
+	for _, pl := range lines {
+		if pl.kind != kMove {
+			continue
+		}
+		n := s.nodes[pl.id]
+		if n == nil || !n.isDir() || n.Path == "" || n.Key != pl.view.Key {
+			continue
+		}
+		if pl.final != n.Path && backend.Within(pl.final, n.Path) && !taken[loc{n.Key, n.Path}] {
+			return fmt.Errorf("cannot move %s into itself (%s)", s.display(n.Key, n.Path), s.display(n.Key, pl.final))
+		}
+	}
+	return nil
 }
 
 // carried: the line is where the entry was, relative to its parent line

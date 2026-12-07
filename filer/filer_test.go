@@ -590,3 +590,29 @@ func TestBadDomain(t *testing.T) {
 		t.Fatal("a domain without a backend opened")
 	}
 }
+
+// A directory never moves into itself or below it: the save is refused
+// and nothing changes.
+func TestMoveIntoItself(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a/b/x")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	b.set(b.find("a/"), b.id("a/")+"a/b/a/")
+	if _, err := trySave(s, b); err == nil || !strings.Contains(err.Error(), "into itself") {
+		t.Fatalf("err %v", err)
+	}
+	eq(t, list(t, dir), []string{"a/", "a/b/", "a/b/x"})
+}
+
+// It is fine when a new directory takes its place: the directory moves
+// out of the way first.
+func TestMoveUnderNewOfSameName(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a/x")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	b.lines = []string{"a/", "  " + strings.TrimSpace(b.lines[b.find("a/")])}
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"a/", "a/a/", "a/a/x"})
+}
