@@ -448,7 +448,7 @@ local function load(buf, spec)
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
   st.holds = {}
-  set_base(buf, {}, config.get('hidden'), texts)
+  set_base(buf, exp_of(page.lines), config.get('hidden'), texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
   return buf
