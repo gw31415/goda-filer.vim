@@ -474,14 +474,22 @@ local function route(data)
   return true
 end
 
--- The filer buffer of the current window, when going to spec may show spec
--- in it instead of in another buffer (reuse of GodaFilerOpen): it has no
--- edits, no other window shows it, and no buffer shows spec yet. A buffer
--- with edits stays, so that a line cut from it can be put in the next one.
+-- The filer buffer that going to spec may read spec in, in place of a new
+-- buffer (reuse of GodaFilerOpen): the alternate buffer (#) of the current
+-- window, so that a window has at most two filer buffers and <C-^> goes
+-- back to the directory before. It has no edits, no window shows it, it is
+-- # of no other window, and no buffer shows spec yet. A buffer with edits
+-- is never used, so that a line cut from it can be put in another one.
 local function reusable(spec)
-  local buf = vim.api.nvim_get_current_buf()
-  if not live(buf) or M.bufs[buf].spec == spec or #vim.fn.win_findbuf(buf) ~= 1 then
+  local buf = vim.fn.bufnr('#')
+  if buf < 1 or not live(buf) or M.bufs[buf].spec == spec or #vim.fn.win_findbuf(buf) > 0 then
     return nil
+  end
+  local cur = vim.api.nvim_get_current_win()
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if win ~= cur and vim.api.nvim_win_call(win, function() return vim.fn.bufnr('#') end) == buf then
+      return nil
+    end
   end
   for b, st in pairs(M.bufs) do
     if st.spec == spec and is_filer(b) then

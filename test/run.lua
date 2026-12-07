@@ -17,8 +17,8 @@ vim.g.goda_filer_auto_confirm_simple = false
 -- directory ("spec (n)" for a new one), the local path relative to the
 -- working directory for a local file, goda-filer-file://spec for a remote
 -- one, read by BufReadCmd.
--- Show d.spec in the filer buffer d.reuse (the current one) and name it
--- name, so that moving about adds no buffer.
+-- Read d.spec in the filer buffer d.reuse (the alternate one, hidden),
+-- name it name and show it, so that moving about adds no buffer.
 local function reuse(d, name)
   local buf = d.reuse
   local old = vim.api.nvim_buf_get_name(buf)
@@ -26,12 +26,13 @@ local function reuse(d, name)
     return
   end
   -- keepalt: # stays. :file leaves a buffer of the old name (unread): wipe it.
-  vim.cmd('keepalt file ' .. vim.fn.fnameescape(name))
+  vim.api.nvim_buf_call(buf, function() vim.cmd('keepalt file ' .. vim.fn.fnameescape(name)) end)
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if b ~= buf and vim.api.nvim_buf_get_name(b) == old and not vim.api.nvim_buf_is_loaded(b) then
       vim.api.nvim_buf_delete(b, { force = true })
     end
   end
+  vim.cmd('buffer ' .. buf)
 end
 
 local function install_router()
@@ -135,11 +136,9 @@ local function save(cmd)
   vim.wait(100, function() return false end)
 end
 
--- Open spec in a buffer of its own: not in the filer buffer shown (which
--- one with no edits would read spec in place of its own).
+-- Open spec in a buffer of its own (not in a hidden filer buffer in #).
 local function apart(spec)
-  vim.cmd('enew')
-  return filer.open(spec)
+  return filer.open(spec, { new = true })
 end
 
 local function run(name, f)
@@ -783,11 +782,10 @@ run('moving about with no edits adds no buffer', function()
   for b in pairs(filer.bufs) do
     pcall(vim.api.nvim_buf_delete, b, { force = true })
   end
-  local a, b = tmp .. '/R1', tmp .. '/R1/sub'
-  write(a, { 'x.txt', 'sub/y.txt' })
-  local file = tmp .. '/R1/x.txt'
-  vim.cmd('edit ' .. vim.fn.fnameescape(file))
-  local fbuf = vim.api.nvim_get_current_buf()
+  local r = tmp .. '/R1'
+  write(r, { 'x.txt', 'p/a.txt', 'q/b.txt', 's/c.txt' })
+  local P, Q, S = 'local:' .. r .. '/p', 'local:' .. r .. '/q', 'local:' .. r .. '/s'
+  vim.cmd('edit ' .. vim.fn.fnameescape(r .. '/x.txt'))
   local function count()
     local n = 0
     for _, info in ipairs(vim.fn.getbufinfo()) do
@@ -797,52 +795,58 @@ run('moving about with no edits adds no buffer', function()
     end
     return n
   end
-  local ba = filer.open('local:' .. a)
-  check('# is the file', vim.fn.bufnr('#'), fbuf)
-  -- Into sub and back: the same buffer, named for where it is.
-  check('same buffer', filer.open('local:' .. b), ba)
-  check('named', vim.api.nvim_buf_get_name(ba), 'goda-filer://local:' .. b)
-  check('shows sub', shown(ba), { 'y.txt' })
+  local function name(buf)
+    return (vim.api.nvim_buf_get_name(buf):gsub('^goda%-filer://', ''))
+  end
+  -- The first move: # is the file, so a new buffer.
+  local b1 = filer.open('local:' .. r)
+  local b2 = filer.open(P)
+  check('new buffer', b2 ~= b1, true)
+  check('# is the one before', vim.fn.bufnr('#'), b1)
+  -- From then on, the # buffer reads where it goes: two buffers, and <C-^>
+  -- goes back to the directory before.
+  check('# used', filer.open(Q), b1)
+  check('named', name(b1), Q)
+  check('shows q', shown(b1), { 'b.txt' })
   check('cursor at the top', vim.api.nvim_win_get_cursor(0)[1], 1)
-  filer.run('parent')
-  check('back', vim.api.nvim_get_current_buf(), ba)
-  check('named again', vim.api.nvim_buf_get_name(ba), 'goda-filer://local:' .. a)
-  check('one filer buffer', count(), 1)
-  check('# still the file', vim.fn.bufnr('#'), fbuf)
+  check('# is p', vim.fn.bufnr('#'), b2)
   check('no undo past the move', vim.fn.undotree().seq_last, 0)
-  -- <C-^> to the file and back.
+  check('two', count(), 2)
   vim.cmd('buffer #')
-  check('to the file', vim.api.nvim_get_current_buf(), fbuf)
+  check('<C-^> to p', { vim.api.nvim_get_current_buf(), name(b2) }, { b2, P })
   vim.cmd('buffer #')
-  check('back to the filer', vim.api.nvim_get_current_buf(), ba)
-  -- One that cannot be read leaves the buffer as it was.
-  check('none', filer.open('local:' .. tmp .. '/R1/nope'), nil)
-  check('as it was', { vim.api.nvim_get_current_buf(), vim.api.nvim_buf_get_name(ba), shown(ba) },
-    { ba, 'goda-filer://local:' .. a, { 'sub/', 'x.txt' } })
-  -- With edits it stays, and the move goes to another buffer.
-  local i = find(ba, 'x.txt')
-  set(ba, i, (line(ba, i):gsub('x%.txt$', 'z.txt')))
-  check('edited', changed(ba), true)
-  local bb = filer.open('local:' .. b)
-  check('another buffer', bb ~= ba and bb ~= nil, true)
-  check('edits kept', shown(ba)[2], 'z.txt')
-  -- That one is shown already elsewhere: go to it, and leave this one.
-  vim.cmd('buffer ' .. ba)
-  vim.cmd('edit!')
-  check('clean', changed(ba), false)
-  check('to the open one', filer.open('local:' .. b), bb)
-  check('A kept', vim.api.nvim_buf_is_valid(ba), true)
-  -- Shown in another window too: not used for the move.
+  check('and back to q', vim.api.nvim_get_current_buf(), b1)
+  filer.run('parent')
+  check('parent in #', { vim.api.nvim_get_current_buf(), name(b2) }, { b2, 'local:' .. r })
+  check('still two', count(), 2)
+  -- One that cannot be read leaves both as they were.
+  check('none', filer.open('local:' .. r .. '/nope'), nil)
+  check('as it was', { vim.api.nvim_get_current_buf(), name(b1), shown(b1) }, { b2, Q, { 'b.txt' } })
+  -- Going to the one in #: just <C-^>.
+  check('to #', filer.open(Q), b1)
+  check('two again', count(), 2)
+  -- # with edits stays, and the move goes to a new buffer.
+  local i = find(b2, 'x.txt')
+  set(b2, i, (line(b2, i):gsub('x%.txt$', 'z.txt')))
+  check('edited', changed(b2), true)
+  local b3 = filer.open(S)
+  check('new, # kept', b3 ~= b1 and b3 ~= b2, true)
+  check('edits kept', shown(b2)[4], 'z.txt')
+  vim.api.nvim_buf_call(b2, function() vim.cmd('edit!') end)
+  -- # shown in another window: not used.
+  vim.cmd('buffer ' .. b1)
   vim.cmd('split')
-  check('not in 2 windows', filer.open('local:' .. a), ba)
-  check('B kept', vim.api.nvim_buf_get_name(bb), 'goda-filer://local:' .. b)
+  vim.cmd('buffer ' .. b3)
+  check('# is b1', vim.fn.bufnr('#'), b1)
+  local b4 = filer.open(P)
+  check('not the shown #', b4 ~= b1, true)
   vim.cmd('only')
   -- new: always another buffer.
-  local bn = filer.open('local:' .. b, { new = true })
-  check('new', bn ~= ba and bn ~= bb, true)
-  -- Hidden buffers are not wiped any more.
+  local bn = filer.open(S, { new = true })
+  check('new', bn ~= b3, true)
+  -- Hidden buffers are not wiped.
   vim.wait(2300, function() return false end)
-  check('nothing wiped', vim.api.nvim_buf_is_valid(ba) and vim.api.nvim_buf_is_valid(bb), true)
+  check('nothing wiped', vim.api.nvim_buf_is_valid(b1) and vim.api.nvim_buf_is_valid(b2), true)
 end)
 
 -- p or P of lines: they take the depth of where they land.
