@@ -45,7 +45,22 @@ README に書いていない細かい動きと、設定の仕方。UI は [fyler
 
 goda-filer は LSP のコードを持たない。Go の側の `godafiler.Options` の `Reporters`（`plugins.Reporter`）が、確かめるたびにバッファごとの一覧をバッファ名つきで受け取る（消えたら空の一覧）。保存のときにだけ分かる `exists`・`read-only` も、そのバッファが変わるまで含む。これを言語サーバーに渡せば、どの LSP クライアントからも見える。
 
-[goda-lsp](https://github.com/gw31415/goda-lsp) は、設定モジュールの中で立てる、診断だけを出す言語サーバー（Unix ソケット・TCP。標準入出力しか使えないクライアントは `nc -U` でソケットにつなぐ）。設定モジュールで `Reporters` に、一覧を `godalsp.Diagnostic` に直して `Publish` するものを渡す。クライアントは Neovim なら `vim.lsp.config` に `cmd = vim.lsp.rpc.connect(ソケット)` を書く。LSP で出すなら `g:goda_filer_diagnostics` は `'none'` にする（二重に出ないように）。
+組み込みのプラグイン `plugins/lsp` が、それを出す言語サーバー（診断だけ）を host のプロセスの中で立てる。`lsp.Reporter(addr)` を `Reporters` に並べる。`addr` は `unix:PATH`（ディレクトリは本人だけが入れる形で作り、止まったプロセスが残したソケットは引き継ぐ）か `tcp:HOST:PORT`。標準入出力しか使えないクライアント（vim-lsp など）は、ソケットに標準入出力をつなぐコマンドを起動する（`nc -U PATH`）。Lua のコードは無く、クライアントはエディタのものを自分の設定でつなぐ。位置は `positionEncoding` に utf-8 を挙げたクライアント（Neovim）にはバイトで、ほかには開いたときの本文から UTF-16 に直して送る。LSP で出すなら `g:goda_filer_diagnostics` は `'none'` にする（二重に出ないように）。
+
+```go
+// main.go: Neovim ごとのソケットを $GODA_FILER_LSP で受け取る
+if addr := os.Getenv("GODA_FILER_LSP"); addr != "" {
+	if r, err := lsp.Reporter(addr); err == nil {
+		opts.Reporters = append(opts.Reporters, r)
+	}
+}
+```
+
+```lua
+-- Neovim: after/lsp/goda_filer.lua
+return { cmd = vim.lsp.rpc.connect('/path/to.sock'), filetypes = { 'goda_filer' } }
+-- init.lua: vim.lsp.enable('goda_filer')
+```
 
 Vim で使えるようにするときは、既定を `'none'` にし、同じ一覧を次で出す予定（まだ無い）。Vim 9 には `vim.diagnostic` も組み込みの LSP クライアントも無い。
 

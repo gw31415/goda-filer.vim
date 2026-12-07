@@ -1,0 +1,204 @@
+package lsp
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gw31415/goda-filer.vim/plugins"
+)
+
+type client struct {
+	t  *testing.T
+	c  net.Conn
+	r  *bufio.Reader
+	id int
+}
+
+func dial(t *testing.T, network, addr string) *client {
+	t.Helper()
+	c, err := net.Dial(network, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return &client{t: t, c: c, r: bufio.NewReader(c)}
+}
+
+func (c *client) write(v map[string]any) {
+	v["jsonrpc"] = "2.0"
+	b, _ := json.Marshal(v)
+	fmt.Fprintf(c.c, "Content-Length: %d\r\n\r\n%s", len(b), b)
+}
+
+func (c *client) read() map[string]any {
+	c.t.Helper()
+	c.c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	m, err := read(c.r)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	out := map[string]any{"method": m.Method}
+	var p any
+	json.Unmarshal(m.Params, &p)
+	out["params"] = p
+	return out
+}
+
+func (c *client) request(method string, params any) map[string]any {
+	c.t.Helper()
+	c.id++
+	c.write(map[string]any{"id": c.id, "method": method, "params": params})
+	c.c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n := 0
+	for {
+		l, err := c.r.ReadString('\n')
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		if l == "\r\n" {
+			break
+		}
+		fmt.Sscanf(l, "Content-Length: %d", &n)
+	}
+	b := make([]byte, n)
+	if _, err := io.ReadFull(c.r, b); err != nil {
+		c.t.Fatal(err)
+	}
+	var v map[string]any
+	json.Unmarshal(b, &v)
+	return v
+}
+
+func (c *client) notify(method string, params any) {
+	c.write(map[string]any{"method": method, "params": params})
+}
+
+func diag(line, col, end int) Diagnostic {
+	return Diagnostic{Range: Range{Start: Position{line, col}, End: Position{line, end}}, Severity: 1, Code: "duplicate", Message: "two lines"}
+}
+
+func chars(t *testing.T, m map[string]any) []float64 {
+	t.Helper()
+	var out []float64
+	for _, d := range m["params"].(map[string]any)["diagnostics"].([]any) {
+		r := d.(map[string]any)["range"].(map[string]any)
+		out = append(out, r["start"].(map[string]any)["character"].(float64), r["end"].(map[string]any)["character"].(float64))
+	}
+	return out
+}
+
+func TestUnixUTF16(t *testing.T) {
+	s := New("test")
+	sock := filepath.Join(t.TempDir(), "d", "s.sock")
+	l, err := Listen("unix:" + sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Serve(l)
+	defer s.Close()
+	// One listens already: refused.
+	if _, err := Listen("unix:" + sock); err == nil {
+		t.Fatal("listened twice")
+	}
+
+	uri := "goda-filer://local:/tmp/x (2)"
+	// Published before the client opens it: sent on didOpen.
+	s.Publish(uri, []Diagnostic{diag(0, 4, 13)}) // "/12 " + "日本語" (9 bytes)
+	c := dial(t, "unix", sock)
+	res := c.request("initialize", map[string]any{"capabilities": map[string]any{}})
+	caps := res["result"].(map[string]any)["capabilities"].(map[string]any)
+	if caps["positionEncoding"] != "utf-16" {
+		t.Fatalf("encoding %v", caps["positionEncoding"])
+	}
+	c.notify("initialized", map[string]any{})
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "text": "/12 日本語\n/13 b\n"}})
+	m := c.read()
+	if m["method"] != "textDocument/publishDiagnostics" || m["params"].(map[string]any)["uri"] != uri {
+		t.Fatalf("got %v", m)
+	}
+	if got := chars(t, m); fmt.Sprint(got) != "[4 7]" {
+		t.Fatalf("utf-16 columns %v", got)
+	}
+	// Gone: an empty list.
+	s.Publish(uri, nil)
+	if got := chars(t, c.read()); len(got) != 0 {
+		t.Fatalf("not cleared: %v", got)
+	}
+	// A document not open is not sent.
+	s.Publish("goda-filer://other", []Diagnostic{diag(0, 0, 1)})
+	s.Publish(uri, []Diagnostic{diag(1, 4, 5)})
+	if got := chars(t, c.read()); fmt.Sprint(got) != "[4 5]" {
+		t.Fatalf("got %v", got)
+	}
+	if r := c.request("textDocument/hover", map[string]any{}); r["error"] == nil {
+		t.Fatalf("hover answered: %v", r)
+	}
+	if r := c.request("shutdown", nil); r["error"] != nil {
+		t.Fatalf("shutdown: %v", r)
+	}
+}
+
+func TestTCPUTF8(t *testing.T) {
+	s := New("test")
+	l, err := Listen("tcp:127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Serve(l)
+	defer s.Close()
+	c := dial(t, "tcp", l.Addr().String())
+	res := c.request("initialize", map[string]any{"capabilities": map[string]any{"general": map[string]any{"positionEncodings": []string{"utf-16", "utf-8"}}}})
+	if e := res["result"].(map[string]any)["capabilities"].(map[string]any)["positionEncoding"]; e != "utf-8" {
+		t.Fatalf("encoding %v", e)
+	}
+	uri := "file:///tmp/a%20b"
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "text": "/1 日本語"}})
+	s.Publish("file:///tmp/a b", []Diagnostic{diag(0, 3, 12)})
+	m := c.read()
+	if m["params"].(map[string]any)["uri"] != uri {
+		t.Fatalf("uri %v", m["params"])
+	}
+	if got := chars(t, m); fmt.Sprint(got) != "[3 12]" {
+		t.Fatalf("utf-8 columns %v", got)
+	}
+}
+
+func TestURIFromName(t *testing.T) {
+	for name, want := range map[string]string{
+		"goda-filer://local:/tmp": "goda-filer://local:/tmp",
+		"/tmp/a b":                "file:///tmp/a%20b",
+	} {
+		if got := URIFromName(name); got != want {
+			t.Errorf("%q: %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestReporter(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "r.sock")
+	r, err := Reporter("unix:" + sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.(reporter).s.Close()
+	c := dial(t, "unix", sock)
+	c.request("initialize", map[string]any{"capabilities": map[string]any{"general": map[string]any{"positionEncodings": []string{"utf-8"}}}})
+	uri := "goda-filer://local:/tmp"
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "text": "/1 a\n/2 a\n"}})
+	r.Report([]plugins.BufferProblems{{Buf: 3, Name: uri, Problems: []plugins.Problem{{
+		Line: 1, Col: 3, EndCol: 4, Severity: plugins.SeverityError, Code: "duplicate", Message: "two lines",
+		Related: []plugins.Related{{Name: uri, Line: 0, Col: 3, EndCol: 4, Message: "the other"}},
+	}}}})
+	m := c.read()
+	d := m["params"].(map[string]any)["diagnostics"].([]any)[0].(map[string]any)
+	rel := d["relatedInformation"].([]any)[0].(map[string]any)["location"].(map[string]any)
+	if d["code"] != "duplicate" || d["source"] != "goda-filer" || rel["uri"] != uri || fmt.Sprint(chars(t, m)) != "[3 4]" {
+		t.Fatalf("got %v", m)
+	}
+}
