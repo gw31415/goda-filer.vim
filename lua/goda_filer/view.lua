@@ -3,6 +3,8 @@
 -- (syntax/goda_filer.vim).
 local M = {}
 
+local plugin = require('goda_filer.plugin')
+
 local ns = vim.api.nvim_create_namespace('goda_filer')
 
 local function hl()
@@ -50,30 +52,17 @@ function M.parse(line)
   return { indent = indent, id = id, name = name, dir = dir, col = col }
 end
 
--- The icon of an entry. An icon plugin gives it with g:goda_filer_icon: a
--- Lua function, or the name of a Vim function (a g: variable cannot hold a
--- Funcref in Vim script), called with a dict:
---
---   name  the name of the entry
---   dir   v:true for a directory (or a link to one)
---   open  v:true for a directory shown open
---
--- that returns the icon text, or [text, highlight group]; '' or v:null for
--- the default (a triangle for a directory, a space for a file). Read at
--- each drawing, so it can be set or changed at any time.
-local function icon(name, dir, open)
-  local f = vim.g.goda_filer_icon
-  if type(f) == 'string' and f ~= '' then
-    f = vim.fn[f]
-  end
-  if type(f) == 'function' then
-    local ok, r = pcall(f, { name = name, dir = dir and true or false, open = open and true or false })
-    if ok and type(r) == 'table' and type(r[1]) == 'string' and r[1] ~= '' then
-      return r[1], type(r[2]) == 'string' and r[2] or 'GodaFilerIcon'
-    elseif ok and type(r) == 'string' and r ~= '' then
-      return r, 'GodaFilerIcon'
+-- The icon of an entry: from the first plugin with the capability icon
+-- (lua/goda_filer/plugin.lua) that gives one, else a triangle for a
+-- directory and a space for a file.
+local function icon(plugins, e)
+  for _, p in ipairs(plugins) do
+    local ok, text, group = pcall(p.icon, e)
+    if ok and type(text) == 'string' and text ~= '' then
+      return text, type(group) == 'string' and group or 'GodaFilerIcon'
     end
   end
+  local dir, open = e.dir, e.open
   if dir then
     return open and '▾' or '▸', 'GodaFilerDirIcon'
   end
@@ -87,6 +76,7 @@ function M.decorate(buf, st)
     return
   end
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  local icons = plugin.with('icon')
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   for i, line in ipairs(lines) do
     if vim.trim(line) ~= '' then
@@ -95,7 +85,10 @@ function M.decorate(buf, st)
       local dir = p.dir or (meta and (meta.type == 'dir' or meta.linkdir))
       local next = lines[i + 1]
       local open = dir and next and vim.trim(next) ~= '' and M.parse(next).indent > p.indent
-      local ic, ichl = icon(p.name, dir, open)
+      local ic, ichl = icon(icons, {
+        name = p.name, dir = dir and true or false, open = open and true or false,
+        type = meta and meta.type or (p.dir and 'dir' or nil),
+      })
       local opts = {
         virt_text = { { ic .. ' ', ichl } },
         virt_text_pos = 'inline',

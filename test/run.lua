@@ -264,7 +264,7 @@ run('the maps are Vim maps', function()
   check('no error', vim.api.nvim_buf_get_name(0), '')
 end)
 
-run('icons come from g:goda_filer_icon', function()
+run('plugins on the runtimepath give the icons', function()
   local dir = tmp .. '/ic'
   write(dir, { 'd/x', 'f' })
   local ns = vim.api.nvim_create_namespace('goda_filer')
@@ -280,23 +280,25 @@ run('icons come from g:goda_filer_icon', function()
   end
   local buf = filer.open(dir)
   check('default', icons(buf), { '▸ |GodaFilerDirIcon', '  |GodaFilerIcon' })
-  vim.g.goda_filer_icon = function(e)
-    if e.dir then
-      return { e.open and 'O' or 'D', 'Directory' }
-    end
-    return e.name == 'f' and 'F' or ''
-  end
+  -- Two plugins: "b" first by its order, "a" for what "b" leaves.
+  local rt = tmp .. '/rt'
+  vim.fn.mkdir(rt .. '/lua/goda_filer/plugins', 'p')
+  vim.fn.writefile({
+    'return { icon = function(e) return e.dir and (e.open and "O" or "D") or "A", "Directory" end }',
+  }, rt .. '/lua/goda_filer/plugins/a.lua')
+  vim.fn.writefile({
+    'return { order = -1, icon = function(e) if e.name == "f" then return "F" end end }',
+  }, rt .. '/lua/goda_filer/plugins/b.lua')
+  vim.opt.rtp:append(rt)
   vim.cmd('normal ' .. find(buf, 'd/') .. 'Gza')
-  check('lua', icons(buf), { 'O |Directory', '  |GodaFilerIcon', 'F |GodaFilerIcon' })
-  vim.cmd([[
-    function! GodaFilerTestIcon(e) abort
-      return a:e.dir ? 'V' : ['W', 'Comment']
-    endfunction
-  ]])
-  vim.g.goda_filer_icon = 'GodaFilerTestIcon'
+  check('plugins', icons(buf), { 'O |Directory', 'A |Directory', 'F |GodaFilerIcon' })
+  -- entry(): the entry of a line, for a plugin.
+  local e = filer.entry(buf, find(buf, 'f'))
+  check('entry', e and e.local_path, dir .. '/f')
+  check('not an entry', filer.entry(buf, 1000), nil)
+  vim.opt.rtp:remove(rt)
   vim.cmd('normal ' .. find(buf, 'd/') .. 'Gza')
-  check('funcref', icons(buf), { 'V |GodaFilerIcon', 'W |Comment' })
-  vim.g.goda_filer_icon = nil
+  check('gone with the runtimepath', icons(buf), { '▸ |GodaFilerDirIcon', '  |GodaFilerIcon' })
 end)
 
 run('a save cannot be undone', function()

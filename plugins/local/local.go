@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // FS is the local file system.
@@ -27,7 +28,7 @@ var shared = New()
 
 // The built-in plugin "local", tried first.
 func init() {
-	backend.Register(backend.Plugin{Name: "local", Order: 0, Opener: Opener()})
+	plugins.Register(plugins.Plugin{Name: "local", Order: 0, Opener: Opener()})
 }
 
 // Opener opens absolute paths, "~" and "~/...", and "file://" paths.
@@ -182,14 +183,9 @@ func (l *FS) Symlink(ctx context.Context, target, p string) error {
 
 func (l *FS) LocalPath(p string) (string, bool) { return l.abs(p), true }
 
-func (l *FS) Decorate(ctx context.Context, dir string, names []string) (map[string]backend.Mark, error) {
-	return gitDecorate(ctx, l.abs(dir), names)
-}
-
 var (
 	_ backend.Mover     = shared
 	_ backend.Purger    = shared
 	_ backend.Linker    = shared
 	_ backend.Localizer = shared
-	_ backend.Decorator = shared
 )

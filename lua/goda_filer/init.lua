@@ -461,6 +461,26 @@ local function entry(id)
   return e
 end
 
+-- The entry of line lnum of buf (the cursor line of the current window by
+-- default), for a plugin: {spec, name, dir, local_path, ...}, or nil for a
+-- line that is not an entry (a new line, not saved yet).
+function M.entry(buf, lnum)
+  buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
+  if not is_filer(buf) then
+    return nil
+  end
+  if lnum == nil then
+    lnum = vim.api.nvim_win_get_cursor(vim.fn.bufwinid(buf) ~= -1 and vim.fn.bufwinid(buf) or 0)[1]
+  end
+  local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1] or ''
+  local p = view.parse(line)
+  if not p.id then
+    return nil
+  end
+  local ok, e = pcall(req, 'entry', p.id)
+  return ok and e or nil
+end
+
 M.actions = {}
 
 function M.actions.select()

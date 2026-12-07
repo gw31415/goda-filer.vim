@@ -14,6 +14,7 @@ import (
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/filer"
+	"github.com/gw31415/goda-filer.vim/plugins"
 	"github.com/gw31415/goda-filer.vim/plugins/local"
 	_ "github.com/gw31415/goda-filer.vim/plugins/trash"
 )
@@ -88,7 +89,7 @@ type buf struct {
 }
 
 func newSession() *filer.Session {
-	return filer.NewSession(filer.Options{Openers: []backend.Opener{local.Opener()}})
+	return filer.NewSession(filer.Options{Plugins: []plugins.Plugin{{Name: "local", Opener: local.Opener()}}})
 }
 
 func open(t *testing.T, s *filer.Session, n int, dir string) *buf {
@@ -452,12 +453,12 @@ func plan(t *testing.T, s *filer.Session, bufs ...*buf) []string {
 	return out
 }
 
-// trashSession: a session with the trash plugins (plugins/trash), the
+// trashSession: a session with the registered plugins (local, trash), the
 // trash in a temporary directory. The trash of macOS is the user's own, so
 // a delete there goes to it: the tests delete only their own files.
 func trashSession(t *testing.T) *filer.Session {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	return filer.NewSession(filer.Options{Openers: []backend.Opener{local.Opener()}, Trash: backend.TrashPlugins()})
+	return filer.NewSession(filer.Options{Plugins: plugins.All()})
 }
 
 // A delete goes to the trash of the first trash plugin that takes it, and
@@ -481,12 +482,11 @@ func TestTrashPlugin(t *testing.T) {
 	}
 
 	// A plugin that takes nothing leaves the deletes for good.
-	none := backend.TrashPlugin{
-		Name:  "none",
-		Takes: func(backend.Backend, string) bool { return false },
-		Trash: func(context.Context, backend.Backend, string) error { return nil },
-	}
-	s = filer.NewSession(filer.Options{Openers: []backend.Opener{local.Opener()}, Trash: []backend.TrashPlugin{none}})
+	none := plugins.Plugin{Name: "none", Trash: plugins.TrashFunc{
+		TakesFunc: func(backend.Backend, string) bool { return false },
+		TrashFunc: func(context.Context, backend.Backend, string) error { return nil },
+	}}
+	s = filer.NewSession(filer.Options{Plugins: []plugins.Plugin{{Name: "local", Opener: local.Opener()}, none}})
 	b = open(t, s, 1, dir)
 	b.del("b")
 	eq(t, plan(t, s, b), []string{"delete b>"})

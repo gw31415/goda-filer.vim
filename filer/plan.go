@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // Edit is the text of a modified buffer, and the IDs that its base (what
@@ -29,8 +30,8 @@ type Op struct {
 	Error  string `json:"error,omitempty"`
 
 	pl    *pline
-	node  *Node                // the source (move, copy, delete)
-	trash *backend.TrashPlugin // the trash of a trash
+	node  *Node         // the source (move, copy, delete)
+	trash plugins.Trash // the trash of a trash
 }
 
 // Plan is the changes that saving the buffers makes.
@@ -206,9 +207,9 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			return nil, err
 		}
 		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), Dir: n.isDir(), node: n}
-		for i := range s.opts.Trash {
-			if t := &s.opts.Trash[i]; t.Takes(s.backends[n.Key], n.Path) {
-				op.Kind, op.trash = "trash", t
+		for _, pl := range s.opts.Plugins {
+			if pl.Trash != nil && pl.Trash.Takes(s.backends[n.Key], n.Path) {
+				op.Kind, op.trash = "trash", pl.Trash
 				break
 			}
 		}

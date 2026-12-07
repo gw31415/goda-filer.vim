@@ -6,8 +6,8 @@
 --                                     asking: up to 5 creates, 1 move and
 --                                     1 copy, no delete (true)
 --
--- The icons are a plugin's: g:goda_filer_icon (view.lua). Deletes to the
--- trash are a trash plugin's, on the Go side (backend.RegisterTrash).
+-- The icons, the trash and the Git status are not options but plugins
+-- (lua/goda_filer/plugin.lua, and the Go package plugins).
 local M = {}
 
 local defaults = {

@@ -23,6 +23,7 @@ import (
 	"sync"
 
 	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // Node is an entry with an ID. Its ID stays while it moves.
@@ -65,10 +66,9 @@ func (v *View) set(st State) {
 
 // Options of a Session.
 type Options struct {
-	Openers []backend.Opener
-	// Trash: the trash plugins, asked in order. A delete goes to the trash
-	// of the first that takes the entry, else it is for good.
-	Trash []backend.TrashPlugin
+	// Plugins: what opens the roots, takes deletes to a trash and marks the
+	// entries (package plugins), in order.
+	Plugins []plugins.Plugin
 }
 
 // Session holds the nodes and the views of one editor.
@@ -165,8 +165,11 @@ func (s *Session) parentID(n *Node) int {
 
 // openRoot opens a spec with the openers.
 func (s *Session) openRoot(ctx context.Context, spec string) (backend.Root, error) {
-	for _, o := range s.opts.Openers {
-		r, ok, err := o.OpenRoot(ctx, spec)
+	for _, pl := range s.opts.Plugins {
+		if pl.Opener == nil {
+			continue
+		}
+		r, ok, err := pl.Opener.OpenRoot(ctx, spec)
 		if !ok {
 			continue
 		}
@@ -243,7 +246,7 @@ type Line struct {
 	Target   string       `json:"target,omitempty"`
 	Expanded bool         `json:"expanded,omitempty"`
 	Exec     bool         `json:"exec,omitempty"`
-	Mark     backend.Mark `json:"mark"`
+	Mark     plugins.Mark `json:"mark"`
 }
 
 // LineText is the text of a line of an entry.
@@ -270,6 +273,37 @@ func sortEntries(es []backend.Entry) {
 	})
 }
 
+// marks asks every Marker plugin for the marks of the entries es of dir;
+// for an entry two mark, the first in order wins.
+func (s *Session) marks(ctx context.Context, b backend.Backend, dir string, es []backend.Entry) map[string]plugins.Mark {
+	var names []string
+	var out map[string]plugins.Mark
+	for _, pl := range s.opts.Plugins {
+		if pl.Marker == nil {
+			continue
+		}
+		if names == nil {
+			names = make([]string, len(es))
+			for i, e := range es {
+				names[i] = e.Name
+			}
+		}
+		ms, err := pl.Marker.Marks(ctx, b, dir, names)
+		if err != nil {
+			continue
+		}
+		for name, m := range ms {
+			if _, ok := out[name]; !ok {
+				if out == nil {
+					out = map[string]plugins.Mark{}
+				}
+				out[name] = m
+			}
+		}
+	}
+	return out
+}
+
 // render lists dir (a node) at depth, and the expanded directories in it.
 // Called with s.mu held; it unlocks around the backend calls.
 func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out *[]Line) error {
@@ -277,15 +311,9 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	key, p := dir.Key, dir.Path
 	s.mu.Unlock()
 	es, err := b.List(ctx, p)
-	var marks map[string]backend.Mark
+	var marks map[string]plugins.Mark
 	if err == nil {
-		if d, ok := b.(backend.Decorator); ok {
-			names := make([]string, len(es))
-			for i, e := range es {
-				names[i] = e.Name
-			}
-			marks, _ = d.Decorate(ctx, p, names)
-		}
+		marks = s.marks(ctx, b, p, es)
 	}
 	s.mu.Lock()
 	if err != nil {

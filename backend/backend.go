@@ -3,10 +3,11 @@
 // the virtual trees of Git (a commit, the index, a stash).
 //
 // A Backend must implement the seven methods of Backend. Everything else is
-// an optional capability (Mover, Copier, Purger, Linker, Decorator,
-// Localizer) found with a type assertion; the filer falls back to the
-// required methods when a backend lacks one. Deletes to a trash are not a
-// capability of a backend but trash plugins (TrashPlugin).
+// an optional capability (Mover, Copier, Purger, Linker, Localizer) found
+// with a type assertion; the filer falls back to the required methods when
+// a backend lacks one. A backend is opened by a plugin (package plugins),
+// and so are the trash and the marks (Git status): they are plugins too,
+// not capabilities of a backend.
 //
 // Paths are relative to the root of the backend, separated by "/", with no
 // leading "/". The root itself is "".
@@ -127,17 +128,6 @@ type Purger interface {
 type Linker interface {
 	Readlink(ctx context.Context, p string) (string, error)
 	Symlink(ctx context.Context, target, p string) error
-}
-
-// Mark is a decoration of an entry, such as its Git status.
-type Mark struct {
-	Text  string // a short text shown after the name ("M", "??")
-	Group string // a highlight group
-}
-
-// Decorator gives marks to the entries of dir (by name).
-type Decorator interface {
-	Decorate(ctx context.Context, dir string, names []string) (map[string]Mark, error)
 }
 
 // Localizer gives the path of p in the local file system, so that the

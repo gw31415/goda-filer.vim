@@ -1,4 +1,7 @@
-package local
+// Package git is the built-in plugin "git" of goda-filer.vim, with the
+// capability Marker: the entries of a local directory in a Git work tree
+// are marked with their status (git status --porcelain).
+package git
 
 import (
 	"bytes"
@@ -8,12 +11,25 @@ import (
 	"strings"
 
 	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/plugins"
 )
+
+func init() {
+	plugins.Register(plugins.Plugin{Name: "git", Order: 0, Marker: plugins.MarkerFunc(marks)})
+}
+
+func marks(ctx context.Context, b backend.Backend, dir string, names []string) (map[string]plugins.Mark, error) {
+	full, ok := plugins.LocalPath(b, dir)
+	if !ok {
+		return nil, nil
+	}
+	return gitDecorate(ctx, full, names)
+}
 
 // gitDecorate marks the entries of dir with their Git status (git status
 // --porcelain). A directory gets the mark of the first changed entry in it.
 // Outside a work tree, or without git, there are no marks.
-func gitDecorate(ctx context.Context, dir string, names []string) (map[string]backend.Mark, error) {
+func gitDecorate(ctx context.Context, dir string, names []string) (map[string]plugins.Mark, error) {
 	top, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		return nil, nil
@@ -36,7 +52,7 @@ func gitDecorate(ctx context.Context, dir string, names []string) (map[string]ba
 	for _, n := range names {
 		want[n] = true
 	}
-	marks := map[string]backend.Mark{}
+	marks := map[string]plugins.Mark{}
 	fields := bytes.Split(out, []byte{0})
 	for i := 0; i < len(fields); i++ {
 		f := string(fields[i])
@@ -62,21 +78,21 @@ func gitDecorate(ctx context.Context, dir string, names []string) (map[string]ba
 	return marks, nil
 }
 
-func gitMark(xy string) backend.Mark {
+func gitMark(xy string) plugins.Mark {
 	switch {
 	case xy == "??":
-		return backend.Mark{Text: "?", Group: "GodaFilerGitUntracked"}
+		return plugins.Mark{Text: "?", Group: "GodaFilerGitUntracked"}
 	case xy == "!!":
-		return backend.Mark{Text: "!", Group: "GodaFilerGitIgnored"}
+		return plugins.Mark{Text: "!", Group: "GodaFilerGitIgnored"}
 	case strings.ContainsAny(xy, "U") || xy == "AA" || xy == "DD":
-		return backend.Mark{Text: "!", Group: "GodaFilerGitConflict"}
+		return plugins.Mark{Text: "!", Group: "GodaFilerGitConflict"}
 	case xy[1] == 'D' || xy[0] == 'D':
-		return backend.Mark{Text: "D", Group: "GodaFilerGitDeleted"}
+		return plugins.Mark{Text: "D", Group: "GodaFilerGitDeleted"}
 	case xy[0] != ' ' && xy[1] == ' ':
 		// Staged only.
-		return backend.Mark{Text: string(xy[0]), Group: "GodaFilerGitStaged"}
+		return plugins.Mark{Text: string(xy[0]), Group: "GodaFilerGitStaged"}
 	case xy[0] == 'A':
-		return backend.Mark{Text: "A", Group: "GodaFilerGitAdded"}
+		return plugins.Mark{Text: "A", Group: "GodaFilerGitAdded"}
 	}
-	return backend.Mark{Text: "M", Group: "GodaFilerGitModified"}
+	return plugins.Mark{Text: "M", Group: "GodaFilerGitModified"}
 }

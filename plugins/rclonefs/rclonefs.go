@@ -25,6 +25,7 @@ import (
 	"github.com/rclone/rclone/fs/operations"
 
 	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 var (
@@ -36,7 +37,7 @@ var (
 // The built-in plugin "rclone", tried after "local". The rclone backends
 // that it can open are the ones the configuration module imports.
 func init() {
-	backend.Register(backend.Plugin{Name: "rclone", Order: 100, Opener: Opener()})
+	plugins.Register(plugins.Plugin{Name: "rclone", Order: 100, Opener: Opener()})
 }
 
 // Opener opens rclone specs: "remote:path", ":backend,opt=val:path".

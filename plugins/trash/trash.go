@@ -1,6 +1,6 @@
-// Package trash is the built-in trash plugin of goda-filer.vim: a delete of
-// a local file (an entry of a backend with a local path, backend.Localizer)
-// moves it to the trash of the user instead. plugins/builtin imports it;
+// Package trash is the built-in plugin "trash" of goda-filer.vim, with the
+// capability Trash: a delete of a local file (an entry of a backend with a
+// local path, backend.Localizer) moves it to the trash of the user instead. plugins/builtin imports it;
 // leave it out of a configuration module for deletes for good.
 package trash
 
@@ -18,28 +18,21 @@ import (
 	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/plugins"
 	"github.com/gw31415/goda-filer.vim/plugins/local"
 )
 
 func init() {
-	backend.RegisterTrash(backend.TrashPlugin{Name: "trash", Order: 0, Takes: takes, Trash: trashEntry})
-}
-
-func localPath(b backend.Backend, p string) (string, bool) {
-	l, ok := b.(backend.Localizer)
-	if !ok {
-		return "", false
-	}
-	return l.LocalPath(p)
+	plugins.Register(plugins.Plugin{Name: "trash", Order: 0, Trash: plugins.TrashFunc{TakesFunc: takes, TrashFunc: trashEntry}})
 }
 
 func takes(b backend.Backend, p string) bool {
-	_, ok := localPath(b, p)
+	_, ok := plugins.LocalPath(b, p)
 	return ok
 }
 
 func trashEntry(ctx context.Context, b backend.Backend, p string) error {
-	full, ok := localPath(b, p)
+	full, ok := plugins.LocalPath(b, p)
 	if !ok {
 		return fmt.Errorf("trash: %s is not a local file", p)
 	}

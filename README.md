@@ -11,6 +11,7 @@ UI は [fyler.nvim](https://github.com/A7Lavinraj/fyler.nvim) を参考にして
 - 開いているファイラのバッファは全部一緒に保存される。あるバッファで切り取った行を
   別のバッファに貼れば、ローカルと rclone のリモートの間でも移動になる。
 - 既にあるファイルを上書きすることはない。削除は、組み込みのプラグイン trash があればゴミ箱へ（ローカルのみ）。
+- ローカルのファイル・rclone・ゴミ箱・Git の状態・アイコンは、どれもプラグイン。
 
 ## 必要なもの
 
@@ -117,60 +118,68 @@ let g:goda_filer_hidden = 0               " 隠しファイルを最初から見
 let g:goda_filer_auto_confirm_simple = 1  " 小さなローカルの変更は確認しない
 ```
 
-値はどれも既定のもの。netrw の代わりにディレクトリのバッファ（`:edit .`）をファイラで開く機能は入っていない（別のプラグインにする予定）。開くには `require('goda_filer').open(path)` を呼ぶ。
+値はどれも既定のもの。アイコン・ゴミ箱・Git の状態・既定のエクスプローラは設定ではなくプラグイン（下の「プラグイン」）。
 
 ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor` だけをウィンドウに設定する。`cursorline` や `wrap` などの見た目は `ftplugin/goda_filer.lua` などで自分で決める。
 
 ## プラグイン
 
-ローカルのファイル・rclone・ゴミ箱は goda-filer の組み込みプラグインで、core には入っていない。
-アイコンも core には無く、プラグインが付ける。外のプラグインも同じ口を使う。
+core はファイラの編集・計画・実行と描画だけを持ち、ローカルのファイル・rclone・ゴミ箱・Git の状態・アイコンは、どれもプラグインが受け持つ。組み込みのものも外のものも同じ口を使う。
 
-| 名前 | 場所 | 何をするか | 使うには |
+プラグインは「名前・順番・能力」でできている。能力は、core がプラグインに任せる仕事の種類で、プラグインは 1 つ以上を持つ。core は、その能力を持つプラグインに順番（`order` の小さい順、同じなら名前順）に聞く。
+
+| 側 | 能力 | 聞き方 | 使う組み込みのプラグイン |
 |---|---|---|---|
-| local | `plugins/local` | ローカルのファイル（絶対パス・`~`・`file://`） | `plugins/builtin` を import（既定の `config/` がしている） |
-| rclone | `plugins/rclonefs` | rclone のリモート（`remote:path`・`:backend,opt=val:path`） | 同上。開けるリモートの種類は `config/main.go` が import する rclone のバックエンド |
-| trash | `plugins/trash` | ローカルのファイルの削除をゴミ箱へ（macOS は `~/.Trash`、ほかは freedesktop.org のゴミ箱） | 同上。入れなければ削除は完全な削除 |
+| Go | `Opener`（root を開く = バックエンド） | 最初に引き受けたもの | local・rclone |
+| Go | `Trash`（削除をゴミ箱へ） | 最初に引き受けたもの。どれも引き受けなければ完全に削除 | trash |
+| Go | `Marker`（項目の印） | 全部。同じ項目は順番の早いもの | git |
+| Lua | `icon`（項目のアイコン） | 最初に返したもの。どれも返さなければ ▸・▾ と空白 | （無し。下の例） |
 
-バックエンドのプラグインは Go のパッケージで、`init()` で `backend.Register` を呼ぶ。
-設定のモジュールの `main.go` で import すると使えるようになる（rclone のバックエンドと同じ形）。
-`Order` の小さいものから順に試し、最初にその root を引き受けたものが開く（local は 0、rclone は 100）。
+### Go のプラグイン
 
-```go
-func init() {
-	backend.Register(backend.Plugin{Name: "mine", Order: 50, Opener: Opener()})
-}
-```
-
-組み込みのうち一部だけを使うなら、`plugins/builtin` の代わりに `plugins/local` などを 1 つずつ import する。
-
-ゴミ箱のプラグインも Go のパッケージで、`init()` で `backend.RegisterTrash` を呼ぶ。
-保存の計画を作るとき、削除する項目ごとに `Order` の小さいものから `Takes` を聞き、
-最初に引き受けたものの `Trash` で消す（確認の画面には Trash と出る）。どれも引き受けなければ完全に削除する。
+Go のパッケージで、`init()` で `plugins.Register` を呼ぶ。設定のモジュールの `main.go` で import すると使えるようになる（rclone のバックエンドと同じ形）。
 
 ```go
 func init() {
-	backend.RegisterTrash(backend.TrashPlugin{Name: "mytrash", Order: 10, Takes: takes, Trash: trash})
+	plugins.Register(plugins.Plugin{Name: "mytrash", Order: 10, Trash: myTrash{}})
 }
 ```
 
-### アイコン
+| 名前 | 場所 | 能力 | 何をするか |
+|---|---|---|---|
+| local | `plugins/local` | Opener | ローカルのファイル（絶対パス・`~`・`file://`） |
+| rclone | `plugins/rclonefs` | Opener | rclone のリモート（`remote:path`・`:backend,opt=val:path`）。開けるリモートの種類は `config/main.go` が import する rclone のバックエンド |
+| trash | `plugins/trash` | Trash | ローカルのファイルの削除をゴミ箱へ（macOS は `~/.Trash`、ほかは freedesktop.org のゴミ箱） |
+| git | `plugins/git` | Marker | ローカルの Git の作業ツリーで、名前の後ろに状態（M・A・?・! など）を出す |
 
-アイコンは `g:goda_filer_icon` に入れた関数（Lua の関数か、Vim の関数の名前）が決める。
-項目を描くたびに `{name, dir, open}` の辞書で呼ばれ、アイコンの文字列か `[文字列, ハイライト]` を返す。
-空文字列か何も返さなければ既定のもの（ディレクトリは ▸・▾、ファイルは空白）。
-描くたびに読むので、いつ設定してもよく、goda-filer を読む前でもよい。
+`plugins/builtin` を import すると全部が入る（既定の `config/` がしている）。一部だけを使うなら、代わりに `plugins/local` などを 1 つずつ import する。たとえば trash を入れなければ削除は完全な削除になる。
+
+### Lua のプラグイン
+
+`'runtimepath'` のどこかにある `lua/goda_filer/plugins/{名前}.lua` がプラグインで、能力の表を返す。プラグインのリポジトリに置いても、自分の設定（`~/.config/nvim/lua/goda_filer/plugins/`）に置いてもよい。core は使うときに探し、`'runtimepath'` が変わればもう一度探す。`setup()` も、起動時に呼ぶものも無い。
 
 ```lua
-vim.g.goda_filer_icon = function(e)
-  local icon, hl = require('mini.icons').get(e.dir and 'directory' or 'file', e.name)
-  return { icon, hl }
-end
+-- lua/goda_filer/plugins/mini_icons.lua
+return {
+  order = 0,
+  -- e: {name, dir, open, type}。アイコンの文字列とハイライトを返す（nil なら次のプラグインへ）
+  icon = function(e)
+    return require('mini.icons').get(e.dir and 'directory' or 'file', e.name)
+  end,
+}
 ```
+
+バッファごとにすること（キー、プレビューなど）は能力にしない。`FileType goda_filer` の autocmd か ftplugin で、公開の関数を使う。
+
+- `require('goda_filer').open(path)`: path をファイラで開く（今のウィンドウに）
+- `require('goda_filer').entry([buf, lnum])`: その行の項目（`{spec, name, dir, local_path}`）。保存前の新しい行なら nil
+
+netrw の代わりにディレクトリのバッファ（`:edit .`）を開く「既定のエクスプローラ」も、`open()` を使うだけの普通の Vim プラグインとして作る（goda-filer には入れない）。
 
 ## しくみ
 
-- Go 側（`backend`）: バックエンドに共通の最小の API と、移動・コピーなどの任意の機能、プラグイン（バックエンド・ゴミ箱）の登録。
+- Go 側（`backend`）: バックエンドに共通の最小の API と、移動・コピーなどの任意の機能。
+- Go 側（`plugins`）・Lua 側（`lua/goda_filer/plugin.lua`）: プラグインの API。
 - Go 側（`filer`）: バッファの行と前回の表示の差から操作を計画し、上書きしない順で実行する。
 - Lua 側: 表示と編集、保存の流れ、バッファごとの基準（読んだディスクを今の開き方で見たもの）。
 

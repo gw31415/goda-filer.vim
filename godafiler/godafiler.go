@@ -7,8 +7,8 @@ import (
 
 	"github.com/Shougo/goda.vim/sdk"
 
-	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/filer"
+	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
@@ -16,12 +16,9 @@ const ScriptVersion = 2
 
 // Options of the plugin.
 type Options struct {
-	// Openers open the root specs, the first that takes a spec wins. Nil
-	// for the openers of the registered plugins (backend.Openers).
-	Openers []backend.Opener
-	// Trash: the trash plugins. Nil for the registered ones
-	// (backend.TrashPlugins); empty for none (deletes are for good).
-	Trash []backend.TrashPlugin
+	// Plugins: nil for the registered plugins (plugins.All), the ones the
+	// configuration module imports.
+	Plugins []plugins.Plugin
 }
 
 type plugin struct {
@@ -30,15 +27,11 @@ type plugin struct {
 
 // Plugin is the plugin "filer".
 func Plugin(opts Options) sdk.Plugin {
-	openers := opts.Openers
-	if openers == nil {
-		openers = backend.Openers()
+	ps := opts.Plugins
+	if ps == nil {
+		ps = plugins.All()
 	}
-	trash := opts.Trash
-	if trash == nil {
-		trash = backend.TrashPlugins()
-	}
-	return &plugin{s: filer.NewSession(filer.Options{Openers: openers, Trash: trash})}
+	return &plugin{s: filer.NewSession(filer.Options{Plugins: ps})}
 }
 
 func (*plugin) Name() string       { return "filer" }
