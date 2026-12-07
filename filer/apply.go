@@ -54,9 +54,6 @@ func (s *Session) Apply(ctx context.Context, id int) (*Result, error) {
 		}
 	}
 	err := r.do(p)
-	// The tree of the edits is the disk now (or, after a failure, the
-	// buffers read the disk again).
-	s.resetVT()
 	res := &Result{Ops: p.Ops, OK: err == nil, Left: []string{}}
 	for _, op := range p.Ops {
 		if op.Status == "" {

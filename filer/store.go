@@ -49,10 +49,6 @@ type View struct {
 	Root       int // the node of the root directory
 	ShowHidden bool
 	Expanded   map[int]bool // directories shown open
-	// Closed: its buffer is gone, but the tree has edits not saved, which
-	// may be under it alone. Kept for saving until the edits are saved or
-	// dropped: a buffer only shows the edits, they are not its to drop.
-	Closed bool
 }
 
 // State is how a buffer is shown.
@@ -116,16 +112,11 @@ type Session struct {
 	views    map[int]*View
 	plans    map[int]*Plan
 	nextPlan int
-
-	// The edits not saved yet (virtual.go).
-	vt       map[int]*vnode
-	diskKids map[int][]int // disk node -> what is in it, as read
-	entries  map[int]diskEntry
 }
 
 // NewSession makes a session.
 func NewSession(opts Options) *Session {
-	s := &Session{
+	return &Session{
 		opts:     opts,
 		optsErr:  opts.check(),
 		backends: map[string]backend.Backend{},
@@ -136,8 +127,6 @@ func NewSession(opts Options) *Session {
 		plans:    map[int]*Plan{},
 		nextPlan: 1,
 	}
-	s.resetVT()
-	return s
 }
 
 func pathKey(key, p string) string { return key + "\x00" + p }
@@ -271,15 +260,10 @@ func (s *Session) Open(ctx context.Context, buf int, spec string) (*View, error)
 	return v, nil
 }
 
-// Close forgets the view of buf, or keeps it for saving while the tree
-// has edits not saved.
+// Close forgets the view of buf.
 func (s *Session) Close(buf int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if v, ok := s.views[buf]; ok && s.dirty() {
-		v.Closed = true
-		return
-	}
 	delete(s.views, buf)
 }
 
@@ -303,9 +287,6 @@ type Line struct {
 	Expanded bool         `json:"expanded,omitempty"`
 	Exec     bool         `json:"exec,omitempty"`
 	Mark     plugins.Mark `json:"mark"`
-	// State is what saving does to it: "new", "copy", "moved" (or
-	// renamed), or "".
-	State string `json:"state,omitempty"`
 }
 
 // LineText is the text of a line of an entry.
@@ -315,6 +296,21 @@ func LineText(depth, id int, name string, dir bool) string {
 		t += "/"
 	}
 	return t
+}
+
+func sortEntries(es []backend.Entry) {
+	sort.SliceStable(es, func(i, j int) bool {
+		di := es[i].Type == backend.Dir || es[i].LinkDir
+		dj := es[j].Type == backend.Dir || es[j].LinkDir
+		if di != dj {
+			return di
+		}
+		a, b := strings.ToLower(es[i].Name), strings.ToLower(es[j].Name)
+		if a != b {
+			return a < b
+		}
+		return es[i].Name < es[j].Name
+	})
 }
 
 // marks asks every Marker plugin for the marks of the entries es of dir;
@@ -345,9 +341,51 @@ func (s *Session) marks(ctx context.Context, b backend.Backend, dir string, es [
 	return out
 }
 
-// Render renders the whole view of buf as st says, from the edits not
-// saved (the disk read again when there are none). A directory that cannot
-// be read is shown closed.
+// render lists dir (a node) at depth, and the expanded directories in it.
+// Called with s.mu held; it unlocks around the backend calls.
+func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out *[]Line) error {
+	b := s.backends[dir.Key]
+	key, p := dir.Key, dir.Path
+	s.mu.Unlock()
+	es, err := b.List(ctx, p)
+	var marks map[string]plugins.Mark
+	if err == nil {
+		marks = s.marks(ctx, b, p, es)
+	}
+	s.mu.Lock()
+	if err != nil {
+		return err
+	}
+	sortEntries(es)
+	for _, e := range es {
+		if !v.ShowHidden && strings.HasPrefix(e.Name, ".") {
+			continue
+		}
+		n := s.node(key, backend.Join(p, e.Name), e.Type, e.LinkDir)
+		l := Line{
+			Text: LineText(depth, n.ID, e.Name, n.isDir()), ID: n.ID, Depth: depth,
+			Name: e.Name, Type: e.Type.String(), LinkDir: e.LinkDir, Target: e.Target,
+			Exec: e.Type == backend.File && e.Mode&0o111 != 0, Mark: marks[e.Name],
+		}
+		if e.Type == backend.Symlink {
+			l.Type = "link"
+		}
+		open := n.isDir() && v.Expanded[n.ID]
+		l.Expanded = open
+		*out = append(*out, l)
+		if open {
+			if err := s.render(ctx, v, n, depth+1, out); err != nil {
+				// A directory that cannot be read is shown closed.
+				delete(v.Expanded, n.ID)
+				(*out)[len(*out)-1].Expanded = false
+			}
+		}
+	}
+	return nil
+}
+
+// Render renders the whole view of buf as st says. A directory that cannot
+// be read is shown closed (its line says so).
 func (s *Session) Render(ctx context.Context, buf int, st State) ([]Line, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -356,10 +394,15 @@ func (s *Session) Render(ctx context.Context, buf int, st State) ([]Line, error)
 		return nil, err
 	}
 	v.set(st)
-	if !s.dirty() {
-		s.resetVT()
+	root, ok := s.nodes[v.Root]
+	if !ok {
+		return nil, fmt.Errorf("%s is gone", v.Spec)
 	}
-	return s.renderView(ctx, v)
+	lines := []Line{}
+	if err := s.render(ctx, v, root, 0, &lines); err != nil {
+		return nil, err
+	}
+	return lines, nil
 }
 
 // Expand shows the directory id of buf at depth: the lines to insert
@@ -372,19 +415,16 @@ func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State) ([]L
 		return nil, err
 	}
 	v.set(st)
-	x := s.vt[id]
-	if x == nil {
-		x = s.identNode(id)
-	}
-	if x == nil {
+	n, ok := s.nodes[id]
+	if !ok || n.Key != v.Key {
 		return nil, fmt.Errorf("unknown entry %d", id)
 	}
-	if !x.Dir {
-		return nil, fmt.Errorf("%s is not a directory", x.Name)
+	if !n.isDir() {
+		return nil, fmt.Errorf("%s is not a directory", s.display(n.Key, n.Path))
 	}
 	v.Expanded[id] = true
 	lines := []Line{}
-	if err := s.vrender(ctx, v, x, depth, &lines); err != nil {
+	if err := s.render(ctx, v, n, depth, &lines); err != nil {
 		delete(v.Expanded, id)
 		return nil, err
 	}
@@ -404,9 +444,6 @@ type EntryInfo struct {
 func (s *Session) Entry(id int) (EntryInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if x := s.vt[id]; x != nil && !x.ident() {
-		return EntryInfo{}, fmt.Errorf("%s is not saved yet: save first", x.Name)
-	}
 	n, ok := s.nodes[id]
 	if !ok {
 		return EntryInfo{}, fmt.Errorf("unknown entry %d", id)

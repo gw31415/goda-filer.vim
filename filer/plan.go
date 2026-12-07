@@ -63,10 +63,8 @@ type analysis struct {
 	bufs    []int
 }
 
-// analyze reads the edits against s.nodes. shown adds IDs that may be
-// moved though no edit showed them; retype adds entries that a new line at
-// their place is (a line typed again).
-func (s *Session) analyze(edits []Edit, shownToo map[int]bool, retype map[int]*Node) (*analysis, error) {
+// analyze reads the edits against s.nodes.
+func (s *Session) analyze(edits []Edit) (*analysis, error) {
 	a := &analysis{}
 	views := map[int]*View{}
 	visible := map[int]map[int]bool{} // buf -> IDs of its base
@@ -107,9 +105,6 @@ func (s *Session) analyze(edits []Edit, shownToo map[int]bool, retype map[int]*N
 		for id := range vis {
 			shown[id] = true
 		}
-	}
-	for id := range shownToo {
-		shown[id] = true
 	}
 	ident := s.identities(a.lines, shown)
 	a.ident = ident
@@ -170,15 +165,6 @@ func (s *Session) analyze(edits []Edit, shownToo map[int]bool, retype map[int]*N
 				break
 			}
 		}
-		if pl.kind != kStay {
-			for id, n := range retype {
-				if ident[id] == nil && match(id, n) {
-					pl.id, pl.kind = id, kStay
-					ident[id] = pl
-					break
-				}
-			}
-		}
 	}
 
 	if err := s.checkViews(a.lines, visible); err != nil {
@@ -215,7 +201,7 @@ func (s *Session) analyze(edits []Edit, shownToo map[int]bool, retype map[int]*N
 }
 
 func (s *Session) plan(edits []Edit) (*Plan, error) {
-	a, err := s.analyze(edits, nil, nil)
+	a, err := s.analyze(edits)
 	if err != nil {
 		return nil, err
 	}
@@ -448,4 +434,49 @@ func (s *Session) Discard(id int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.plans, id)
+}
+
+// BufStates is what saving does to each line of a buffer.
+type BufStates struct {
+	Buf    int      `json:"buf"`
+	States []string `json:"states"`
+}
+
+// States says what saving the edits does to each of their lines: "new",
+// "copy", "moved" (moved or renamed) or "" (in place, or carried with its
+// directory). Nothing when the edits cannot be saved as they are. It
+// changes nothing.
+func (s *Session) States(edits []Edit) []BufStates {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []BufStates{}
+	a, err := s.analyze(edits)
+	if err != nil {
+		return out
+	}
+	by := map[int][]string{}
+	for _, e := range edits {
+		if by[e.Buf] == nil {
+			by[e.Buf] = make([]string, len(e.Lines))
+			out = append(out, BufStates{Buf: e.Buf})
+		}
+	}
+	for _, pl := range a.lines {
+		st := ""
+		switch pl.kind {
+		case kNew:
+			st = "new"
+		case kMove:
+			st = "moved"
+		case kCopy, kCarriedCopy:
+			st = "copy"
+		}
+		if ss := by[pl.buf]; pl.lnum >= 1 && pl.lnum <= len(ss) {
+			ss[pl.lnum-1] = st
+		}
+	}
+	for i := range out {
+		out[i].States = by[out[i].Buf]
+	}
+	return out
 }

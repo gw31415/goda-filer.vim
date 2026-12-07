@@ -30,13 +30,14 @@ end
 -- The state of the filer buffers: buf -> {spec, root, meta (id -> line),
 -- base}.
 --
--- The edits are shared: the Go side keeps them as one tree for every
--- buffer, and each buffer sends its text there as it is edited (sync), so
--- that the other buffers showing the same entries show the edit at once.
--- The base of a buffer is what it last sent or was shown of that tree,
--- with the directories that are open: {exp (id -> true), hidden, lines}.
--- An entry the buffer did not show (made since by something else) is in no
--- base and is never deleted. :write saves the tree, from every buffer.
+-- The base of a buffer is what it read of the disk, shown with the
+-- directories that are open: {exp (id -> true), hidden, lines}. Its text
+-- against its base is its edits, like oil.nvim: each buffer holds its own,
+-- and :write saves the edits of every filer buffer together (so a line cut
+-- in one and put in another is a move). An entry the buffer did not read
+-- (made since by something else) is in no base and is never deleted. A
+-- buffer deleted with :bdelete! drops its edits: a line put elsewhere from
+-- it is then a copy, and an entry cut from it stays.
 --
 -- Undo is for edits only. Like oil.nvim, a buffer drops its undo history
 -- when it reads the disk (opened, read again with <C-l>, :edit or dot files
@@ -50,8 +51,8 @@ local function is_filer(buf)
   return M.bufs[buf] ~= nil and vim.api.nvim_buf_is_valid(buf)
 end
 
--- A filer buffer with its text: one unloaded (:bdelete!) keeps its view,
--- but has no text to send or to show the tree in until it is read again.
+-- A filer buffer with its text: one unloaded (:bdelete) has none, and is
+-- read again when it is shown.
 local function live(buf)
   return is_filer(buf) and vim.api.nvim_buf_is_loaded(buf)
 end
@@ -69,38 +70,15 @@ local function current(buf)
   return s
 end
 
--- Whether the tree has edits not saved (from any buffer).
-M.dirty = false
-
--- The filer buffers with text (deleting one with :bdelete unloads it).
-local function count_live()
-  local n = 0
-  for b in pairs(M.bufs) do
-    if live(b) then
-      n = n + 1
-    end
-  end
-  return n
-end
-
--- 'modified' of buf: its text is not its base yet (it holds an edit the tree
--- has not taken), or the tree has edits not saved and buf is the last filer
--- buffer. The edits are the tree's, not a buffer's: deleting a buffer drops
--- none of them, so it needs no ! while another filer buffer is there. (Vim's
--- own flag would say that a directory opened is a change.)
+-- 'modified' of buf: its text is not its base. (Vim's own flag would say
+-- that a directory opened is a change.)
 local function update_modified(buf)
-  if not M.bufs[buf] or not vim.api.nvim_buf_is_loaded(buf) then
+  if not live(buf) then
     return
   end
   local s = M.bufs[buf].base
   if s then
-    vim.bo[buf].modified = (M.dirty and count_live() <= 1) or not vim.deep_equal(lines_of(buf), s.lines)
-  end
-end
-
-local function update_all_modified()
-  for b in pairs(M.bufs) do
-    update_modified(b)
+    vim.bo[buf].modified = not vim.deep_equal(lines_of(buf), s.lines)
   end
 end
 
@@ -128,6 +106,66 @@ local function ids_of(lines)
     end
   end
   return out
+end
+
+-- The edits of the modified filer buffers, for the Go side.
+local function edits()
+  local out = {}
+  for buf, st in pairs(M.bufs) do
+    if live(buf) and st.base and not vim.deep_equal(lines_of(buf), st.base.lines) then
+      table.insert(out, { buf = buf, lines = lines_of(buf), visible = ids_of(st.base.lines) })
+    end
+  end
+  return out
+end
+
+-- Colour the lines of every filer buffer by what saving does (new, a copy,
+-- moved or renamed): st.states, line text -> state. What a line is can
+-- hang on the edits of another buffer (a line cut there and put here is a
+-- move), so all of them are read again. Edits that cannot be saved as they
+-- are keep only the colour of the new lines.
+local function recolor()
+  local es = edits()
+  local ok, res = true, {}
+  if #es > 0 then
+    ok, res = pcall(req, 'states', es)
+  end
+  local by = {}
+  for _, e in ipairs(es) do
+    by[e.buf] = e.lines
+  end
+  for buf, st in pairs(M.bufs) do
+    st.states = nil
+  end
+  for _, r in ipairs(ok and res or {}) do
+    local st, lines = M.bufs[r.buf], by[r.buf]
+    if st and lines then
+      st.states = {}
+      for i, state in ipairs(r.states) do
+        if lines[i] then
+          st.states[lines[i]] = state
+        end
+      end
+    end
+  end
+  for buf, st in pairs(M.bufs) do
+    if live(buf) then
+      view.decorate(buf, st)
+    end
+  end
+end
+
+local recolor_pending = false
+
+local function recolor_later()
+  if recolor_pending then
+    return
+  end
+  recolor_pending = true
+  vim.schedule(function()
+    recolor_pending = false
+    recolor()
+  end)
 end
 
 local function exp_of(lines)
@@ -163,206 +201,6 @@ local function reload(buf, flip_hidden)
   return true
 end
 
--- The directories open in lines: a line with deeper lines under it.
-local function exp_of_text(lines)
-  local exp = {}
-  for i, l in ipairs(lines) do
-    local p = view.parse(l)
-    if p.id then
-      for j = i + 1, #lines do
-        if vim.trim(lines[j]) ~= '' then
-          if view.parse(lines[j]).indent > p.indent then
-            exp[p.id] = true
-          end
-          break
-        end
-      end
-    end
-  end
-  return exp
-end
-
--- Give the lines of buf the IDs of the tree: ids[i] for line i (0: keep).
--- The change joins the edit before it, so that an undo takes both.
-local function set_ids(buf, ids)
-  local lines = lines_of(buf)
-  local wins = vim.fn.win_findbuf(buf)
-  local cursors = {}
-  for _, w in ipairs(wins) do
-    cursors[w] = vim.api.nvim_win_get_cursor(w)
-  end
-  local joined = false
-  local modifiable = vim.bo[buf].modifiable
-  for i, l in ipairs(lines) do
-    local id = ids[i]
-    local p = view.parse(l)
-    if id and id ~= 0 and p.id ~= id then
-      local start = #l:match('^[ \t]*')
-      local text = '/' .. id .. ' '
-      if not joined then
-        pcall(vim.cmd, 'undojoin')
-        joined = true
-      end
-      vim.bo[buf].modifiable = true
-      pcall(vim.api.nvim_buf_set_text, buf, i - 1, start, i - 1, p.col, { text })
-      local delta = #text - (p.col - start)
-      for w, c in pairs(cursors) do
-        if c[1] == i and c[2] >= start then
-          cursors[w] = { c[1], math.max(start + #text, c[2] + delta) }
-        end
-      end
-    end
-  end
-  vim.bo[buf].modifiable = modifiable
-  for w, c in pairs(cursors) do
-    pcall(vim.api.nvim_win_set_cursor, w, c)
-  end
-end
-
--- Whether buf has text not sent to the tree yet.
-local function pending(buf)
-  local st = M.bufs[buf]
-  return live(buf) and st.base ~= nil and not vim.deep_equal(lines_of(buf), st.base.lines)
-end
-
--- Show the lines of the tree in the filer buffer buf (an edit of another
--- buffer): a change that an undo takes back, as an edit. A buffer with
--- text not sent yet is left as it is: its text is merged with these lines
--- when it is sent (its base is old now).
-local function show(buf, lines, force)
-  local st = M.bufs[buf]
-  if not force and pending(buf) then
-    st.fresh = lines
-    return
-  end
-  st.fresh = nil
-  local texts = view.texts(lines, st)
-  local modifiable = vim.bo[buf].modifiable
-  vim.bo[buf].modifiable = true
-  view.replace(buf, texts)
-  vim.bo[buf].modifiable = modifiable
-  set_base(buf, exp_of(lines), st.base.hidden, texts)
-  view.decorate(buf, st)
-end
-
--- Send the text of buf to the tree, and show the tree in the other
--- buffers. Returns false (and the error) when the text cannot be read now
--- (it is kept as it is, and saving says why).
-local sync_one
-
-local function sync(buf)
-  if not live(buf) or not M.bufs[buf].base then
-    return true
-  end
-  -- The text another buffer has not sent yet (an edit that did not fire
-  -- TextChanged there) goes first, so that showing this edit there does
-  -- not drop it.
-  for b in pairs(M.bufs) do
-    if b ~= buf and pending(b) then
-      sync_one(b)
-    end
-  end
-  return sync_one(buf)
-end
-
--- Merge the edits of ours and of theirs, both from base (lists of lines),
--- or nil when they touch the same lines.
-local function merge3(base, ours, theirs)
-  local function hunks(other)
-    local out = {}
-    local a = table.concat(base, '\n') .. '\n'
-    local b = table.concat(other, '\n') .. '\n'
-    for _, h in ipairs(vim.diff(a, b, { result_type = 'indices' })) do
-      local s = h[2] == 0 and h[1] or h[1] - 1 -- base lines [s, e) (0-based)
-      table.insert(out, { s = s, e = s + h[2], lines = vim.list_slice(other, h[3], h[3] + h[4] - 1) })
-    end
-    return out
-  end
-  local all = vim.list_extend(hunks(ours), hunks(theirs))
-  table.sort(all, function(x, y) return x.s < y.s or (x.s == y.s and x.e < y.e) end)
-  for i = 2, #all do
-    if all[i].s < all[i - 1].e or all[i].s == all[i - 1].s then
-      return nil
-    end
-  end
-  local out, at = {}, 0
-  for _, h in ipairs(all) do
-    vim.list_extend(out, base, at + 1, h.s)
-    vim.list_extend(out, h.lines)
-    at = h.e
-  end
-  vim.list_extend(out, base, at + 1, #base)
-  return out
-end
-
--- The text of buf was not sent before another buffer changed the tree: put
--- its edits on the tree as it is now. When they touch the same lines, show
--- the tree and drop them (an undo brings them back, as an edit).
-local function rebase(buf)
-  local st = M.bufs[buf]
-  local lines = st.fresh
-  st.fresh = nil
-  local fresh = view.texts(lines, st)
-  local merged = merge3(st.base.lines, lines_of(buf), fresh)
-  if not merged then
-    show(buf, lines, true)
-    notify(vim.fn.bufname(buf) .. ': the edit not sent yet touched lines edited in another buffer, so it was'
-      .. ' dropped (u brings it back)', vim.log.levels.WARN)
-    return
-  end
-  local modifiable = vim.bo[buf].modifiable
-  vim.bo[buf].modifiable = true
-  view.replace(buf, merged)
-  vim.bo[buf].modifiable = modifiable
-  set_base(buf, exp_of(lines), st.base.hidden, fresh)
-end
-
-function sync_one(buf)
-  local st = M.bufs[buf]
-  if st.fresh then
-    rebase(buf)
-  end
-  local text = lines_of(buf)
-  if vim.deep_equal(text, st.base.lines) then
-    st.error = nil
-    return true
-  end
-  local others = {}
-  for b, o in pairs(M.bufs) do
-    if b ~= buf and live(b) and o.base then
-      table.insert(others, { buf = b, state = state_of(o.base) })
-    end
-  end
-  local ok, res = pcall(req, 'sync', buf, text, ids_of(st.base.lines), others)
-  if not ok then
-    st.error = errmsg(res)
-    update_modified(buf)
-    return false, st.error
-  end
-  if res.error and res.error ~= '' then
-    st.error = res.error
-    update_modified(buf)
-    return false, st.error
-  end
-  st.error = nil
-  set_ids(buf, res.ids)
-  for _, l in ipairs(res.lines) do
-    st.meta[l.id] = l
-  end
-  local now = lines_of(buf)
-  set_base(buf, exp_of_text(now), st.base.hidden, now)
-  view.decorate(buf, st)
-  for _, v in ipairs(res.views) do
-    if live(v.buf) and M.bufs[v.buf].base then
-      show(v.buf, v.lines)
-    end
-  end
-  M.dirty = res.dirty
-  update_all_modified()
-  return true
-end
-M._sync = sync
-
 -- Read the directory of buf again (refused when it has edits).
 local function refresh(buf)
   update_modified(buf)
@@ -385,19 +223,16 @@ local function setup_buffer(buf)
   vim.api.nvim_create_autocmd('BufReadCmd', {
     group = group, buffer = buf,
     callback = function()
-      -- Read again after :bdelete!: the text is gone, not emptied by an
-      -- edit, so show the tree (with the edits not saved) again.
+      -- Read again after :bdelete: the text and its edits are gone.
       if M.bufs[buf].unloaded then
         M.bufs[buf].unloaded = nil
         reload(buf)
-        return update_all_modified()
-      end
-      if vim.v.cmdbang == 1 then
-        return M.discard()
+        return recolor_later()
       end
       update_modified(buf)
-      if not vim.bo[buf].modified then
+      if vim.v.cmdbang == 1 or not vim.bo[buf].modified then
         reload(buf)
+        recolor_later()
       end
     end,
   })
@@ -409,12 +244,11 @@ local function setup_buffer(buf)
     group = group, buffer = buf,
     callback = function() view.decorate_later(buf, M.bufs[buf]) end,
   })
-  vim.api.nvim_create_autocmd({ 'TextChanged', 'InsertLeave', 'BufLeave' }, {
+  vim.api.nvim_create_autocmd({ 'TextChanged', 'InsertLeave' }, {
     group = group, buffer = buf,
     callback = function()
-      if vim.fn.mode() ~= 'i' then
-        sync(buf)
-      end
+      update_modified(buf)
+      recolor_later()
     end,
   })
   -- Keep the cursor off the hidden ID, so that an edit starts at the name.
@@ -435,7 +269,7 @@ local function setup_buffer(buf)
       if M.bufs[buf] then
         M.bufs[buf].unloaded = true
       end
-      vim.schedule(update_all_modified)
+      vim.schedule(recolor)
     end,
   })
   vim.api.nvim_create_autocmd('BufWipeout', {
@@ -443,7 +277,7 @@ local function setup_buffer(buf)
     callback = function()
       M.bufs[buf] = nil
       pcall(req, 'close', buf)
-      vim.schedule(update_all_modified)
+      vim.schedule(recolor)
     end,
   })
   vim.api.nvim_create_autocmd('BufWinEnter', {
@@ -476,7 +310,6 @@ local function load(buf, spec)
   set_base(buf, {}, config.get('hidden'), texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
-  update_all_modified()
   return buf
 end
 
@@ -530,12 +363,13 @@ function M.open(spec, opts)
       return
     end
     vim.api.nvim_buf_set_name(buf, name)
-  else
+  elseif live(buf) then
     update_modified(buf)
     if not vim.bo[buf].modified then
       reload(buf)
     end
   end
+  -- An unloaded buffer (:bdelete) reads the disk as it is shown.
   vim.api.nvim_win_set_buf(0, buf)
   return buf
 end
@@ -855,9 +689,9 @@ end
 
 function M.actions.toggle_hidden()
   local buf = vim.api.nvim_get_current_buf()
-  local ok, err = sync(buf)
-  if not ok then
-    return warn('fix the lines before showing or hiding dot files: ' .. err)
+  update_modified(buf)
+  if vim.bo[buf].modified then
+    return warn('save or undo the changes before showing or hiding dot files')
   end
   reload(buf, true)
 end
@@ -877,44 +711,60 @@ end
 -- After a save (done or not), every filer buffer reads the disk again,
 -- with no undo history: a save cannot be undone.
 local function after_save()
-  M.dirty = false
   for buf in pairs(M.bufs) do
     if live(buf) then
       reload(buf)
     end
   end
+  recolor()
 end
 
--- Drop the edits not saved, in every filer buffer (:edit!).
-function M.discard()
-  pcall(req, 'reset')
-  after_save()
-end
+-- The last keys typed, to tell a :write that quits (:wq, :x, ZZ) from one
+-- that does not, like oil.nvim: the save is confirmed after the command,
+-- so Vim refuses to quit, and the quit is done once the save is.
+local keys = ''
+vim.on_key(function(key)
+  keys = (keys .. key):sub(-8)
+end, vim.api.nvim_create_namespace('goda_filer_keys'))
 
--- Save the edits of every filer buffer together.
-function M.save()
-  local cur = vim.api.nvim_get_current_buf()
-  local bufs = vim.tbl_keys(M.bufs)
-  table.sort(bufs, function(a, b) return (a == cur) and b ~= cur or (b ~= cur and a < b) end)
-  for _, buf in ipairs(bufs) do
-    if live(buf) then
-      local ok, err = sync(buf)
-      if not ok then
-        return notify(vim.fn.bufname(buf) .. ': ' .. err, vim.log.levels.ERROR)
-      end
+local function quit_after()
+  for _, k in ipairs({ ':wq\r', ':x\r', ':xit\r', ':exit\r', 'ZZ' }) do
+    if vim.endswith(keys, k) then
+      return 'quit'
     end
   end
-  if not M.dirty then
-    return after_save()
+  for _, k in ipairs({ ':wqa\r', ':wqall\r', ':xa\r', ':xall\r' }) do
+    if vim.endswith(keys, k) then
+      return 'qall'
+    end
   end
-  local ok, plan = pcall(req, 'plan_all')
+end
+
+-- Save the edits of every filer buffer together (:write, :update, ZZ in
+-- any of them).
+function M.save()
+  local es = edits()
+  for _, b in ipairs(vim.tbl_keys(M.bufs)) do
+    update_modified(b)
+  end
+  if #es == 0 then
+    return
+  end
+  local quit, win = quit_after(), vim.api.nvim_get_current_win()
+  local function done()
+    if quit and vim.api.nvim_get_current_win() == win then
+      pcall(vim.cmd, quit)
+    end
+  end
+  local ok, plan = pcall(req, 'plan', es)
   if not ok then
     notify(errmsg(plan), vim.log.levels.ERROR)
     return
   end
   if #plan.ops == 0 then
     pcall(req, 'discard', plan.id)
-    return after_save()
+    after_save()
+    return vim.schedule(done)
   end
   local function apply()
     local ok2, res = pcall(req, 'apply', plan.id)
@@ -924,8 +774,11 @@ function M.save()
       return
     end
     if not res.ok then
-      confirm.report(res)
+      return confirm.report(res)
     end
+    -- After the write command, which refuses to quit (the buffer was
+    -- modified when it ended).
+    vim.schedule(done)
   end
   if config.get('auto_confirm_simple') and plan.simple then
     return apply()
@@ -1040,28 +893,19 @@ end
 -- Run the action name in the current buffer, when it is a filer buffer
 -- (the <Plug>(goda-filer-...) maps of plugin/goda_filer.vim).
 function M.run(name)
-  local buf = vim.api.nvim_get_current_buf()
-  if is_filer(buf) then
-    sync(buf)
+  if is_filer(vim.api.nvim_get_current_buf()) then
     M.actions[name]()
   end
 end
 
--- Quitting with edits not saved: every filer buffer is modified for Vim to
--- refuse (E37, E162), as deleting one is allowed while another is there.
-vim.api.nvim_create_autocmd('QuitPre', {
-  group = vim.api.nvim_create_augroup('goda_filer_quit', { clear = true }),
-  callback = function()
-    if not M.dirty then
-      return
-    end
-    for b in pairs(M.bufs) do
-      if live(b) then
-        vim.bo[b].modified = true
-      end
-    end
-    vim.schedule(update_all_modified)
-  end,
-})
+-- What saving does to each line of buf, for a test: line -> state.
+function M._states(buf)
+  recolor()
+  local st, out = M.bufs[buf], {}
+  for i, l in ipairs(lines_of(buf)) do
+    out[i] = st.states and st.states[l] or (view.parse(l).id and '' or 'new')
+  end
+  return out
+end
 
 return M

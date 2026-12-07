@@ -71,8 +71,9 @@ local function icon(plugins, e)
   return ' ', 'GodaFilerIcon'
 end
 
--- Decorate every line of buf from its text, and st.meta (id -> line of the
--- Go side) for what the text does not say.
+-- Decorate every line of buf from its text, st.meta (id -> line of the Go
+-- side) for what the text does not say, and st.states (line text -> what
+-- saving does to it: "new", "copy", "moved" or "").
 function M.decorate(buf, st)
   if not vim.api.nvim_buf_is_valid(buf) then
     return
@@ -98,7 +99,7 @@ function M.decorate(buf, st)
       }
       pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, opts)
       -- What saving does to it: new, a copy, moved or renamed.
-      local state = p.id and (meta and meta.state or '') or 'new'
+      local state = st.states and st.states[line] or (p.id and '' or 'new')
       local group
       if state == 'new' then
         group = 'GodaFilerNew'

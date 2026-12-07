@@ -226,11 +226,9 @@ local function undo(buf)
   vim.api.nvim_exec_autocmds('TextChanged', { buffer = buf })
 end
 
--- Fire TextChanged in buf: whether there are edits not saved (the tree's,
--- or text of buf not taken yet). 'modified' is on the last filer buffer only.
 local function changed(buf)
   vim.api.nvim_exec_autocmds('TextChanged', { buffer = buf })
-  return vim.bo[buf].modified or filer.dirty
+  return vim.bo[buf].modified
 end
 
 local function kinds(plan)
@@ -475,141 +473,85 @@ run('edits kept while another buffer reads the disk', function()
   local _ = ba
 end)
 
-run('an edit shows in every buffer of the same entries', function()
-  local dir = tmp .. '/share'
-  write(dir, { 'd/x', 'f', 'g' })
-  local ba = filer.open('local:' .. dir)
-  local bb = filer.open('local:' .. dir, { new = true })
-  local bd = filer.open('local:' .. dir .. '/d')
-  -- Deleted in A: gone from B at once.
-  local i = find(ba, 'g')
+run('colours: what saving does, across buffers', function()
+  local a, b = tmp .. '/C1', tmp .. '/C2'
+  write(a, { 'moved.txt', 'copied.txt', 'renamed.txt' })
+  write(b, { 'here.txt' })
+  local ba = filer.open('local:' .. a)
+  local bb = filer.open('local:' .. b)
+  local i = find(ba, 'moved.txt')
+  local moved = line(ba, i)
   vim.api.nvim_buf_set_lines(ba, i - 1, i, false, {})
-  check('A edited', changed(ba), true)
-  check('B follows', shown(bb), { 'd/', 'f' })
-  check('B: another filer buffer is there, so no [+]', vim.bo[bb].modified, false)
-  -- Renamed in B: A, and the buffer of what is in it, follow.
-  i = find(bb, 'd/')
-  set(bb, i, (line(bb, i):gsub('d/$', 'e/')))
-  changed(bb)
-  check('A follows', shown(ba), { 'e/', 'f' })
-  check('D still shows it', shown(bd), { 'x' })
-  -- A copy has an ID of its own, and the colours say what saving does.
-  vim.api.nvim_buf_set_lines(ba, -1, -1, false, { (line(ba, find(ba, 'f')):gsub('f$', 'f2')) })
-  vim.api.nvim_buf_set_lines(ba, -1, -1, false, { 'n' })
-  changed(ba)
-  local ids = {}
-  for _, l in ipairs(vim.api.nvim_buf_get_lines(ba, 0, -1, false)) do
-    ids[#ids + 1] = require('goda_filer.view').parse(l).id
+  local copied = line(ba, find(ba, 'copied.txt'))
+  i = find(ba, 'renamed.txt')
+  set(ba, i, (line(ba, i):gsub('renamed%.txt$', 'other.txt')))
+  vim.api.nvim_buf_set_lines(bb, -1, -1, false, { moved, copied, 'new.txt' })
+  local states = {}
+  for j, l in ipairs(shown(bb)) do
+    states[l] = filer._states(bb)[j]
   end
-  check('every line has its own ID', #ids, 4)
-  check('no ID twice', #vim.fn.uniq(vim.fn.sort(vim.deepcopy(ids), 'n')), 4)
-  local ns = vim.api.nvim_create_namespace('goda_filer')
-  local function hl(buf, name)
-    local row = find(buf, name) - 1
-    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, { row, 0 }, { row, -1 }, { details = true })) do
-      if m[4].hl_group then
-        return m[4].hl_group
-      end
-    end
-  end
-  check('moved', hl(ba, 'e/'), 'GodaFilerMoved')
-  check('copy', hl(ba, 'f2'), 'GodaFilerCopy')
-  check('new', hl(ba, 'n'), 'GodaFilerNew')
-  check('unchanged', hl(ba, 'f'), nil)
-  check('copy in B', hl(bb, 'f2'), 'GodaFilerCopy')
-  save()
-  check('ops', kinds(asked), { 'move', 'copy', 'create', 'delete' })
-  check('files', ls(dir), { 'e/', 'e/x', 'f', 'f2', 'n' })
-  check('saved', { changed(ba), changed(bb) }, { false, false })
+  check('B', states, { ['here.txt'] = '', ['moved.txt'] = 'moved', ['copied.txt'] = 'copy', ['new.txt'] = 'new' })
+  check('A renamed', filer._states(ba)[find(ba, 'other.txt')], 'moved')
+  -- With the cut buffer dropped, the line put in B is a copy.
+  vim.api.nvim_buf_delete(ba, { unload = true, force = true })
+  check('B after A dropped', filer._states(bb)[find(bb, 'moved.txt')], 'copy')
+  vim.api.nvim_buf_call(bb, function() vim.cmd('edit!') end)
 end)
 
-run('a buffer read again after :bdelete! shows the edits', function()
-  local dir = tmp .. '/unload'
-  write(dir, { 'f', 'g' })
-  local ba = filer.open('local:' .. dir)
-  local bb = filer.open('local:' .. dir, { new = true })
-  local i = find(ba, 'g')
-  vim.api.nvim_buf_set_lines(ba, i - 1, i, false, {})
-  changed(ba)
-  vim.cmd('bdelete! ' .. bb)
-  check('unloaded', vim.api.nvim_buf_is_loaded(bb), false)
-  -- An edit while it is unloaded is shown when it is read again.
-  i = find(ba, 'f')
-  set(ba, i, (line(ba, i):gsub('f$', 'f2')))
-  changed(ba)
-  vim.cmd('buffer ' .. bb)
-  check('B read again', shown(bb), { 'f2' })
-  vim.cmd('buffer ' .. ba)
-  check('A kept', shown(ba), { 'f2' })
-  check('not saved', filer.dirty, true)
-  save()
-  check('ops', kinds(asked), { 'move', 'delete' })
-  check('files', ls(dir), { 'f2' })
+run('each buffer holds its own edits', function()
+  local a, b = tmp .. '/E1', tmp .. '/E2'
+  write(a, { 'x.txt' })
+  write(b, { 'y.txt' })
+  local ba = filer.open('local:' .. a)
+  local bb = filer.open('local:' .. b)
+  local i = find(ba, 'x.txt')
+  set(ba, i, (line(ba, i):gsub('x%.txt$', 'z.txt')))
+  check('A modified', changed(ba), true)
+  check('B not', changed(bb), false)
+  -- B has no edits: deleted with no !. A has: Vim refuses without !.
+  vim.cmd('bdelete ' .. bb)
+  check('B gone', vim.api.nvim_buf_is_loaded(bb), false)
+  check('A refused', pcall(vim.cmd, 'bdelete ' .. ba), false)
+  -- :bdelete! drops the edits; shown again, A reads the disk.
+  vim.cmd('bdelete! ' .. ba)
+  local again = filer.open('local:' .. a)
+  check('same buffer', again, ba)
+  check('A again', shown(ba), { 'x.txt' })
+  check('A clean', vim.bo[ba].modified, false)
+  check('disk', ls(a), { 'x.txt' })
 end)
 
-run('a buffer wiped keeps its edits; text not sent yet is merged', function()
-  local dir, other = tmp .. '/wipe', tmp .. '/wipe2'
-  write(dir, { 'f', 'g', 'h' })
-  write(other, { 'z' })
-  local ba = filer.open('local:' .. dir)
-  local bc = filer.open('local:' .. other)
-  local i = find(ba, 'g')
+run('a line cut from a buffer dropped is a copy', function()
+  local a, b = tmp .. '/D1', tmp .. '/D2'
+  write(a, { 'f.txt' })
+  vim.fn.mkdir(b, 'p')
+  local ba = filer.open('local:' .. a)
+  local bb = filer.open('local:' .. b)
+  local i = find(ba, 'f.txt')
+  local text = line(ba, i)
   vim.api.nvim_buf_set_lines(ba, i - 1, i, false, {})
-  changed(ba)
-  vim.cmd('bwipeout! ' .. ba)
-  check('edits kept', filer.dirty, true)
-  local again = filer.open('local:' .. dir)
-  check('shown again', shown(again), { 'f', 'h' })
-  -- Two buffers with text not sent: both edits are kept.
-  local bb = filer.open('local:' .. dir, { new = true })
-  i = find(again, 'f')
-  vim.api.nvim_buf_set_lines(again, i - 1, i, false, {})
-  i = find(bb, 'h')
-  set(bb, i, (line(bb, i):gsub('h$', 'h2')))
-  changed(bb)
-  check('merged in B', shown(bb), { 'h2' })
-  check('A follows', shown(again), { 'h2' })
-  -- The same line edited in both: B shows the tree, its edit dropped.
-  i = find(again, 'h2')
-  set(again, i, (line(again, i):gsub('h2$', 'h3')))
-  i = find(bb, 'h2')
-  set(bb, i, (line(bb, i):gsub('h2$', 'h4')))
-  changed(bb)
-  check('conflict: tree shown', shown(bb), { 'h3' })
+  vim.api.nvim_buf_set_lines(bb, 0, -1, false, { text })
+  vim.cmd('bdelete! ' .. ba)
+  vim.api.nvim_set_current_buf(bb)
   save()
-  check('ops', kinds(asked), { 'move', 'delete', 'delete' })
-  check('files', ls(dir), { 'h3' })
-  check('other', ls(other), { 'z' })
+  check('kinds', kinds(asked), { 'copy' })
+  check('A', ls(a), { 'f.txt' })
+  check('B', ls(b), { 'f.txt' })
 end)
 
-run('a filer buffer is deleted without ! until it is the last one', function()
-  for b in pairs(filer.bufs) do
-    pcall(vim.api.nvim_buf_delete, b, { force = true })
-  end
-  local dir = tmp .. '/last'
-  write(dir, { 'f', 'g' })
-  local ba = filer.open('local:' .. dir)
-  local bb = filer.open('local:' .. dir, { new = true })
-  local i = find(ba, 'g')
-  vim.api.nvim_buf_set_lines(ba, i - 1, i, false, {})
-  changed(ba)
-  check('two: no [+]', { vim.bo[ba].modified, vim.bo[bb].modified }, { false, false })
-  -- Quitting is refused while edits are not saved.
-  vim.api.nvim_exec_autocmds('QuitPre', {})
-  check('quit: [+] on all', { vim.bo[ba].modified, vim.bo[bb].modified }, { true, true })
-  vim.wait(50, function() return false end)
-  check('after quit refused', vim.bo[ba].modified, false)
-  vim.api.nvim_win_set_buf(0, ba)
-  check(':bd B', pcall(vim.cmd, 'bdelete ' .. bb), true)
-  vim.wait(50, function() return false end)
-  check('last: [+]', vim.bo[ba].modified, true)
-  check(':bd last refused', pcall(vim.cmd, 'bdelete ' .. ba), false)
-  -- B read again: not the last one any more.
-  vim.cmd('buffer ' .. bb)
-  check('B read again', shown(bb), { 'f' })
-  check('two again', { vim.bo[ba].modified, vim.bo[bb].modified }, { false, false })
-  save()
-  check('files', ls(dir), { 'f' })
+run(':wq in a filer window saves, then quits it', function()
+  local dir = tmp .. '/Q'
+  write(dir, { 'q.txt' })
+  vim.cmd('split')
+  local buf = filer.open('local:' .. dir)
+  local i = find(buf, 'q.txt')
+  set(buf, i, (line(buf, i):gsub('q%.txt$', 'r.txt')))
+  vim.api.nvim_exec_autocmds('TextChanged', { buffer = buf })
+  local wins = vim.fn.winnr('$')
+  vim.api.nvim_feedkeys(':wq\r', 'xt', false)
+  vim.wait(500, function() return vim.fn.winnr('$') < wins end)
+  check('saved', ls(dir), { 'r.txt' })
+  check('window closed', vim.fn.winnr('$'), wins - 1)
 end)
 
 run('no user command or map; open by the function with a domain', function()

@@ -137,29 +137,14 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.s.Plan(ctx, edits)
 		},
-		// sync(buf, lines, visible, [{buf, state}]) -> {ids, lines, views,
-		// dirty, error}: the edits of buf, shared with every buffer (the
-		// others rendered again).
-		"sync": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			var (
-				buf     int
-				lines   []string
-				visible []int
-				others  []filer.BufState
-			)
-			if err := sdk.DecodeArgs(params, &buf, &lines, &visible, sdk.Optional(&others)); err != nil {
+		// states([{buf, lines, visible}]) -> [{buf, states}]: what saving
+		// does to each line ("new", "copy", "moved" or ""), for the colours.
+		"states": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var edits []filer.Edit
+			if err := sdk.DecodeArgs(params, &edits); err != nil {
 				return nil, err
 			}
-			return p.s.Sync(ctx, buf, lines, visible, others)
-		},
-		// plan_all() -> {id, ops, simple, bufs}: the edits of every buffer.
-		"plan_all": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			return p.s.PlanAll(ctx)
-		},
-		// reset(): drop the edits not saved.
-		"reset": func(context.Context, sdk.Host, []any) (any, error) {
-			p.s.Reset()
-			return nil, nil
+			return p.s.States(edits), nil
 		},
 		// apply(plan) -> {ok, ops (with status), left}
 		"apply": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
