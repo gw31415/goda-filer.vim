@@ -134,7 +134,7 @@ type found struct {
 
 // NewSession makes a session.
 func NewSession(opts Options) *Session {
-	return &Session{
+	s := &Session{
 		opts:     opts,
 		optsErr:  opts.check(),
 		backends: map[string]backend.Backend{},
@@ -147,6 +147,22 @@ func NewSession(opts Options) *Session {
 		told:     map[int]string{},
 		nextPlan: 1,
 	}
+	var users []any
+	for _, t := range opts.Trashes {
+		users = append(users, t)
+	}
+	for _, m := range opts.Markers {
+		users = append(users, m)
+	}
+	for _, r := range opts.Reporters {
+		users = append(users, r)
+	}
+	for _, u := range users {
+		if u, ok := u.(plugins.LabelsUser); ok {
+			u.UseLabels(s)
+		}
+	}
+	return s
 }
 
 func pathKey(key, p string) string { return key + "\x00" + p }

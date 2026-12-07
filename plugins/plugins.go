@@ -70,6 +70,27 @@ func LocalPath(b backend.Backend, p string) (string, bool) {
 	return l.LocalPath(p)
 }
 
+// Labels tells about the labels of the lines of the filer's buffers, for a
+// plugin that helps to write them (the LSP server's completion and hover).
+// A line is given as its text (the text of a line of a buffer, as it is
+// now); it is about the entry of the ID in it, of a backend.LabelGuide. ok
+// is false for any other line. col and end are the bytes of the label in
+// the line.
+type Labels interface {
+	// LabelChoices are the labels the entry can be given (see
+	// backend.LabelGuide).
+	LabelChoices(line string) (choices []backend.LabelChoice, col, end int, ok bool)
+	// LabelMeaning is what the label written in the line says.
+	LabelMeaning(line string) (meaning string, col, end int, ok bool)
+}
+
+// LabelsUser is a plugin that uses Labels: the filer gives it its Labels
+// when it starts, whichever capability the plugin is listed for (a
+// Reporter, say).
+type LabelsUser interface {
+	UseLabels(Labels)
+}
+
 // Problem is a reason the edits cannot be saved as they are, at a line of a
 // buffer. It has the shape of an LSP Diagnostic (0-based lines, byte
 // columns of UTF-8), so that the editor's own display and an LSP server

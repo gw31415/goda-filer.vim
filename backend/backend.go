@@ -163,6 +163,29 @@ type Labeler interface {
 	RemoveNote(p string) string
 }
 
+// LabelGuide is a Labeler that helps to write its labels: which labels an
+// entry can be given, and what a label means (an editor's completion and
+// hover, say). The filer itself does not look at what labels say.
+type LabelGuide interface {
+	Labeler
+	// LabelChoices are the labels p, whose label is old (as read), can be
+	// given (those CheckRelabel takes), each with what giving it does;
+	// none when there is nothing to choose.
+	LabelChoices(p, old string) []LabelChoice
+	// LabelMeaning is what the label of p says, in a few words ("": nothing
+	// to say).
+	LabelMeaning(p, label string) string
+}
+
+// LabelChoice is a label an entry can be given.
+type LabelChoice struct {
+	Label  string `json:"label"`
+	Action string `json:"action"` // what giving it does, in a few words
+	// Meaning is what the label says (LabelMeaning): the filer fills it
+	// in when the backend leaves it "".
+	Meaning string `json:"meaning,omitempty"`
+}
+
 // Join joins path elements into a backend path ("" stays out).
 func Join(elem ...string) string {
 	var parts []string
