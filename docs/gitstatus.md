@@ -8,14 +8,14 @@
 
 ```go
 Backends: map[string]backend.Opener{
-	"local": local.Opener(),
-	"git":   gitstatus.Opener(), // git:/path/to/repo
+	"local":     local.Opener(),
+	"gitstatus": gitstatus.Opener(), // gitstatus:/path/to/repo
 },
 Trashes: []plugins.Trash{trash.New()},
 Markers: []plugins.Marker{gitstatus.Marker(), git.New()},
 ```
 
-開くのは `goda_filer#open('git:' .. getcwd())` のように、作業ツリーの中のディレクトリを絶対パス（か `~/…`）で渡す。どのディレクトリから開いても、作業ツリー全体の一覧になる。バッファの名前は `git:/path/to/repo:` と、その下の `git:/path/to/repo:sub` など。
+開くのは `goda_filer#open('gitstatus:' .. getcwd())` のように、作業ツリーの中のディレクトリを絶対パス（か `~/…`）で渡す。どのディレクトリから開いても、作業ツリー全体の一覧になる。バッファの名前は `gitstatus:/path/to/repo:` と、その下の `gitstatus:/path/to/repo:sub` など。
 
 ## 見え方
 

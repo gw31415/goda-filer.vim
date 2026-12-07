@@ -184,7 +184,7 @@ func (b *buf) del(p string) {
 
 func newSession() *filer.Session {
 	return filer.NewSession(filer.Options{
-		Backends: map[string]backend.Opener{"git": gitstatus.Opener()},
+		Backends: map[string]backend.Opener{"gitstatus": gitstatus.Opener()},
 		Trashes:  []plugins.Trash{trash.New()},
 		Markers:  []plugins.Marker{gitstatus.Marker()},
 	})
@@ -249,7 +249,7 @@ func refused(t *testing.T, s *filer.Session, code string, bufs ...*buf) {
 func TestList(t *testing.T) {
 	dir := repo(t)
 	s := newSession()
-	b := open(t, s, 1, "git:"+dir)
+	b := open(t, s, 1, "gitstatus:"+dir)
 	eq(t, b.shown(), []string{
 		"dir/",
 		"  ?? n.txt",
@@ -265,10 +265,10 @@ func TestList(t *testing.T) {
 	b.render()
 	eq(t, b.shown(), []string{"dir/", "  ?? n.txt", "sub/", "M. a.txt", ".M b.txt", "?? new.txt"})
 	// A directory of the list as the root.
-	sub := open(t, s, 2, "git:"+dir+":sub")
+	sub := open(t, s, 2, "gitstatus:"+dir+":sub")
 	eq(t, sub.shown(), []string{"MM c.txt", ".D d.txt"})
 	info, err := s.RootInfo(2)
-	if err != nil || info["labeled"] != true || info["parent"] != "git:"+filepath.ToSlash(dir)+":" {
+	if err != nil || info["labeled"] != true || info["parent"] != "gitstatus:"+filepath.ToSlash(dir)+":" {
 		t.Fatalf("root info %v %v", info, err)
 	}
 }
@@ -310,7 +310,7 @@ func TestOpenAndLocalPath(t *testing.T) {
 func TestStageUnstageDiscard(t *testing.T) {
 	dir := repo(t)
 	s := newSession()
-	b := open(t, s, 1, "git:"+dir)
+	b := open(t, s, 1, "gitstatus:"+dir)
 	before := slices.Clone(b.shown())
 
 	// Stage and unstage: undoable, so simple; the lines stay where they are.
@@ -378,7 +378,7 @@ func TestStageUnstageDiscard(t *testing.T) {
 func TestUnstageAndDiscard(t *testing.T) {
 	dir := repo(t)
 	s := newSession()
-	b := open(t, s, 1, "git:"+dir)
+	b := open(t, s, 1, "gitstatus:"+dir)
 	b.relabel("sub/c.txt", "..")
 	p := save(t, s, b)
 	if p.Simple || p.Ops[0].Note != "unstage and discard the change" {
@@ -393,7 +393,7 @@ func TestDeleteIsBackToHead(t *testing.T) {
 	dir := repo(t)
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	s := newSession()
-	b := open(t, s, 1, "git:"+dir)
+	b := open(t, s, 1, "gitstatus:"+dir)
 	b.del("a.txt")
 	b.del("sub/c.txt")
 	b.del("sub/d.txt")
@@ -403,7 +403,7 @@ func TestDeleteIsBackToHead(t *testing.T) {
 	for _, op := range p.Ops {
 		kinds[op.Src] = op.Kind + " " + op.Note
 	}
-	key := "git:" + filepath.ToSlash(dir) + ":"
+	key := "gitstatus:" + filepath.ToSlash(dir) + ":"
 	if kinds[key+"a.txt"] != "delete back to HEAD" || kinds[key+"new.txt"] != "trash delete the untracked file" {
 		t.Fatalf("ops %v", kinds)
 	}
@@ -436,7 +436,7 @@ func TestDeleteIsBackToHead(t *testing.T) {
 func TestRefused(t *testing.T) {
 	dir := repo(t)
 	s := newSession()
-	b := open(t, s, 1, "git:"+dir)
+	b := open(t, s, 1, "gitstatus:"+dir)
 	for _, c := range []struct {
 		code string
 		edit func(b *buf)
@@ -480,7 +480,7 @@ func TestConflict(t *testing.T) {
 	run(t, dir, "commit", "-qam", "main")
 	exec.Command("git", "-C", dir, "merge", "-q", "other").Run()
 	s := newSession()
-	b := open(t, s, 1, "git:"+dir)
+	b := open(t, s, 1, "gitstatus:"+dir)
 	eq(t, b.shown(), []string{"UU f.txt"})
 	b.relabel("f.txt", "..")
 	refused(t, s, "bad-label", b)
@@ -498,7 +498,7 @@ func TestNoCommitYet(t *testing.T) {
 	write(t, dir, "b.txt", "b\n")
 	run(t, dir, "add", ".")
 	s := newSession()
-	b := open(t, s, 1, "git:"+dir)
+	b := open(t, s, 1, "gitstatus:"+dir)
 	b.relabel("a.txt", "..")
 	b.del("b.txt")
 	save(t, s, b)
@@ -508,7 +508,7 @@ func TestNoCommitYet(t *testing.T) {
 func TestEmpty(t *testing.T) {
 	dir := t.TempDir()
 	run(t, dir, "init", "-q")
-	b := open(t, newSession(), 1, "git:"+dir)
+	b := open(t, newSession(), 1, "gitstatus:"+dir)
 	if len(b.lines) != 0 {
 		t.Fatalf("lines %q", b.lines)
 	}
@@ -538,7 +538,7 @@ func TestLabelChoices(t *testing.T) {
 	write(t, dir, "added.txt", "x\n")
 	run(t, dir, "add", "added.txt")
 	s := newSession()
-	b := open(t, s, 1, "git:"+dir)
+	b := open(t, s, 1, "gitstatus:"+dir)
 	choices := func(p string) string {
 		t.Helper()
 		cs, col, end, ok := s.LabelChoices(b.lines[b.at(p)])

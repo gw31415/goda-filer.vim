@@ -2,8 +2,8 @@
 // backend that shows the changes of a Git work tree, as `git status` does,
 // so that the filer edits the index the way it edits files.
 //
-// Register it as a domain in godafiler.Options.Backends ("git" below), and
-// open the spec "git:/path/to/repo" (or "git:~/src/proj"). The buffer is
+// Register it as a domain in godafiler.Options.Backends ("gitstatus" below), and
+// open the spec "gitstatus:/path/to/repo" (or "gitstatus:~/src/proj"). The buffer is
 // the tree of the changed files, one line each. The label of a file (the
 // text of its line) is its status, the two letters of `git status --short`
 // with "." for none: the index, then the work tree. The name is shown

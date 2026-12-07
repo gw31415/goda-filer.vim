@@ -33,15 +33,15 @@ func main() {
 	host.Main(godafiler.Plugin(godafiler.Options{
 		// Backends: the specs "domain:path". Every spec names its backend.
 		Backends: map[string]backend.Opener{
-			"local":  local.Opener(),     // local:/home/me, local:~/src
-			"rclone": rclonefs.Opener(),  // rclone:drive:photos
-			"git":    gitstatus.Opener(), // git:~/src/proj (the changes, as git status)
+			"local":     local.Opener(),     // local:/home/me, local:~/src
+			"rclone":    rclonefs.Opener(),  // rclone:drive:photos
+			"gitstatus": gitstatus.Opener(), // gitstatus:~/src/proj (the changes, as git status)
 		},
 		// A delete of a local file goes to the trash (leave it out for
 		// deletes for good).
 		Trashes: []plugins.Trash{trash.New()},
 		// The entries in a Git work tree show their status, and the
-		// status letters of git: are coloured (before git.New(), which
+		// status letters of gitstatus: are coloured (before git.New(), which
 		// would mark them again).
 		Markers: []plugins.Marker{gitstatus.Marker(), git.New()},
 	}))

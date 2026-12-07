@@ -2,7 +2,7 @@
 // capability Reporter: the edits that cannot be saved are shown by a
 // language server that sends diagnostics (textDocument/publishDiagnostics)
 // to every LSP client that has the filer buffer open. In the buffers of a
-// backend.LabelGuide (the Git status of git:) it also completes the labels
+// backend.LabelGuide (the Git status of gitstatus:) it also completes the labels
 // (textDocument/completion) and says what the label under the cursor means
 // (textDocument/hover). It runs in the host
 // process and listens on a Unix socket or TCP (Listen); a client that only

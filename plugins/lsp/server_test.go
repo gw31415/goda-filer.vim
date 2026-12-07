@@ -242,7 +242,7 @@ func TestLabels(t *testing.T) {
 	}
 	go s.Serve(l)
 	defer s.Close()
-	uri := "goda-filer://git:/r:"
+	uri := "goda-filer://gitstatus:/r:"
 	pos := func(line, char int) map[string]any {
 		return map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]any{"line": line, "character": char}}
 	}
