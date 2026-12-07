@@ -23,6 +23,7 @@ Neovim 0.11 以降と Go 1.26 以降が要る。[goda.vim](https://github.com/Sh
 ## 使い方
 
 コマンドもキーも無い。関数で開く。場所は `ドメイン:パス` で書く。
+どのバッファに、どんな名前で開くかも決めないので、`User GodaFilerOpen` で開く設定を1つ書いておく（例は [docs/details.md](docs/details.md) の「開くバッファと名前」）。
 
 ```vim
 call goda_filer#open('local:~/src')         " ローカルのディレクトリ

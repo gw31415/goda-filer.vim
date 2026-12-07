@@ -58,16 +58,16 @@ return {
 
 バッファごとにすること（キー、プレビューなど）は能力にしない。`FileType goda_filer` の autocmd か ftplugin で、公開の関数を使う。
 
-- `require('goda_filer').open(spec, opts)`: spec（`local:/home/me` や `rclone:gdrive:docs`）をファイラで開く（今のウィンドウに）。`opts.new` で新しいバッファに、`opts.buf` でそのバッファに読む
-- `require('goda_filer').open_file(spec, opts)`: ローカルのパスの無いファイル（`rclone:gdrive:docs/a.txt` などのリモートのファイル）を開く。`:edit` で読み直し、`:write` で書き戻す。`opts.buf` でそのバッファに読む
+- `require('goda_filer').open(spec, opts)`: spec（`local:/home/me` や `rclone:gdrive:docs`）をファイラで開く（今のウィンドウに。バッファは設定が `User GodaFilerOpen` で決める）。`opts.new` で新しいバッファを頼み、`opts.buf` でそのバッファに読む
+- `require('goda_filer').open_file(spec, opts)`: ローカルのパスの無いファイル（`rclone:gdrive:docs/a.txt` などのリモートのファイル）を `opts.buf` のバッファに読む。`:edit` で読み直し、`:write` で書き戻す。`opts.buf` が無ければ `User GodaFilerOpen` で設定に頼む
 - `require('goda_filer').entry([buf, lnum])`: その行の項目（`{spec, name, dir, local_path}`）。保存前の新しい行なら nil
 
 Vim からは `goda_filer#open()` と `goda_filer#open_file()` で同じものを呼べる。
 
-goda-filer はユーザーコマンドを持たず、次の2つも同梱しない。どちらも `open()` と `open_file()` を使う普通の設定やプラグインとして作る。
+goda-filer はユーザーコマンドを持たず、次のものも同梱しない。どれも `open()` と `open_file()` を使う普通の設定やプラグインとして作る（[details.md](details.md) の「開くバッファと名前」）。
 
 - ディレクトリのバッファ（`:edit .`）を netrw の代わりに開く「既定のファイラ」
-- `:edit goda-filer://local:~/src` や `:edit goda-filer-file://spec` のような URL 風の名前で開くこと（自分の `BufReadCmd` から `opts.buf` を付けて呼ぶ）
+- どのバッファに、どんな名前で開くか（`User GodaFilerOpen`）。`:edit goda-filer://local:~/src` のような URL 風の名前やローカルのパスで開くのも、これと自分の `BufReadCmd` で作る
 
 ファイラが自分で作ったバッファは、その名前でなくても `:edit` で読み直せる（バッファごとの `BufReadCmd` を持つ）。
 

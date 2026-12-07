@@ -13,7 +13,18 @@ README に書いていない細かい動きと、設定の仕方。UI は [fyler
 - 小さなローカルの変更（作成 5 件・移動 1 件・コピー 1 件まで、削除なし）は確認なしで実行する。
   それ以外は確認の窓が出て、`y` か `<CR>` で実行、`n`・`q`・`<Esc>` でやめる。
 - 失敗したら、そこで止まる。何が済んで何が残ったかを知らせる。
-- rclone のリモートのファイルを開くと `goda-filer-file://` のバッファになり、`:write` でリモートに書き戻す。
+- rclone のリモートのファイルは、`open_file(spec, {buf = …})` で読んだバッファで開き、`:write` でリモートに書き戻す（どのバッファで開くかは設定が決める。下の「開くバッファと名前」）。
+
+### 貼り付け
+
+`p`・`P`・`:put` などで入れた行は、入った場所の深さに揃える。行の字下げがどのディレクトリにあるかを表すので、別の深さや別のバッファから取った行も、そこに合うよう字下げを直す。直した字下げは貼り付けと同じ 1 つの undo の段になる。
+
+- `p`（行の後ろ）: その行の横に入る。その行が開いたディレクトリなら、その中の先頭に入る。
+- `P`（行の前）: その行の横に入る。
+- 開いたディレクトリの終わり: 最後の行で `p` すれば中に、その次の行で `P` すれば外（ディレクトリの横）に入る。
+- `p` と `P` は、貼り付ける前のカーソル行で見分ける。
+- 貼った行どうしの形は保つ。前の行より深い行は 1 段下（前の行がディレクトリのとき）、前のどれかの行と同じかそれより浅い行はその横になる。空白とタブが混ざっていても（タブは空白 2 つ）、1 段を空白 2 つに直す。ファイルの下には入れず、横に置く。
+- 直すのは、行を足すだけの新しい変更のときだけ。undo・redo で戻ってきた行や、挿入モードで打った行はそのまま。
 
 ## undo
 
@@ -45,9 +56,9 @@ spec は `ドメイン:パス` で、ドメインは省けない。
 
 ドメインの名前は、設定の `main.go` がバックエンドを並べるときに付ける（下の「ドメインとバックエンドを選ぶ」）。
 設定に無いドメインやドメインの無い spec はエラーになり、何も開かない。
-バッファの名前は `goda-filer://` に spec を正規化したもの（`~` を展開し、`.` や末尾の `/` を取ったもの）を付けたものになる。
+spec は正規化される（`~` を展開し、`.` や末尾の `/` を取る）。どのバッファに開くか、その名前は設定が決める（下の「開くバッファと名前」）。
 
-`opts` の `new` を真にすると、開いていても新しいバッファで開く（`call goda_filer#open('local:~/src', #{new: v:true})`）。
+`opts` の `new` を真にすると、開いていても新しいバッファで開くよう設定に頼む（`call goda_filer#open('local:~/src', #{new: v:true})`）。
 
 ファイラの中のキーは Vim の普通の仕組みで決める。どの動作にも `<Plug>(goda-filer-…)` の割り当てがあり、README の既定のキーは `ftplugin/goda_filer.vim` の buffer-local な `nmap` にすぎない。
 既定のキーを使わないなら `let g:no_goda_filer_maps = 1`（`g:no_plugin_maps` でもよい）。
@@ -75,27 +86,67 @@ nmap <buffer> <C-]> <Plug>(goda-filer-enter)
 
 ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor` だけをウィンドウに設定する。`cursorline` や `wrap` などの見た目は `ftplugin/goda_filer.lua` などで自分で決める。
 
-## 同梱しないもの
+## 開くバッファと名前
 
-次の2つは goda-filer に入っていない。要るなら自分の設定に書く。
+goda-filer はバッファの名前を決めない。ファイラで選んだファイルやディレクトリ、`open(spec)`・`open_file(spec)`（`opts.buf` 無し）を開くとき、`User GodaFilerOpen` を出して設定に頼むだけで、何で開くかは設定が決める。設定が無ければ何も開かず、そう知らせる。
 
-- **既定のファイラ:** `:edit .` などでディレクトリを開いたときに goda-filer で開く。
-- **URL 風の open:** `:edit goda-filer://local:~/src` のように名前で開く。セッションや `:restart` でファイラのバッファを戻すのにも要る。
+`data` は次のもの。
 
-URL 風の open は、自分の `BufReadCmd` から `opts.buf` を付けて呼べば作れる。
+| キー | 中身 |
+|---|---|
+| `spec` | 正規化した spec |
+| `dir` | ディレクトリなら真 |
+| `new` | `open(spec, {new = true})` で、開いていても新しいバッファが欲しいとき真 |
+| `local_path` | ファイルにローカルのパスがあればそれ（選んだファイルのときだけ） |
+| `name` | 項目の名前（選んだファイルのときだけ） |
+
+設定は今のウィンドウに開く。ディレクトリは `open(spec, {buf = …})`、ローカルのパスの無いファイルは `open_file(spec, {buf = …})` でバッファに読む。たとえば `goda-filer://spec` と `goda-filer-file://spec` の名前で開き、その名前の `BufReadCmd` で読む形にすれば、`:edit goda-filer://local:~/src` で開けて、セッションや `:restart` でも戻る。autocmd の中で `:edit` するので `nested = true` が要る。
 
 ```lua
+local group = vim.api.nvim_create_augroup('my_goda_filer', {})
+vim.api.nvim_create_autocmd('User', {
+  group = group, pattern = 'GodaFilerOpen', nested = true,
+  callback = function(a)
+    local d = a.data
+    local name
+    if d.dir then
+      name = 'goda-filer://' .. d.spec
+      local n = 1
+      while d.new and vim.fn.bufexists(name) == 1 do
+        n = n + 1
+        name = ('goda-filer://%s (%d)'):format(d.spec, n)
+      end
+    elseif d.local_path then
+      name = vim.fn.fnamemodify(d.local_path, ':~:.') -- 作業ディレクトリからの相対パス
+    else
+      name = 'goda-filer-file://' .. d.spec
+    end
+    vim.cmd.edit(vim.fn.fnameescape(name))
+  end,
+})
 vim.api.nvim_create_autocmd('BufReadCmd', {
-  pattern = 'goda-filer://*',
+  group = group, pattern = 'goda-filer://*',
   callback = function(a)
     local spec = a.match:gsub('^goda%-filer://', ''):gsub(' %(%d+%)$', '')
     vim.fn['goda_filer#open'](spec, { buf = a.buf })
   end,
 })
--- rclone のリモートのファイルは goda-filer-file://spec を goda_filer#open_file() で同じように読む
+vim.api.nvim_create_autocmd('BufReadCmd', {
+  group = group, pattern = 'goda-filer-file://*',
+  callback = function(a)
+    vim.fn['goda_filer#open_file'](a.match:gsub('^goda%-filer%-file://', ''), { buf = a.buf })
+  end,
+})
 ```
 
-ファイラが自分で作ったバッファは、これが無くても `:edit` で読み直せる。
+ファイラが読んだバッファは、名前によらず `:edit` で読み直せ、`:write` で保存できる（バッファごとの `BufReadCmd`・`BufWriteCmd` を持つ）。編集のないファイラのバッファは、`open()` でまた見せたときにディスクを読み直す。
+
+## 同梱しないもの
+
+次のものは goda-filer に入っていない。要るなら自分の設定に書く。
+
+- **開くバッファと名前:** 上の `User GodaFilerOpen`。
+- **既定のファイラ:** `:edit .` などでディレクトリを開いたときに goda-filer で開く。
 
 ## 遅延読み込み
 

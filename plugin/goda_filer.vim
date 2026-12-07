@@ -3,7 +3,8 @@ if exists('g:loaded_goda_filer') || !has('nvim-0.11')
 endif
 let g:loaded_goda_filer = 1
 
-" No user commands and no default place to open: open with
+" No user commands, no default place to open and no buffer names: your config
+" opens the buffer for a spec (User GodaFilerOpen, docs/details.md). Open with
 " goda_filer#open(spec) (Vim) or require('goda_filer').open(spec) (Lua), from a
 " map of your own:
 "   nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>

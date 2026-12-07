@@ -12,6 +12,41 @@ local filer = require('goda_filer')
 local confirm = require('goda_filer.confirm')
 vim.g.goda_filer_auto_confirm_simple = false
 
+-- The router, as a user config writes it: the plugin asks with User
+-- GodaFilerOpen which buffer shows a spec. Here: goda-filer://spec for a
+-- directory ("spec (n)" for a new one), the local path relative to the
+-- working directory for a local file, goda-filer-file://spec for a remote
+-- one, read by BufReadCmd.
+local function install_router()
+  local g = vim.api.nvim_create_augroup('test_router', { clear = true })
+  vim.api.nvim_create_autocmd('BufReadCmd', { group = g, pattern = 'goda-filer://*', callback = function(a)
+    vim.fn['goda_filer#open'](a.match:gsub('^goda%-filer://', ''):gsub(' %(%d+%)$', ''), { buf = a.buf })
+  end })
+  vim.api.nvim_create_autocmd('BufReadCmd', { group = g, pattern = 'goda-filer-file://*', callback = function(a)
+    vim.fn['goda_filer#open_file'](a.match:gsub('^goda%-filer%-file://', ''), { buf = a.buf })
+  end })
+  -- nested: the :edit runs BufReadCmd.
+  vim.api.nvim_create_autocmd('User', { group = g, pattern = 'GodaFilerOpen', nested = true, callback = function(a)
+    local d = a.data
+    local name
+    if d.dir then
+      name = 'goda-filer://' .. d.spec
+      local n = 1
+      while d.new and vim.fn.bufexists(name) == 1 do
+        n = n + 1
+        name = 'goda-filer://' .. d.spec .. ' (' .. n .. ')'
+      end
+    elseif d.local_path then
+      name = vim.fn.fnamemodify(d.local_path, ':~:.')
+    else
+      name = 'goda-filer-file://' .. d.spec
+    end
+    vim.cmd.edit(vim.fn.fnameescape(name))
+  end })
+  return g
+end
+install_router()
+
 local asked, reported
 confirm.ask = function(plan, cb)
   asked = plan
@@ -188,32 +223,53 @@ run('an rclone remote', function()
   check(':edit reads again', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'again' })
 end)
 
-run('no URL-style open: a BufReadCmd of your own uses buf', function()
+run('no router of its own: User GodaFilerOpen and BufReadCmd are the config\'s', function()
+  vim.api.nvim_del_augroup_by_name('test_router')
   check('no goda-filer:// handler', vim.fn.exists('#BufReadCmd#goda-filer://x'), 0)
   check('no goda-filer-file:// handler', vim.fn.exists('#BufReadCmd#goda-filer-file://x'), 0)
+  check('no User handler', vim.fn.exists('#User#GodaFilerOpen'), 0)
   local dir = tmp .. '/router'
-  write(dir, { 'a.txt' })
+  write(dir, { 'a.txt', 'd/c.txt' })
+  local before = vim.api.nvim_get_current_buf()
+  check('nothing opens without a router', filer.open('local:' .. dir), nil)
+  check('left as it was', vim.api.nvim_get_current_buf(), before)
   local b = vim.api.nvim_create_buf(true, false)
   vim.api.nvim_buf_set_name(b, 'goda-filer://local:' .. dir)
   check('open into buf', filer.open('local:' .. dir, { buf = b }), b)
-  check('shown', shown(b), { 'a.txt' })
+  check('shown', shown(b), { 'd/', 'a.txt' })
   check('again: left as it is', filer.open('local:' .. dir, { buf = b }), b)
+  -- What the router is asked.
+  local asks = {}
+  local g = vim.api.nvim_create_augroup('test_router', { clear = true })
+  vim.api.nvim_create_autocmd('User', { group = g, pattern = 'GodaFilerOpen', callback = function(a)
+    table.insert(asks, a.data)
+  end })
+  vim.api.nvim_win_set_buf(0, b)
+  vim.api.nvim_win_set_cursor(0, { find(b, 'a.txt'), 0 })
+  filer.actions.select()
+  check('a local file', asks[1], { spec = 'local:' .. dir .. '/a.txt', dir = false, new = false,
+    local_path = dir .. '/a.txt', name = 'a.txt' })
+  filer.open('local:' .. dir .. '/d', { new = true })
+  check('a directory', asks[2], { spec = 'local:' .. dir .. '/d', dir = true, new = true })
+  filer.open_file('rclone::memory:box/y.txt')
+  check('a remote file', asks[3], { spec = 'rclone::memory:box/y.txt', dir = false, new = false })
+  -- The router of a user config: the names are its own.
+  install_router()
   filer._req('write', 'rclone::memory:box/y.txt', 'why\n')
-  -- A router of your own, through the Vim functions, as a user config writes it.
-  local g = vim.api.nvim_create_augroup('test_router', {})
-  vim.api.nvim_create_autocmd('BufReadCmd', { group = g, pattern = 'goda-filer://*', callback = function(a)
-    vim.fn['goda_filer#open'](a.match:gsub('^goda%-filer://', ''):gsub(' %(%d+%)$', ''), { buf = a.buf })
-  end })
-  vim.api.nvim_create_autocmd('BufReadCmd', { group = g, pattern = 'goda-filer-file://*', callback = function(a)
-    vim.fn['goda_filer#open_file'](a.match:gsub('^goda%-filer%-file://', ''), { buf = a.buf })
-  end })
   local dir2 = tmp .. '/router2'
   write(dir2, { 'b.txt' })
   vim.cmd('edit goda-filer://local:' .. dir2)
   check(':edit goda-filer://', shown(vim.api.nvim_get_current_buf()), { 'b.txt' })
   vim.cmd('edit goda-filer-file://rclone::memory:box/y.txt')
   check(':edit goda-filer-file://', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'why' })
-  vim.api.nvim_del_augroup_by_id(g)
+  local cwd = vim.fn.getcwd()
+  vim.cmd.cd(vim.fn.fnameescape(dir))
+  local fb = filer.open('local:' .. dir)
+  vim.api.nvim_win_set_cursor(0, { find(fb, 'a.txt'), 0 })
+  filer.actions.select()
+  check('a local file, relative', vim.fn.bufname(), 'a.txt')
+  vim.cmd.cd(vim.fn.fnameescape(cwd))
+  vim.api.nvim_buf_delete(b, { force = true })
 end)
 
 -- An undo step ends here, as when keys are typed.
@@ -684,6 +740,74 @@ run('hidden buffers go 2 seconds after the last one is hidden, unless edited', f
   vim.wait(2300, function() return gone(bb) end)
   check('kept with edits', gone(ba) or gone(bb), false)
   vim.api.nvim_buf_delete(ba, { force = true })
+end)
+
+-- p or P of lines: they take the depth of where they land.
+local function put(buf, lnum, cmd, lines)
+  changed(buf)
+  if lines then
+    vim.fn.setreg('"', lines, 'V')
+  end
+  vim.api.nvim_win_set_cursor(0, { lnum, 0 })
+  vim.api.nvim_exec_autocmds('CursorMoved', { buffer = buf })
+  sync(buf)
+  vim.cmd('normal! ' .. cmd)
+  vim.api.nvim_exec_autocmds('TextChanged', { buffer = buf })
+end
+
+run('lines put take the depth of where they land', function()
+  local dir = tmp .. '/paste'
+  write(dir, { 'd/sub/x', 'd/y', 'f' })
+  local buf = filer.open('local:' .. dir)
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
+  filer.actions.select()
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'sub/'), 0 })
+  filer.actions.select()
+  local base = { 'd/', '  sub/', '    x', '  y', 'f' }
+  check('open', shown(buf), base)
+  -- p on the last line of an open directory: in it.
+  put(buf, find(buf, 'x'), 'p', { 'n' })
+  check('p at the end: in it', shown(buf), { 'd/', '  sub/', '    x', '    n', '  y', 'f' })
+  check('cursor on the name', vim.api.nvim_win_get_cursor(0), { 4, 4 })
+  undo(buf)
+  check('one undo step with the put', shown(buf), base)
+  -- P on the line after it: beside the directory.
+  put(buf, find(buf, 'y'), 'P', { '        n' })
+  check('P after the end: beside it', shown(buf), { 'd/', '  sub/', '    x', '  n', '  y', 'f' })
+  undo(buf)
+  -- p on an open directory: its first line.
+  put(buf, find(buf, 'd/'), 'p', { 'n' })
+  check('p on an open directory: in it', shown(buf), { 'd/', '  n', '  sub/', '    x', '  y', 'f' })
+  undo(buf)
+  -- P on its first line: in it too.
+  put(buf, find(buf, 'sub/'), 'P', { 'n' })
+  check('P on the first line: in it', shown(buf), { 'd/', '  n', '  sub/', '    x', '  y', 'f' })
+  undo(buf)
+  -- A yanked line of another depth.
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'x'), 0 })
+  vim.cmd('normal! yy')
+  put(buf, find(buf, 'f'), 'p')
+  check('a yanked line', shown(buf), { 'd/', '  sub/', '    x', '  y', 'f', 'x' })
+  undo(buf)
+  -- Mixed tabs and spaces: the structure stays, one level a step.
+  put(buf, find(buf, 'f'), 'p', { '\t  a/', '      b', '   c', 'e' })
+  check('mixed indents', shown(buf), { 'd/', '  sub/', '    x', '  y', 'f', 'a/', '  b', 'c', 'e' })
+  undo(buf)
+  -- Nothing under a file.
+  put(buf, find(buf, 'y'), 'p', { 'g', '  h' })
+  check('not under a file', shown(buf), { 'd/', '  sub/', '    x', '  y', '  g', '  h', 'f' })
+  undo(buf)
+  check('back', shown(buf), base)
+  -- An undo that brings a line back is not a put.
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'x'), 0 })
+  sync(buf)
+  vim.cmd('normal! dd')
+  changed(buf)
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'f'), 0 })
+  vim.api.nvim_exec_autocmds('CursorMoved', { buffer = buf })
+  undo(buf)
+  check('undo left as it was', shown(buf), base)
+  vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
 if #failures > 0 then

@@ -11,6 +11,7 @@ local view = require('goda_filer.view')
 local confirm = require('goda_filer.confirm')
 local config = require('goda_filer.config')
 local history = require('goda_filer.history')
+local paste = require('goda_filer.paste')
 
 local M = {}
 
@@ -117,8 +118,57 @@ local function cleanup()
   end
 end
 
+-- Note the text of buf as it is now, so that the next change can be told
+-- apart (lines put in, see paste.lua), with its cursor line.
+local function settle(buf)
+  local st = M.bufs[buf]
+  if not (st and live(buf)) then
+    return
+  end
+  st.prev = lines_of(buf)
+  st.prev_seq = vim.api.nvim_buf_call(buf, function() return vim.fn.undotree().seq_last end)
+  if vim.api.nvim_get_current_buf() == buf then
+    st.cur = vim.api.nvim_win_get_cursor(0)[1]
+  end
+end
+
 local function set_base(buf, exp, hidden, lines)
   M.bufs[buf].base = { exp = exp, hidden = hidden, lines = lines }
+  settle(buf)
+end
+
+local function is_dir(st, p)
+  local meta = p.id and st.meta[p.id]
+  return p.dir or (meta and (meta.type == 'dir' or meta.linkdir)) and true or false
+end
+
+-- Lines just put into buf take the indent of where they land (paste.lua).
+-- Only a new change (not an undo or a redo) that only puts lines in.
+local function reindent_put(buf)
+  local st = M.bufs[buf]
+  if not (st and st.prev) or not vim.bo[buf].modifiable then
+    return
+  end
+  local ut = vim.fn.undotree()
+  if ut.seq_cur ~= ut.seq_last or ut.seq_last <= (st.prev_seq or 0) then
+    return
+  end
+  local new = lines_of(buf)
+  local s, k = paste.inserted(st.prev, new, vim.api.nvim_buf_get_mark(buf, '[')[1])
+  if not s then
+    return
+  end
+  local block = paste.reindent(st.prev, new, s, k, st.cur, function(p) return is_dir(st, p) end)
+  if not block then
+    return
+  end
+  -- One undo step with the put.
+  pcall(vim.cmd, 'undojoin')
+  vim.api.nvim_buf_set_lines(buf, s - 1, s - 1 + k, false, block)
+  local row = vim.api.nvim_win_get_cursor(0)[1]
+  if row >= s and row < s + k then
+    vim.api.nvim_win_set_cursor(0, { row, view.parse(block[row - s + 1]).col })
+  end
 end
 
 -- {hidden, expanded} of a base, for the Go side.
@@ -286,8 +336,12 @@ local function setup_buffer(buf)
   })
   vim.api.nvim_create_autocmd({ 'TextChanged', 'InsertLeave' }, {
     group = group, buffer = buf,
-    callback = function()
+    callback = function(ev)
+      if ev.event == 'TextChanged' then
+        reindent_put(buf)
+      end
       reopen(buf)
+      settle(buf)
       update_modified(buf)
       recolor_later()
     end,
@@ -297,6 +351,11 @@ local function setup_buffer(buf)
     group = group, buffer = buf,
     callback = function()
       local c = vim.api.nvim_win_get_cursor(0)
+      -- The cursor line before a change (as long as no line came or went).
+      local st = M.bufs[buf]
+      if st and st.prev and #st.prev == vim.api.nvim_buf_line_count(buf) then
+        st.cur = c[1]
+      end
       local line = vim.api.nvim_get_current_line()
       local p = view.parse(line)
       if p.id and c[2] < p.col then
@@ -351,6 +410,7 @@ local function load(buf, spec)
     return nil
   end
   st.spec = spec
+  st.fresh = true
   st.root = page.root
   setup_buffer(buf)
   local texts = view.texts(page.lines, st)
@@ -360,10 +420,6 @@ local function load(buf, spec)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
   return buf
-end
-
-local function name_of(spec, n)
-  return 'goda-filer://' .. spec .. (n > 1 and (' (' .. n .. ')') or '')
 end
 
 -- spec written the one way ("local:~/src" -> "local:/home/me/src"), or nil
@@ -377,11 +433,27 @@ local function resolve(spec)
   return out
 end
 
+-- Which buffer shows a spec, and by what name, is not the plugin's: it asks
+-- your config with the User event GodaFilerOpen, data {spec, dir, new,
+-- local_path, name}, and that opens it in the current window (an :edit of a
+-- name that a BufReadCmd of yours reads with opts.buf, say). False when no
+-- config answers.
+local function route(data)
+  if #vim.api.nvim_get_autocmds({ event = 'User', pattern = 'GodaFilerOpen' }) == 0 then
+    notify('nothing opens ' .. data.spec .. ': no User GodaFilerOpen autocmd', vim.log.levels.WARN)
+    return false
+  end
+  vim.api.nvim_exec_autocmds('User', { pattern = 'GodaFilerOpen', data = data, modeline = false })
+  return true
+end
+
 -- Open the directory spec ("local:/home/me", "rclone:drive:photos": the
 -- backends are the ones the configuration module registers) in the current
--- window. opts: new (a new buffer even when spec is open); buf (load into
--- this buffer and leave the windows alone, for a BufReadCmd of your own: a
+-- window, through your config (User GodaFilerOpen, above). opts: new (a new
+-- buffer even when spec is open, told to your config); buf (load into this
+-- buffer and leave the windows alone, for a BufReadCmd of your own: a
 -- buffer that is already a filer is left as it is, as it reads itself).
+-- Returns the filer buffer shown, or nil.
 function M.open(spec, opts)
   opts = opts or {}
   if opts.buf and is_filer(opts.buf) then
@@ -394,32 +466,23 @@ function M.open(spec, opts)
   if opts.buf then
     return load(opts.buf, spec)
   end
-  local name, n = name_of(spec, 1), 1
-  local buf = vim.fn.bufnr('^' .. vim.fn.escape(name, '\\^$.*~[]') .. '$')
-  if opts.new then
-    while buf ~= -1 do
-      n = n + 1
-      name = name_of(spec, n)
-      buf = vim.fn.bufnr('^' .. vim.fn.escape(name, '\\^$.*~[]') .. '$')
-    end
+  if not route({ spec = spec, dir = true, new = opts.new and true or false }) then
+    return nil
   end
-  if buf == -1 or not is_filer(buf) then
-    if buf ~= -1 then
-      vim.api.nvim_buf_delete(buf, { force = true })
-    end
-    buf = load(nil, spec)
-    if not buf then
-      return
-    end
-    vim.api.nvim_buf_set_name(buf, name)
+  local buf = vim.api.nvim_get_current_buf()
+  local st = M.bufs[buf]
+  if not (is_filer(buf) and st.spec == spec) then
+    return nil
+  end
+  -- Shown again (not read just now): read the disk, unless it has edits.
+  if st.fresh then
+    st.fresh = nil
   elseif live(buf) then
     update_modified(buf)
     if not vim.bo[buf].modified then
       reload(buf)
     end
   end
-  -- An unloaded buffer (:bdelete) reads the disk as it is shown.
-  vim.api.nvim_win_set_buf(0, buf)
   return buf
 end
 
@@ -757,11 +820,7 @@ local function open_entry(e)
   if e.dir then
     return M.open(e.spec)
   end
-  if e.local_path then
-    vim.cmd.edit(vim.fn.fnameescape(e.local_path))
-  else
-    M.open_file(e.spec)
-  end
+  route({ spec = e.spec, dir = false, new = false, local_path = e.local_path, name = e.name })
 end
 
 local function entry(id)
@@ -1058,11 +1117,11 @@ local function write_file(buf)
 end
 
 -- Open the file spec ("rclone:drive:notes.txt") of a backend without a
--- local path
--- in the current window, in a buffer that :edit reads again and :write
--- writes back. opts: buf (read into this buffer and leave the windows
--- alone, for a BufReadCmd of your own: a buffer that already holds a file
--- is left as it is, as it reads itself).
+-- local path. With opts.buf, read it into that buffer (for a BufReadCmd of
+-- your own: a buffer that already holds a file is left as it is, as it
+-- reads itself), which :edit reads again and :write writes back. Without,
+-- your config opens it, as for a directory (User GodaFilerOpen). Returns
+-- the buffer, or nil.
 function M.open_file(spec, opts)
   opts = opts or {}
   local buf = opts.buf
@@ -1070,16 +1129,9 @@ function M.open_file(spec, opts)
     return buf
   end
   if not buf then
-    local name = 'goda-filer-file://' .. spec
-    buf = vim.fn.bufnr('^' .. vim.fn.escape(name, '\\^$.*~[]') .. '$')
-    if buf ~= -1 and M.files[buf] then
-      vim.api.nvim_win_set_buf(0, buf)
-      return buf
-    end
-    if buf == -1 then
-      buf = vim.api.nvim_create_buf(true, false)
-      vim.api.nvim_buf_set_name(buf, name)
-    end
+    route({ spec = spec, dir = false, new = false })
+    buf = vim.api.nvim_get_current_buf()
+    return M.files[buf] == spec and buf or nil
   end
   M.files[buf] = spec
   if not read_file(buf) then
@@ -1099,9 +1151,6 @@ function M.open_file(spec, opts)
     group = group, buffer = buf,
     callback = function() M.files[buf] = nil end,
   })
-  if not opts.buf then
-    vim.api.nvim_win_set_buf(0, buf)
-  end
   return buf
 end
 
