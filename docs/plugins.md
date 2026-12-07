@@ -47,10 +47,18 @@ return {
 
 バッファごとにすること（キー、プレビューなど）は能力にしない。`FileType goda_filer` の autocmd か ftplugin で、公開の関数を使う。
 
-- `require('goda_filer').open(path)`: path をファイラで開く（今のウィンドウに）
+- `require('goda_filer').open(spec, opts)`: spec（ローカルのパスか `remote:path`）をファイラで開く（今のウィンドウに）。`opts.new` で新しいバッファに、`opts.buf` でそのバッファに読む
+- `require('goda_filer').open_file(spec, opts)`: ローカルのパスの無いファイル（rclone のリモート）を開く。`:edit` で読み直し、`:write` で書き戻す。`opts.buf` でそのバッファに読む
 - `require('goda_filer').entry([buf, lnum])`: その行の項目（`{spec, name, dir, local_path}`）。保存前の新しい行なら nil
 
-netrw の代わりにディレクトリのバッファ（`:edit .`）を開く「既定のエクスプローラ」も、`open()` を使うだけの普通の Vim プラグインとして作る（goda-filer には入れない）。
+Vim からは `goda_filer#open()` と `goda_filer#open_file()` で同じものを呼べる。
+
+goda-filer はユーザーコマンドを持たず、次の2つも同梱しない。どちらも `open()` と `open_file()` を使う普通の設定やプラグインとして作る。
+
+- ディレクトリのバッファ（`:edit .`）を netrw の代わりに開く「既定のファイラ」
+- `:edit goda-filer://spec` や `:edit goda-filer-file://spec` のような URL 風の名前で開くこと（自分の `BufReadCmd` から `opts.buf` を付けて呼ぶ）
+
+ファイラが自分で作ったバッファは、その名前でなくても `:edit` で読み直せる（バッファごとの `BufReadCmd` を持つ）。
 
 ## しくみ
 
