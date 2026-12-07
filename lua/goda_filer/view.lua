@@ -18,6 +18,8 @@ local function hl()
   set('GodaFilerLinkTarget', 'Comment')
   set('GodaFilerExecutable', 'Function')
   set('GodaFilerNew', 'DiffAdd')
+  set('GodaFilerCopy', 'DiffChange')
+  set('GodaFilerMoved', 'DiffText')
   set('GodaFilerGitModified', 'DiagnosticWarn')
   set('GodaFilerGitAdded', 'DiagnosticOk')
   set('GodaFilerGitStaged', 'DiagnosticOk')
@@ -95,9 +97,15 @@ function M.decorate(buf, st)
         priority = 100,
       }
       pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, opts)
+      -- What saving does to it: new, a copy, moved or renamed.
+      local state = p.id and (meta and meta.state or '') or 'new'
       local group
-      if not p.id then
+      if state == 'new' then
         group = 'GodaFilerNew'
+      elseif state == 'copy' then
+        group = 'GodaFilerCopy'
+      elseif state == 'moved' then
+        group = 'GodaFilerMoved'
       elseif meta and meta.type == 'link' then
         group = 'GodaFilerLink'
       elseif meta and meta.exec then

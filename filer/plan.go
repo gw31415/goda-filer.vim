@@ -50,7 +50,24 @@ type Plan struct {
 func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := &Plan{}
+	return s.plan(edits)
+}
+
+// analysis is what the lines of the edits are: each line's kind, the
+// entries deleted.
+type analysis struct {
+	lines   []*pline
+	ident   map[int]*pline
+	deletes []*Node // the top one of each deleted tree
+	gone    map[int]*Node
+	bufs    []int
+}
+
+// analyze reads the edits against s.nodes. shown adds IDs that may be
+// moved though no edit showed them; retype adds entries that a new line at
+// their place is (a line typed again).
+func (s *Session) analyze(edits []Edit, shownToo map[int]bool, retype map[int]*Node) (*analysis, error) {
+	a := &analysis{}
 	views := map[int]*View{}
 	visible := map[int]map[int]bool{} // buf -> IDs of its base
 	for _, e := range edits {
@@ -66,7 +83,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		for _, id := range e.Visible {
 			visible[e.Buf][id] = true
 		}
-		p.Bufs = append(p.Bufs, e.Buf)
+		a.bufs = append(a.bufs, e.Buf)
 		pls, err := s.parseBuffer(v, e.Lines)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %v", v.Spec, err)
@@ -82,7 +99,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			}
 			pl.final = backend.Join(parent, pl.name)
 		}
-		p.lines = append(p.lines, pls...)
+		a.lines = append(a.lines, pls...)
 	}
 
 	shown := map[int]bool{}
@@ -91,7 +108,11 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			shown[id] = true
 		}
 	}
-	ident := s.identities(p.lines, shown)
+	for id := range shownToo {
+		shown[id] = true
+	}
+	ident := s.identities(a.lines, shown)
+	a.ident = ident
 	real := func(pl *pline) bool {
 		if pl.id == 0 {
 			return false
@@ -99,7 +120,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		i := ident[pl.id]
 		return i != nil && i.view.Key == pl.view.Key && i.final == pl.final
 	}
-	for _, pl := range p.lines {
+	for _, pl := range a.lines {
 		switch {
 		case pl.id == 0:
 			pl.kind = kNew
@@ -127,35 +148,47 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			}
 		}
 	}
+	a.gone = gone
 	// A new line, or a copy with nothing under it, that names such an entry
 	// (the same place, a directory or not alike) is that entry: a line typed
 	// again, not a delete and a create.
-	for _, pl := range p.lines {
+	for _, pl := range a.lines {
 		if pl.kind != kNew && pl.kind != kCopy {
 			continue
 		}
-		if pl.kind == kCopy && hasChild(p.lines, pl) {
+		if pl.kind == kCopy && hasChild(a.lines, pl) {
 			continue
 		}
+		match := func(id int, n *Node) bool {
+			return n.Key == pl.view.Key && n.Path == pl.final && n.isDir() == pl.dir
+		}
 		for id, n := range gone {
-			if n.Key == pl.view.Key && n.Path == pl.final && n.isDir() == pl.dir {
+			if match(id, n) {
 				pl.id, pl.kind = id, kStay
 				ident[id] = pl
 				delete(gone, id)
 				break
 			}
 		}
+		if pl.kind != kStay {
+			for id, n := range retype {
+				if ident[id] == nil && match(id, n) {
+					pl.id, pl.kind = id, kStay
+					ident[id] = pl
+					break
+				}
+			}
+		}
 	}
 
-	if err := s.checkViews(p.lines, visible); err != nil {
+	if err := s.checkViews(a.lines, visible); err != nil {
 		return nil, err
 	}
-	if err := s.checkFinals(p.lines); err != nil {
+	if err := s.checkFinals(a.lines); err != nil {
 		return nil, err
 	}
 
 	// Deletes: only the top one of a deleted tree.
-	var deletes []*Node
 	for _, n := range gone {
 		top := true
 		for _, m := range gone {
@@ -165,19 +198,28 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			}
 		}
 		if top {
-			deletes = append(deletes, n)
+			a.deletes = append(a.deletes, n)
 		}
 	}
-	sort.Slice(deletes, func(i, j int) bool {
-		if deletes[i].Key != deletes[j].Key {
-			return deletes[i].Key < deletes[j].Key
+	sort.Slice(a.deletes, func(i, j int) bool {
+		if a.deletes[i].Key != a.deletes[j].Key {
+			return a.deletes[i].Key < a.deletes[j].Key
 		}
-		return deletes[i].Path < deletes[j].Path
+		return a.deletes[i].Path < a.deletes[j].Path
 	})
 
-	if err := s.checkInside(p.lines); err != nil {
+	if err := s.checkInside(a.lines); err != nil {
 		return nil, err
 	}
+	return a, nil
+}
+
+func (s *Session) plan(edits []Edit) (*Plan, error) {
+	a, err := s.analyze(edits, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	p := &Plan{lines: a.lines, Bufs: a.bufs}
 
 	// The ops, in the order of the lines, then the deletes.
 	counts := map[string]int{}
@@ -212,7 +254,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		counts[op.Kind]++
 		p.Ops = append(p.Ops, op)
 	}
-	for _, n := range deletes {
+	for _, n := range a.deletes {
 		if err := s.writable(n.Key, s.display(n.Key, n.Path)); err != nil {
 			return nil, err
 		}
