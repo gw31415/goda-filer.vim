@@ -83,6 +83,7 @@ type buf struct {
 	visible  []int
 	expanded []int
 	noHidden bool
+	made     map[int]bool
 }
 
 func newSession() *filer.Session {
@@ -105,10 +106,13 @@ func (b *buf) render() {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	b.lines, b.visible, b.expanded = nil, nil, nil
+	b.lines, b.visible, b.expanded, b.made = nil, nil, nil, map[int]bool{}
 	for _, l := range ls {
 		b.lines = append(b.lines, l.Text)
 		b.visible = append(b.visible, l.ID)
+		if l.Made {
+			b.made[l.ID] = true
+		}
 		if l.Expanded {
 			b.expanded = append(b.expanded, l.ID)
 		}
@@ -120,10 +124,11 @@ func (b *buf) render() {
 type snap struct {
 	lines    []string
 	expanded []int
+	known    []int
 }
 
 func (b *buf) snap() snap {
-	return snap{slices.Clone(b.lines), slices.Clone(b.expanded)}
+	return snap{slices.Clone(b.lines), slices.Clone(b.expanded), slices.Clone(b.visible)}
 }
 
 // undoTo goes back to a state: its base is the disk now, seen with that
@@ -134,6 +139,15 @@ func (b *buf) undoTo(st snap) {
 	b.render()
 	b.expanded = slices.Clone(st.expanded)
 	b.lines = slices.Clone(st.lines)
+	// What the state did not know is not in its base, unless a save made
+	// it (as the editor does).
+	var vis []int
+	for _, id := range b.visible {
+		if slices.Contains(st.known, id) || b.made[id] {
+			vis = append(vis, id)
+		}
+	}
+	b.visible = vis
 }
 
 var idRe = regexp.MustCompile(`/\d+ `)
@@ -617,4 +631,45 @@ func TestExpandGone(t *testing.T) {
 	if _, err := s.Expand(ctx, 1, id, 1, filer.State{}); err == nil {
 		t.Fatal("expanded a deleted directory")
 	}
+}
+
+func TestUndoKeepsWhatCameFromOutside(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a")
+	s := trashSession(t)
+	b := open(t, s, 1, dir)
+	old := b.snap()
+	b.set(0, b.id("a")+"c")
+	b.add("new")
+	save(t, s, b)
+	// Made by something else after the save.
+	tree(t, dir, "outside", "outdir/x")
+	b.undoTo(old)
+	eq(t, plan(t, s, b), []string{"move c>a", "trash new>"})
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"a", "outdir/", "outdir/x", "outside"})
+}
+
+func TestMadeBySave(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "f")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	b.add("n/")
+	b.add("p/q/r")
+	b.add(b.id("f") + "g")
+	save(t, s, b)
+	tree(t, dir, "o")
+	ls, err := s.Render(ctx, 1, filer.State{Hidden: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var made []string
+	for _, l := range ls {
+		if l.Made {
+			made = append(made, l.Name)
+		}
+	}
+	slices.Sort(made)
+	eq(t, made, []string{"g", "n", "p"})
 }

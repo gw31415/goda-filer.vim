@@ -42,6 +42,11 @@ type Node struct {
 	Gone     bool
 	GoneRoot int
 	Trash    string
+
+	// Made: made by a save of the filer (created or copied), not found on
+	// the disk. An undo state that did not show it may delete it; one
+	// that did not show an entry found later must not.
+	Made bool
 }
 
 func (n *Node) isDir() bool { return n.Type == backend.Dir || n.LinkDir }
@@ -88,6 +93,7 @@ type Session struct {
 	nodes    map[int]*Node
 	byPath   map[string]int // key + "\x00" + path, of the nodes not gone
 	gonePath map[string]int // the same, of the gone nodes (the last one)
+	made     map[string]bool // paths a save made that no node has yet
 	nextID   int
 	views    map[int]*View
 	plans    map[int]*Plan
@@ -102,6 +108,7 @@ func NewSession(opts Options) *Session {
 		nodes:    map[int]*Node{},
 		byPath:   map[string]int{},
 		gonePath: map[string]int{},
+		made:     map[string]bool{},
 		nextID:   1,
 		views:    map[int]*View{},
 		plans:    map[int]*Plan{},
@@ -118,11 +125,21 @@ func (s *Session) node(key, p string, t backend.Type, linkDir bool) *Node {
 		n.Type, n.LinkDir = t, linkDir
 		return n
 	}
-	n := &Node{ID: s.nextID, Key: key, Path: p, Type: t, LinkDir: linkDir}
+	n := &Node{ID: s.nextID, Key: key, Path: p, Type: t, LinkDir: linkDir, Made: s.made[pathKey(key, p)]}
+	delete(s.made, pathKey(key, p))
 	s.nextID++
 	s.nodes[n.ID] = n
 	s.byPath[pathKey(key, p)] = n.ID
 	return n
+}
+
+// madeAt records that a save made (key, p).
+func (s *Session) madeAt(key, p string) {
+	if n := s.lookup(key, p); n != nil {
+		n.Made = true
+		return
+	}
+	s.made[pathKey(key, p)] = true
 }
 
 func (s *Session) lookup(key, p string) *Node {
@@ -297,6 +314,7 @@ type Line struct {
 	LinkDir  bool         `json:"linkdir,omitempty"`
 	Target   string       `json:"target,omitempty"`
 	Expanded bool         `json:"expanded,omitempty"`
+	Made     bool         `json:"made,omitempty"`
 	Exec     bool         `json:"exec,omitempty"`
 	Mark     backend.Mark `json:"mark"`
 }
@@ -356,6 +374,7 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 			Text: LineText(depth, n.ID, e.Name, n.isDir()), ID: n.ID, Depth: depth,
 			Name: e.Name, Type: e.Type.String(), LinkDir: e.LinkDir, Target: e.Target,
 			Exec: e.Type == backend.File && e.Mode&0o111 != 0, Mark: marks[e.Name],
+			Made: n.Made,
 		}
 		if e.Type == backend.Symlink {
 			l.Type = "link"

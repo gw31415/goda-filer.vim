@@ -104,7 +104,23 @@ local function current(buf)
       return nil, errmsg(page)
     end
     st.root = page.root
-    s.lines = view.texts(page.lines, st)
+    -- An entry that the state did not show and no save of the filer made
+    -- came from elsewhere later: leave it out of the base, so that :write
+    -- does not delete it (and the lines under it).
+    local lines, skip = {}, nil
+    for _, l in ipairs(page.lines) do
+      if skip and l.depth > skip then
+        goto continue
+      end
+      skip = nil
+      if not s.known[l.id] and not l.made then
+        skip = l.depth
+      else
+        table.insert(lines, l)
+      end
+      ::continue::
+    end
+    s.lines = view.texts(lines, st)
     s.gen = gen
   end
   return s
@@ -126,7 +142,13 @@ end
 -- Keep a snapshot of the state buf is in: exp, hidden and the lines of the
 -- base.
 local function snapshot(buf, exp, hidden, lines)
-  M.bufs[buf].snaps[history.seq(buf)] = { exp = exp, hidden = hidden, gen = gen, lines = lines }
+  local known = {}
+  for _, id in ipairs(history.ids(lines, view.parse)) do
+    known[id] = true
+  end
+  M.bufs[buf].snaps[history.seq(buf)] = {
+    exp = exp, hidden = hidden, gen = gen, lines = lines, known = known,
+  }
 end
 
 local function exp_of(lines)

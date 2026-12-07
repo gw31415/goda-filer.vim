@@ -1,7 +1,9 @@
 -- The undo history of a filer buffer.
 --
 -- Every undo state of a buffer has a base: the entries as the disk has
--- them now, shown with the directories that were open in that state. The
+-- them now, shown with the directories that were open in that state, less
+-- the entries found since that the state did not show (a save of the filer
+-- made none of them, so :write must not delete them). The
 -- text of the state against its base is what :write applies, so an undo of
 -- what was saved, then :write, puts it back as it was.
 --

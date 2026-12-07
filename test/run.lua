@@ -327,6 +327,42 @@ run('leaving a buffer with edits keeps them', function()
   check('saved from the parent', ls(dir), { 'sub/', 'sub/y' })
 end)
 
+run('an undo keeps what came from outside', function()
+  filer._req('set_trash', true)
+  local dir = tmp .. '/u7'
+  write(dir, { 'a' })
+  local buf = filer.open(dir, { kind = 'replace' })
+  set(buf, find(buf, 'a'), (line(buf, find(buf, 'a')):gsub('a$', 'c')))
+  vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'made' })
+  sync(buf)
+  save()
+  write(dir, { 'outside', 'outdir/x' })
+  undo(buf)
+  save()
+  check('undo ops', kinds(asked), { 'move', 'trash' })
+  check('outside kept', ls(dir), { 'a', 'outdir/', 'outdir/x', 'outside' })
+  check('shown', shown(buf), { 'outdir/', 'a', 'outside' })
+  filer._req('set_trash', false)
+end)
+
+run('edits kept while another buffer reads the disk', function()
+  local a, b = tmp .. '/u8a', tmp .. '/u8b'
+  write(a, { 'x' })
+  write(b, { 'y' })
+  local bb = filer.open(b, { kind = 'replace' })
+  set(bb, 1, (line(bb, 1):gsub('y$', 'z')))
+  sync(bb)
+  local ba = filer.open(a, { kind = 'replace' })
+  write(b, { 'outside' })
+  filer.actions.refresh() -- in A
+  save()
+  check('ops', kinds(asked), { 'move' })
+  check('B', ls(b), { 'outside', 'z' })
+  check('A', ls(a), { 'x' })
+  check('B shown', shown(bb), { 'outside', 'z' })
+  local _ = ba
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')
