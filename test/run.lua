@@ -385,6 +385,15 @@ run('an empty directory opens, says so, closes, and takes a line with o', functi
   filer.actions.select()
   check('open: no line under it', shown(buf), tree)
   check('open: a line says it is empty', under(), { ['e/'] = '    (empty)' })
+  local function icon(name)
+    local l = find(buf, name) - 1
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, { l, 0 }, { l, -1 }, { details = true })) do
+      if m[4].virt_text_pos == 'inline' then
+        return m[4].virt_text[1][1]
+      end
+    end
+  end
+  check('open: the icon is open (e.open)', icon('e/'), '▾ ')
   check('not modified', changed(buf), false)
   at('h/')
   filer.actions.toggle()
@@ -396,6 +405,7 @@ run('an empty directory opens, says so, closes, and takes a line with o', functi
   -- zc on it closes it, not the directory it is in.
   filer.actions.collapse()
   check('collapse closes it', { shown(buf), under() }, { tree, {} })
+  check('closed: the icon is closed', icon('e/'), '▸ ')
   filer.actions.toggle()
   check('toggle opens it', under(), { ['e/'] = '    (empty)' })
   filer.actions.toggle()

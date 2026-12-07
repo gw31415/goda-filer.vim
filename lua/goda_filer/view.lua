@@ -100,7 +100,9 @@ function M.decorate(buf, st)
       local meta = p.id and st.meta[p.id]
       local dir = p.dir or (meta and (meta.type == 'dir' or meta.linkdir))
       local next = lines[i + 1]
-      local open = dir and next and vim.trim(next) ~= '' and M.parse(next).indent > p.indent
+      -- Open: lines under it, or open and read empty (st.base.empty).
+      local open = dir and (next and vim.trim(next) ~= '' and M.parse(next).indent > p.indent
+        or p.id and st.base and st.base.empty and st.base.empty[p.id])
       local name = labeled and meta and meta.name or p.name
       local ic, ichl = icon(icons, {
         name = name, dir = dir and true or false, open = open and true or false,
