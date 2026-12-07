@@ -1,39 +1,67 @@
 // Package git is the built-in plugin "git" of goda-filer.vim, with the
 // capability Marker: the entries of a local directory in a Git work tree
-// are marked with their status (git status --porcelain).
+// are marked with their status (git status --porcelain). It runs git, which
+// can take a while on a busy machine, so it is a late marker
+// (plugins.Late): a listing does not wait long for it.
 package git
 
 import (
 	"bytes"
 	"context"
 	"os/exec"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // New returns the marker: list it in godafiler.Options.Markers.
-func New() plugins.Marker { return plugins.MarkerFunc(marks) }
+func New() plugins.Marker { return &marker{} }
 
-func marks(ctx context.Context, b backend.Backend, dir string, names []string) (map[string]plugins.Mark, error) {
+type marker struct {
+	tops sync.Map // dir -> the top of its work tree
+}
+
+func (*marker) Late() bool { return true }
+
+func (m *marker) Marks(ctx context.Context, b backend.Backend, dir string, names []string) (map[string]plugins.Mark, error) {
 	full, ok := plugins.LocalPath(b, dir)
 	if !ok {
 		return nil, nil
 	}
-	return gitDecorate(ctx, full, names)
-}
-
-// gitDecorate marks the entries of dir with their Git status (git status
-// --porcelain). A directory gets the mark of the first changed entry in it.
-// Outside a work tree, or without git, there are no marks.
-func gitDecorate(ctx context.Context, dir string, names []string) (map[string]plugins.Mark, error) {
-	top, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
-	if err != nil {
+	root, ok := m.top(ctx, full)
+	if !ok {
 		return nil, nil
 	}
-	root := strings.TrimSpace(string(top))
+	return gitDecorate(ctx, root, full, names)
+}
+
+// top is the top of the work tree of dir, remembered (one git less for
+// each listing) while it still holds .git.
+func (m *marker) top(ctx context.Context, dir string) (string, bool) {
+	if v, ok := m.tops.Load(dir); ok {
+		root := v.(string)
+		if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
+			return root, true
+		}
+		m.tops.Delete(dir)
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return "", false
+	}
+	root := strings.TrimSpace(string(out))
+	m.tops.Store(dir, root)
+	return root, true
+}
+
+// gitDecorate marks the entries of dir, in the work tree of root, with
+// their Git status (git status --porcelain). A directory gets the mark of
+// the first changed entry in it. Without git, there are no marks.
+func gitDecorate(ctx context.Context, root, dir string, names []string) (map[string]plugins.Mark, error) {
 	out, err := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain=v1", "-z",
 		"--untracked-files=all", "--", ".").Output()
 	if err != nil {

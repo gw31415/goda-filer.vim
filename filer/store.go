@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/plugins"
@@ -82,6 +83,25 @@ type Options struct {
 	Markers []plugins.Marker
 	// Reporters are told the problems that keep the edits from being saved.
 	Reporters []plugins.Reporter
+	// MarksLater is told the marks that a late marker (plugins.Late) gave
+	// after the listing it was asked for: the marks of the entries of one
+	// directory, the other markers' with them, by entry. Without it, a
+	// listing waits for every marker.
+	MarksLater func([]MarkUpdate)
+	// LateWait is how long a listing waits for the late markers before it
+	// shows their last marks (DefaultLateWait when 0).
+	LateWait time.Duration
+}
+
+// DefaultLateWait is how long a listing waits for a late marker by default:
+// on a machine that is not busy, git answers well within it.
+const DefaultLateWait = 50 * time.Millisecond
+
+// MarkUpdate is the mark of an entry (none: Text and Group empty), given
+// after its listing.
+type MarkUpdate struct {
+	ID   int          `json:"id"`
+	Mark plugins.Mark `json:"mark"`
 }
 
 var domainRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
@@ -122,6 +142,25 @@ type Session struct {
 	nextPlan int
 	found    map[int]found  // buf -> the problems only a plan finds
 	told     map[int]string // buf -> name: told the reporters, with problems
+	// The marks of each marker (by its index) for each directory listed
+	// (pathKey): the last it gave, and those shown.
+	markCache map[string][]map[string]plugins.Mark
+	markShown map[string][]map[string]plugins.Mark
+	late      map[lateKey]*lateRun // the late markers at work
+}
+
+type lateKey struct {
+	marker int
+	dir    string // pathKey
+}
+
+// lateRun is a late marker at work on a directory. done is closed once
+// marks is set; again asks for one more run (the directory was listed
+// again meanwhile).
+type lateRun struct {
+	done  chan struct{}
+	marks map[string]plugins.Mark
+	again bool
 }
 
 // found are the problems only a plan finds (something not shown is
@@ -146,6 +185,10 @@ func NewSession(opts Options) *Session {
 		found:    map[int]found{},
 		told:     map[int]string{},
 		nextPlan: 1,
+
+		markCache: map[string][]map[string]plugins.Mark{},
+		markShown: map[string][]map[string]plugins.Mark{},
+		late:      map[lateKey]*lateRun{},
 	}
 	var users []any
 	for _, t := range opts.Trashes {
@@ -359,22 +402,88 @@ func sortEntries(es []backend.Entry) {
 	})
 }
 
-// marks asks every Marker plugin for the marks of the entries es of dir;
-// for an entry two mark, the first in order wins.
-func (s *Session) marks(ctx context.Context, b backend.Backend, dir string, es []backend.Entry) map[string]plugins.Mark {
-	var names []string
-	var out map[string]plugins.Mark
-	for _, mk := range s.opts.Markers {
-		if names == nil {
-			names = make([]string, len(es))
-			for i, e := range es {
-				names[i] = e.Name
-			}
+// marks asks every Marker plugin for the marks of the entries es of dir
+// (of the backend of key); for an entry two mark, the first in order wins.
+// A late marker (plugins.Late) is waited for until deadline: past it, its
+// last marks for dir are used, and MarksLater gets the new ones. Called
+// without s.mu.
+func (s *Session) marks(ctx context.Context, b backend.Backend, key, dir string, es []backend.Entry, deadline time.Time) map[string]plugins.Mark {
+	if len(s.opts.Markers) == 0 {
+		return nil
+	}
+	names := make([]string, len(es))
+	for i, e := range es {
+		names[i] = e.Name
+	}
+	dk := pathKey(key, dir)
+	slots := make([]map[string]plugins.Mark, len(s.opts.Markers))
+	runs := map[int]*lateRun{}
+	for i, mk := range s.opts.Markers {
+		if l, ok := mk.(plugins.Late); ok && l.Late() && s.opts.MarksLater != nil {
+			runs[i] = s.startLate(i, mk, b, key, dir, names)
 		}
-		ms, err := mk.Marks(ctx, b, dir, names)
-		if err != nil {
+	}
+	for i, mk := range s.opts.Markers {
+		if runs[i] != nil {
 			continue
 		}
+		if ms, err := mk.Marks(ctx, b, dir, names); err == nil {
+			slots[i] = ms
+		}
+	}
+	var timer <-chan time.Time
+	expired := false
+	for i, r := range runs {
+		select {
+		case <-r.done:
+			slots[i] = r.marks
+			continue
+		default:
+		}
+		if !expired {
+			if timer == nil {
+				timer = time.After(time.Until(deadline))
+			}
+			select {
+			case <-r.done:
+				slots[i] = r.marks
+				continue
+			case <-timer:
+				expired = true
+			case <-ctx.Done():
+				expired = true
+			}
+		}
+		s.mu.Lock()
+		if c := s.markCache[dk]; c != nil {
+			slots[i] = c[i]
+		}
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	c := s.slots(s.markCache, dk)
+	shown := s.slots(s.markShown, dk)
+	for i := range slots {
+		if runs[i] == nil {
+			c[i] = slots[i]
+		}
+		shown[i] = slots[i]
+	}
+	s.mu.Unlock()
+	return mergeMarks(slots)
+}
+
+func (s *Session) slots(m map[string][]map[string]plugins.Mark, dk string) []map[string]plugins.Mark {
+	if m[dk] == nil {
+		m[dk] = make([]map[string]plugins.Mark, len(s.opts.Markers))
+	}
+	return m[dk]
+}
+
+// mergeMarks: for an entry two mark, the first wins.
+func mergeMarks(slots []map[string]plugins.Mark) map[string]plugins.Mark {
+	var out map[string]plugins.Mark
+	for _, ms := range slots {
 		for name, m := range ms {
 			if _, ok := out[name]; !ok {
 				if out == nil {
@@ -387,16 +496,87 @@ func (s *Session) marks(ctx context.Context, b backend.Backend, dir string, es [
 	return out
 }
 
+// lateTimeout bounds a late marker that does not answer.
+const lateTimeout = 30 * time.Second
+
+// startLate starts the late marker i on dir, or asks the one at work on it
+// for one more run (what it is listing may be older than this listing).
+func (s *Session) startLate(i int, mk plugins.Marker, b backend.Backend, key, dir string, names []string) *lateRun {
+	k := lateKey{i, pathKey(key, dir)}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.late[k]; r != nil {
+		r.again = true
+		return r
+	}
+	r := &lateRun{done: make(chan struct{})}
+	s.late[k] = r
+	go s.runLate(k, r, mk, b, key, dir, names)
+	return r
+}
+
+func (s *Session) runLate(k lateKey, r *lateRun, mk plugins.Marker, b backend.Backend, key, dir string, names []string) {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), lateTimeout)
+		ms, err := mk.Marks(ctx, b, dir, names)
+		cancel()
+		if err != nil {
+			ms = nil
+		}
+		s.mu.Lock()
+		r.marks = ms
+		close(r.done)
+		s.slots(s.markCache, k.dir)[k.marker] = ms
+		var updates []MarkUpdate
+		shown := s.markShown[k.dir]
+		if shown != nil && !sameMarks(shown[k.marker], ms) {
+			shown[k.marker] = ms
+			merged := mergeMarks(s.markCache[k.dir])
+			for _, name := range names {
+				if id, ok := s.byPath[pathKey(key, backend.Join(dir, name))]; ok {
+					updates = append(updates, MarkUpdate{ID: id, Mark: merged[name]})
+				}
+			}
+		}
+		again := r.again
+		if again {
+			r = &lateRun{done: make(chan struct{})}
+			s.late[k] = r
+		} else {
+			delete(s.late, k)
+		}
+		s.mu.Unlock()
+		if len(updates) > 0 {
+			s.opts.MarksLater(updates)
+		}
+		if !again {
+			return
+		}
+	}
+}
+
+func sameMarks(a, b map[string]plugins.Mark) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
+}
+
 // render lists dir (a node) at depth, and the expanded directories in it.
 // Called with s.mu held; it unlocks around the backend calls.
-func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out *[]Line) error {
+func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out *[]Line, deadline time.Time) error {
 	b := s.backends[dir.Key]
 	key, p := dir.Key, dir.Path
 	s.mu.Unlock()
 	es, err := b.List(ctx, p)
 	var marks map[string]plugins.Mark
 	if err == nil {
-		marks = s.marks(ctx, b, p, es)
+		marks = s.marks(ctx, b, key, p, es, deadline)
 	}
 	s.mu.Lock()
 	if err != nil {
@@ -429,7 +609,7 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		l.Expanded = open
 		*out = append(*out, l)
 		if open {
-			if err := s.render(ctx, v, n, depth+1, out); err != nil {
+			if err := s.render(ctx, v, n, depth+1, out, deadline); err != nil {
 				// A directory that cannot be read is shown closed.
 				delete(v.Expanded, n.ID)
 				(*out)[len(*out)-1].Expanded = false
@@ -437,6 +617,16 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		}
 	}
 	return nil
+}
+
+// lateDeadline: until when a listing that starts now waits for the late
+// markers, all its directories together.
+func (s *Session) lateDeadline() time.Time {
+	w := s.opts.LateWait
+	if w == 0 {
+		w = DefaultLateWait
+	}
+	return time.Now().Add(w)
 }
 
 // Render renders the whole view of buf as st says. A directory that cannot
@@ -454,7 +644,7 @@ func (s *Session) Render(ctx context.Context, buf int, st State) ([]Line, error)
 		return nil, fmt.Errorf("%s is gone", v.Spec)
 	}
 	lines := []Line{}
-	if err := s.render(ctx, v, root, 0, &lines); err != nil {
+	if err := s.render(ctx, v, root, 0, &lines, s.lateDeadline()); err != nil {
 		return nil, err
 	}
 	return lines, nil
@@ -479,7 +669,7 @@ func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State) ([]L
 	}
 	v.Expanded[id] = true
 	lines := []Line{}
-	if err := s.render(ctx, v, n, depth, &lines); err != nil {
+	if err := s.render(ctx, v, n, depth, &lines, s.lateDeadline()); err != nil {
 		delete(v.Expanded, id)
 		return nil, err
 	}

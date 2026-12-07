@@ -42,6 +42,15 @@ type Marker interface {
 	Marks(ctx context.Context, b backend.Backend, dir string, names []string) (map[string]Mark, error)
 }
 
+// Late is a Marker that may take a while (it runs a command, say): a
+// listing waits for it only briefly. When it is late, the listing shows the
+// marks it gave last for the directory, and its new marks follow when it
+// answers (Options.MarksLater of the filer). Late says whether it is one.
+type Late interface {
+	Marker
+	Late() bool
+}
+
 // TrashFunc makes a Trash of two functions.
 type TrashFunc struct {
 	TakesFunc func(b backend.Backend, p string) bool

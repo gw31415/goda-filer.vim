@@ -33,3 +33,9 @@ function! goda_filer#internal#goda#request(method, args) abort
   call s:goda()
   return call('goda#request', ['filer', a:method] + a:args)
 endfunction
+
+" The marks that a late marker of the Go side gave after the listing
+" (filer.MarkUpdate: [{id, mark}]), sent with Host.Notify.
+function! goda_filer#internal#goda#marks(updates) abort
+  call luaeval("require('goda_filer')._marks(_A)", a:updates)
+endfunction

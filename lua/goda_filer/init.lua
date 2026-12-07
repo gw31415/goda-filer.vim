@@ -1260,6 +1260,28 @@ function M.open_file(spec, opts)
   return buf
 end
 
+-- The marks of entries that a late marker (git, say) of the Go side gave
+-- after their listing: put them on the lines of those entries.
+function M._marks(updates)
+  local by = {}
+  for _, u in ipairs(updates or {}) do
+    by[u.id] = u.mark
+  end
+  for buf, st in pairs(M.bufs) do
+    local changed = false
+    for id, mark in pairs(by) do
+      local meta = st.meta[id]
+      if meta and not vim.deep_equal(meta.mark, mark) then
+        meta.mark = mark
+        changed = true
+      end
+    end
+    if changed and live(buf) then
+      view.decorate(buf, st)
+    end
+  end
+end
+
 -- Run the action name in the current buffer, when it is a filer buffer
 -- (the <Plug>(goda-filer-...) maps of plugin/goda_filer.vim).
 function M.run(name)

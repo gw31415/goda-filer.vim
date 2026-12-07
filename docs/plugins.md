@@ -30,7 +30,7 @@ func main() {
 
 - `Backends`: バックエンドをドメインの名前ごとに書く。spec の `ドメイン:` より後ろがそのバックエンドに渡る。名前は英小文字で始まり、英小文字・数字・`-`・`_` だけを使う。名前が正しくなければ、どの spec を開いてもそのことがエラーで出る。
 - `Trashes`: ゴミ箱を並べる。名前は要らない。
-- `Markers`: 印を並べる。名前は要らない。
+- `Markers`: 印を並べる。名前は要らない。コマンドを走らせるなど時間のかかる印は `plugins.Late` を実装する（`Late()` が true を返す）。一覧はその印を少し（50ms）しか待たず、間に合わなければ前に付けた印のまま出して、印は答えが来てから付け足す（`git.New()` がそう。忙しいマシンで git を待って開くのが遅くならないように）。
 - `Reporters`: 保存できない編集の一覧（`plugins.Problem`）を、確かめるたびにバッファごとに受け取るものを並べる。言語サーバーに渡すのに使う（[詳しい説明](details.md#lsp-で出す)）。`Report` はエディタの要求の中で呼ばれるので、待たせない。ラベルの補完とホバーのように行のラベルについて知りたいプラグインは `plugins.LabelsUser` を実装すると、起動のときに `plugins.Labels`（行の文字を渡すと候補・意味とラベルの位置を返す）を受け取る（`lsp.Reporter` がそう）。
 
 | 関数 | 場所 | 何をするか |
@@ -38,7 +38,7 @@ func main() {
 | `local.Opener()` | `plugins/local` | ローカルのファイル（絶対パス・`~`・`~/…`） |
 | `rclonefs.Opener()` | `plugins/rclonefs` | rclone のリモート（`remote:path`・`:backend,opt=val:path`）。開けるリモートの種類は `main.go` が import する rclone のバックエンド |
 | `trash.New()` | `plugins/trash` | ローカルのファイルの削除をゴミ箱へ（macOS は `~/.Trash`、ほかは freedesktop.org のゴミ箱） |
-| `git.New()` | `plugins/git` | ローカルの Git の作業ツリーで、名前の後ろに状態（M・A・?・! など）を出す |
+| `git.New()` | `plugins/git` | ローカルの Git の作業ツリーで、名前の後ろに状態（M・A・?・! など）を出す。git を待たない印（`plugins.Late`） |
 | `gitstatus.Opener()`・`gitstatus.Marker()` | `plugins/gitstatus` | Git の変更の一覧を開く。行の文字は状態の2文字（`M.`・`.M`・`??` など）で、書き換えるとステージする・外す・変更を捨てる（[詳しい説明](gitstatus.md)） |
 | `lsp.Reporter(addr)` | `plugins/lsp` | 保存できない編集を、診断だけの言語サーバーで出す（`unix:PATH`・`tcp:HOST:PORT`。[詳しい説明](details.md#lsp-で出す)） |
 

@@ -4,12 +4,15 @@ package main
 
 import (
 	"context"
+	"strings"
+	"time"
 
 	"github.com/Shougo/goda.vim/host"
 	_ "github.com/rclone/rclone/backend/memory"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/godafiler"
+	"github.com/gw31415/goda-filer.vim/plugins"
 	"github.com/gw31415/goda-filer.vim/plugins/local"
 	"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 )
@@ -21,7 +24,27 @@ func main() {
 			"rclone": rclonefs.Opener(),
 			"ro":     readOnly(rclonefs.Opener()),
 		},
+		Markers: []plugins.Marker{lateMarker{}},
 	}))
+}
+
+// lateMarker marks the entries named "late-*" with "L", too late for the
+// listing (a late marker, like git on a busy machine).
+type lateMarker struct{}
+
+func (lateMarker) Late() bool { return true }
+
+func (lateMarker) Marks(ctx context.Context, _ backend.Backend, _ string, names []string) (map[string]plugins.Mark, error) {
+	out := map[string]plugins.Mark{}
+	for _, n := range names {
+		if strings.HasPrefix(n, "late-") {
+			out[n] = plugins.Mark{Text: "L", Group: "GodaFilerGitModified"}
+		}
+	}
+	if len(out) > 0 {
+		time.Sleep(300 * time.Millisecond)
+	}
+	return out, nil
 }
 
 // readOnly opens what o opens, as a backend that cannot be changed.

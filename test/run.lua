@@ -994,6 +994,32 @@ run('problems, shown or not, and the list', function()
   vim.g.goda_filer_diagnostics = nil
 end)
 
+run('the marks of a late marker come after the listing', function()
+  local dir = tmp .. '/late'
+  write(dir, { 'late-a', 'b' })
+  local ns = vim.api.nvim_create_namespace('goda_filer')
+  local function marks(buf)
+    local out = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
+      local vt = m[4].virt_text
+      if vt and m[4].virt_text_pos == 'eol' then
+        out[#out + 1] = m[2] + 1 .. ':' .. vt[1][1]
+      end
+    end
+    return out
+  end
+  local start = vim.uv.hrtime()
+  local buf = filer.open('local:' .. dir)
+  check('not waited for', (vim.uv.hrtime() - start) / 1e6 < 250, true)
+  check('none yet', marks(buf), {})
+  vim.wait(2000, function() return #marks(buf) > 0 end)
+  check('came later', marks(buf), { find(buf, 'late-a') .. ':L' })
+  -- Read again: the last marks at once.
+  vim.cmd('edit')
+  check('kept', marks(buf), { find(buf, 'late-a') .. ':L' })
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

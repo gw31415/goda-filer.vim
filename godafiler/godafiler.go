@@ -5,6 +5,7 @@ package godafiler
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 
 	"github.com/Shougo/goda.vim/sdk"
 
@@ -31,17 +32,35 @@ type Options struct {
 }
 
 type plugin struct {
-	s *filer.Session
+	s    *filer.Session
+	host atomic.Pointer[sdk.Host] // the editor, once it asked something
 }
 
 // Plugin is the plugin "filer".
 func Plugin(opts Options) sdk.Plugin {
-	return &plugin{s: filer.NewSession(filer.Options{
-		Backends:  opts.Backends,
-		Trashes:   opts.Trashes,
-		Markers:   opts.Markers,
-		Reporters: opts.Reporters,
-	})}
+	p := &plugin{}
+	p.s = filer.NewSession(filer.Options{
+		Backends:   opts.Backends,
+		Trashes:    opts.Trashes,
+		Markers:    opts.Markers,
+		Reporters:  opts.Reporters,
+		MarksLater: p.marksLater,
+	})
+	return p
+}
+
+// marksLater sends the editor the marks of a late marker (plugins.Late),
+// which it puts on the lines of those entries.
+func (p *plugin) marksLater(updates []filer.MarkUpdate) {
+	h := p.host.Load()
+	if h == nil {
+		return
+	}
+	v, err := sdk.Generic(updates)
+	if err != nil {
+		return
+	}
+	_ = (*h).Notify(context.Background(), "goda_filer#internal#goda#marks", v)
 }
 
 func (*plugin) Name() string       { return "filer" }
@@ -56,6 +75,9 @@ func (p *plugin) Handlers() map[string]sdk.Handler {
 	for name, h := range hs {
 		// Typed results (with json tags) into the generic form.
 		hs[name] = func(ctx context.Context, host sdk.Host, params []any) (any, error) {
+			if p.host.Load() == nil {
+				p.host.Store(&host)
+			}
 			v, err := h(ctx, host, params)
 			if err != nil || v == nil {
 				return nil, err
