@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -566,7 +567,7 @@ func sameMarks(a, b map[string]plugins.Mark) bool {
 		return false
 	}
 	for k, v := range a {
-		if w, ok := b[k]; !ok || w != v {
+		if w, ok := b[k]; !ok || !reflect.DeepEqual(w, v) {
 			return false
 		}
 	}
@@ -785,6 +786,9 @@ func isNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 type File struct {
 	Text     string `json:"text"`
 	ReadOnly bool   `json:"read_only"`
+	// Path is the path of the file in its backend ("sub/main.go"), for
+	// its filetype.
+	Path string `json:"path"`
 }
 
 // Read reads the file of spec (an entry of a backend without a local path).
@@ -802,7 +806,7 @@ func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 	if _, err := io.Copy(&b, rc); err != nil {
 		return File{}, err
 	}
-	return File{Text: b.String(), ReadOnly: r.B.Info().ReadOnly}, nil
+	return File{Text: b.String(), ReadOnly: r.B.Info().ReadOnly, Path: r.Dir}, nil
 }
 
 // Write writes text to the file of spec, replacing it.

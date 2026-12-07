@@ -1161,7 +1161,7 @@ run('the history of a Git repository: the log, a tree, its changes', function()
     return vim.trim(out)
   end
   git('init', '-q')
-  write(dir, { 'a.txt', 'sub/b.txt' })
+  write(dir, { 'a.txt', 'sub/b.txt', 'Makefile' })
   git('add', '.')
   git('commit', '-qm', 'first')
   vim.fn.writefile({ 'changed' }, dir .. '/a.txt')
@@ -1172,12 +1172,23 @@ run('the history of a Git repository: the log, a tree, its changes', function()
   local today = os.date('%Y-%m-%d')
   check('log', shown(buf), { today .. ' second', today .. ' first' })
   check('log read-only', vim.bo[buf].modifiable, false)
+  -- The date of a commit, the hash and the refs are coloured.
+  local groups = {}
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+    if m[4].hl_group then
+      groups[m[4].hl_group] = true
+    end
+    for _, chunk in ipairs(m[4].virt_text or {}) do
+      groups[chunk[2]] = true
+    end
+  end
+  check('log colours', { groups.GodaFilerGitDate, groups.GodaFilerGitHash, groups.GodaFilerGitRefs }, { true, true, true })
   -- <CR> on a commit: its tree, in the same buffer.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
   filer.actions.select()
   local tree = vim.api.nvim_get_current_buf()
   check('tree name', vim.api.nvim_buf_get_name(tree), 'goda-filer://gittree:' .. dir .. ':' .. head .. ':')
-  check('tree', shown(tree), { 'sub/', 'a.txt' })
+  check('tree', shown(tree), { 'sub/', 'a.txt', 'Makefile' })
   -- The other view: the changes only, the cursor on the same name.
   vim.api.nvim_win_set_cursor(0, { find(tree, 'a.txt'), 0 })
   filer.actions.alternate()
@@ -1193,6 +1204,11 @@ run('the history of a Git repository: the log, a tree, its changes', function()
   check('file', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'changed' })
   check('file name', vim.api.nvim_buf_get_name(0), 'goda-filer-file://gittree:' .. dir .. ':' .. head .. ':a.txt')
   check('file read-only', vim.bo.readonly or not vim.bo.modifiable, true)
+  vim.cmd('bwipeout!')
+  -- Its filetype is of its path in the tree (the spec has the hash before it).
+  vim.api.nvim_win_set_cursor(0, { find(vim.api.nvim_get_current_buf(), 'Makefile'), 0 })
+  filer.actions.select()
+  check('filetype', vim.bo.filetype, 'make')
   vim.cmd('bwipeout!')
   -- The parent of a tree is the log, the cursor on its commit.
   filer.open('gittree:' .. dir .. ':HEAD~1')

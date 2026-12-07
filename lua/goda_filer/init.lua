@@ -1295,7 +1295,9 @@ local function read_file(buf)
   -- A file of a backend that cannot be changed reads as read-only.
   vim.bo[buf].readonly = file.read_only
   vim.bo[buf].modifiable = not file.read_only
-  local ft = vim.filetype.match({ filename = spec, buf = buf })
+  -- The filetype of its path in the backend: the spec is "domain:key"
+  -- before it ("rclone:drive:Makefile" has no name of its own).
+  local ft = vim.filetype.match({ filename = file.path ~= '' and file.path or spec, buf = buf })
   if ft then
     vim.bo[buf].filetype = ft
   end

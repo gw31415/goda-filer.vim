@@ -34,6 +34,19 @@ type Trash interface {
 type Mark struct {
 	Text  string `json:"text"`  // a short text ("M", "?")
 	Group string `json:"group"` // a highlight group
+	// Spans colour parts of the label, in a buffer of a backend.Labeler
+	// (the date of a commit, say).
+	Spans []Span `json:"spans,omitempty"`
+	// NameGroup colours the name shown after the label, in a buffer of a
+	// backend.Labeler ("": as the filer colours it).
+	NameGroup string `json:"name_group,omitempty"`
+}
+
+// Span is a part of a label: its bytes [Col, End), and its highlight group.
+type Span struct {
+	Col   int    `json:"col"`
+	End   int    `json:"end"`
+	Group string `json:"group"`
 }
 
 // Marker gives marks to the entries of dir of b, by name. An error or no

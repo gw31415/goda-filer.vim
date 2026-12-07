@@ -28,7 +28,10 @@ local function hl()
   set('GodaFilerGitConflict', 'DiagnosticError')
   set('GodaFilerGitUntracked', 'DiagnosticHint')
   set('GodaFilerGitIgnored', 'Comment')
-  set('GodaFilerGitRefs', 'Comment')
+  set('GodaFilerGitRefs', 'Special')
+  set('GodaFilerGitDate', 'Comment')
+  set('GodaFilerGitHash', 'Identifier')
+  set('GodaFilerLabelName', 'Normal')
 end
 hl()
 vim.api.nvim_create_autocmd('ColorScheme', { callback = hl })
@@ -120,7 +123,11 @@ function M.decorate(buf, st)
       if labeled then
         if meta then
           table.insert(eol, { ic .. ' ', ichl })
-          table.insert(eol, { name .. (dir and '/' or ''), dir and 'GodaFilerDirectory' or 'Normal' })
+          local ng = meta.mark and meta.mark.name_group
+          if not ng or ng == '' then
+            ng = dir and 'GodaFilerDirectory' or 'GodaFilerLabelName'
+          end
+          table.insert(eol, { name .. (dir and '/' or ''), ng })
         end
       else
         pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, {
@@ -140,7 +147,7 @@ function M.decorate(buf, st)
         group = 'GodaFilerMoved'
       elseif labeled and meta and line:sub(p.col + 1):gsub('%s+$', '') ~= (meta.label or '') then
         group = 'GodaFilerMoved'
-      elseif labeled and meta and meta.mark and meta.mark.group and (meta.mark.text or '') == '' then
+      elseif labeled and meta and meta.mark and (meta.mark.group or '') ~= '' and (meta.mark.text or '') == '' then
         group = meta.mark.group
       elseif meta and meta.type == 'link' then
         group = 'GodaFilerLink'
@@ -151,6 +158,13 @@ function M.decorate(buf, st)
         pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, {
           end_col = #line, hl_group = group, priority = 90,
         })
+      elseif labeled and meta and meta.mark and meta.mark.spans then
+        -- Parts of the label the marker colours (the label as read).
+        for _, s in ipairs(meta.mark.spans) do
+          pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col + s.col, {
+            end_col = math.min(p.col + s['end'], #line), hl_group = s.group, priority = 90,
+          })
+        end
       end
       if meta and meta.mark and meta.mark.text and meta.mark.text ~= '' then
         table.insert(eol, { (#eol > 0 and ' ' or '') .. meta.mark.text, meta.mark.group })

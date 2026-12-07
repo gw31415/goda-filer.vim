@@ -761,9 +761,18 @@ func Marker() plugins.Marker {
 			}
 			marks := map[string]plugins.Mark{}
 			for _, n := range names {
-				if c, ok := h.byName[n]; ok && c.refs != "" {
-					marks[n] = plugins.Mark{Text: "(" + c.refs + ")", Group: "GodaFilerGitRefs"}
+				c, ok := h.byName[n]
+				if !ok {
+					continue
 				}
+				m := plugins.Mark{
+					Spans:     []plugins.Span{{Col: 0, End: len("2006-01-02"), Group: "GodaFilerGitDate"}},
+					NameGroup: "GodaFilerGitHash",
+				}
+				if c.refs != "" {
+					m.Text, m.Group = "("+c.refs+")", "GodaFilerGitRefs"
+				}
+				marks[n] = m
 			}
 			return marks, nil
 		case *Tree:
