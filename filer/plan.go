@@ -64,7 +64,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		// What only a plan finds stays shown while the buffer is as it is.
 		by := map[int][]Problem{}
 		for _, pr := range pe.Problems {
-			if pr.Code == "exists" || pr.Code == "read-only" {
+			if pr.Code == "exists" || pr.Code == "read-only" || pr.Code == "bad-label" {
 				by[pr.Buf] = append(by[pr.Buf], pr)
 			}
 		}
@@ -626,8 +626,8 @@ type BufStates struct {
 // for each line, its state ("new", "copy", "moved" (moved or renamed) or ""
 // (in place, or carried with its directory), "" too on a line with a
 // problem), and the problems that keep the edits from being saved. Plan
-// finds one more kind, "exists", as it asks the backends. It changes
-// nothing.
+// finds more, as it asks the backends ("exists", "read-only",
+// "bad-label"). It changes nothing.
 type Check struct {
 	States   []BufStates `json:"states"`
 	Problems []Problem   `json:"problems"`

@@ -234,12 +234,16 @@ func refused(t *testing.T, s *filer.Session, code string, bufs ...*buf) {
 	if !errors.As(err, &pe) {
 		t.Fatalf("not refused: %v", err)
 	}
-	for _, p := range pe.Problems {
-		if p.Code == code {
-			return
-		}
+	has := func(ps []filer.Problem) bool {
+		return slices.ContainsFunc(ps, func(p filer.Problem) bool { return p.Code == code })
 	}
-	t.Fatalf("refused, but not as %s: %+v", code, pe.Problems)
+	if !has(pe.Problems) {
+		t.Fatalf("refused, but not as %s: %+v", code, pe.Problems)
+	}
+	// It stays shown while the buffers are as they are.
+	if c := s.Check(edits(bufs)); !has(c.Problems) {
+		t.Fatalf("%s is not shown after the save: %+v", code, c.Problems)
+	}
 }
 
 func TestList(t *testing.T) {
