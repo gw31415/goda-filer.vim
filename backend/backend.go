@@ -72,7 +72,7 @@ type Entry struct {
 
 // Info describes a backend.
 type Info struct {
-	Name             string // for the user: "local", "rclone drive:", "git"
+	Name             string // for the user: "local", "rclone drive:", "git status"
 	ReadOnly         bool
 	EmptyDirs        bool // can hold an empty directory
 	CaseInsensitive  bool
