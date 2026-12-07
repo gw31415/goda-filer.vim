@@ -3,12 +3,9 @@
 -- (syntax/goda_filer.vim).
 local M = {}
 
-local ns = vim.api.nvim_create_namespace('goda_filer')
-local config = { icons = true }
+local config = require('goda_filer.config')
 
-function M.setup(c)
-  config = c
-end
+local ns = vim.api.nvim_create_namespace('goda_filer')
 
 local function hl()
   local set = function(name, link)
@@ -56,7 +53,7 @@ function M.parse(line)
 end
 
 local function icon(name, dir, open)
-  if config.icons then
+  if config.get('icons') then
     local ok, mi = pcall(require, 'mini.icons')
     if ok and _G.MiniIcons then
       local i, h = mi.get(dir and 'directory' or 'file', name)

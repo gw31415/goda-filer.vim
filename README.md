@@ -106,15 +106,18 @@ undo は編集だけのもの。oil.nvim と同じく、undo は保存をまた�
 
 ## 設定
 
-```lua
-require('goda_filer').setup({
-  hidden = false,            -- 隠しファイルを最初から見せる
-  trash = true,              -- 削除はゴミ箱へ（ローカル）
-  auto_confirm_simple = true,
-  default_explorer = false,  -- :edit . などのディレクトリをファイラで開く
-  icons = true,              -- mini.icons か nvim-web-devicons があれば使う
-})
+`setup()` は無い。何もしなくても既定の設定で動き、遅延読み込みもできる。
+変えたいものだけ `g:` 変数で決める。`g:goda_filer_default_explorer` 以外は使うときに読むので、いつ変えてもよい。
+
+```vim
+let g:goda_filer_hidden = 0               " 隠しファイルを最初から見せる
+let g:goda_filer_trash = 1                " 削除はゴミ箱へ（ローカル）
+let g:goda_filer_auto_confirm_simple = 1  " 小さなローカルの変更は確認しない
+let g:goda_filer_icons = 1                " mini.icons か nvim-web-devicons があれば使う
+let g:goda_filer_default_explorer = 0     " :edit . などのディレクトリをファイラで開く
 ```
+
+値はどれも既定のもの。`g:goda_filer_default_explorer` はプラグインを読む前に決める（netrw の代わりになるため、`plugin/goda_filer.vim` が読むときに見る）。
 
 ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor` だけをウィンドウに設定する。`cursorline` や `wrap` などの見た目は `ftplugin/goda_filer.lua` などで自分で決める。
 

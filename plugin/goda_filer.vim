@@ -23,3 +23,24 @@ augroup goda_filer
   autocmd BufReadCmd goda-filer-file://* lua require('goda_filer')._read_file(tonumber(vim.fn.expand('<abuf>')))
   autocmd BufWriteCmd goda-filer-file://* lua require('goda_filer')._write_file(tonumber(vim.fn.expand('<abuf>')))
 augroup END
+
+" g:goda_filer_default_explorer: open a directory buffer (":edit .",
+" "nvim dir") in the filer, in place of netrw. Set it before this file is
+" sourced. The other options are read when used (lua/goda_filer/config.lua).
+if get(g:, 'goda_filer_default_explorer', 0)
+  let g:loaded_netrw = 1
+  let g:loaded_netrwPlugin = 1
+  augroup goda_filer_explorer
+    autocmd!
+    autocmd BufEnter * if isdirectory(expand('<afile>')) && &buftype ==# ''
+          \ | execute 'lua require(''goda_filer'')._hijack(' . expand('<abuf>') . ')'
+          \ | endif
+    autocmd VimEnter * ++once if isdirectory(expand('%')) && &buftype ==# ''
+          \ | execute 'lua require(''goda_filer'')._hijack(' . bufnr() . ')'
+          \ | endif
+  augroup END
+  " Sourced late (lazy loading): the current buffer was entered before.
+  if v:vim_did_enter && isdirectory(expand('%')) && &buftype ==# ''
+    lua require('goda_filer')._hijack(vim.api.nvim_get_current_buf())
+  endif
+endif

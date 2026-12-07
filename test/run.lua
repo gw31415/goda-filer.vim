@@ -10,7 +10,9 @@ vim.o.hidden = true
 
 local filer = require('goda_filer')
 local confirm = require('goda_filer.confirm')
-filer.setup({ auto_confirm_simple = false, trash = false, icons = false })
+vim.g.goda_filer_auto_confirm_simple = false
+vim.g.goda_filer_trash = 0
+vim.g.goda_filer_icons = false
 
 local asked, reported
 confirm.ask = function(plan, cb)
@@ -262,6 +264,18 @@ run('the maps are Vim maps', function()
   vim.cmd('enew')
   vim.cmd('execute "normal \\<Plug>(goda-filer-select)"')
   check('no error', vim.api.nvim_buf_get_name(0), '')
+end)
+
+run('a directory buffer opens in the filer', function()
+  local dir = tmp .. '/x1'
+  write(dir, { 'f' })
+  vim.g.goda_filer_default_explorer = 1
+  vim.g.loaded_goda_filer = nil
+  vim.cmd('runtime plugin/goda_filer.vim')
+  vim.cmd('edit ' .. vim.fn.fnameescape(dir))
+  vim.wait(1000, function() return vim.bo.filetype == 'goda_filer' end)
+  check('filer', vim.api.nvim_buf_get_name(0), 'goda-filer://' .. dir)
+  check('shown', shown(0), { 'f' })
 end)
 
 run('a save cannot be undone', function()

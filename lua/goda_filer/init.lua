@@ -9,33 +9,21 @@
 -- this side shows and edits.
 local view = require('goda_filer.view')
 local confirm = require('goda_filer.confirm')
+local config = require('goda_filer.config')
 
 local M = {}
 
-local defaults = {
-  -- Show dot files at first (<Plug>(goda-filer-toggle-hidden) flips it).
-  hidden = false,
-  -- Delete to the trash when the backend has one (local files).
-  trash = true,
-  -- Apply small local changes without asking: up to 5 creates, 1 move
-  -- and 1 copy, and no delete.
-  auto_confirm_simple = true,
-  -- Open a directory buffer (":edit .", nvim dir) in the filer.
-  default_explorer = false,
-  -- Icons from mini.icons or nvim-web-devicons when either is there.
-  icons = true,
-}
-
-M.config = vim.deepcopy(defaults)
-
-local trash_sent = false
+-- The trash option the binary was last told, nil before the first request.
+local trash_sent = nil
 
 local function req(method, ...)
   local call = vim.fn['goda_filer#internal#goda#request']
-  if not trash_sent then
-    -- The first request starts the binary: tell it the options first.
-    trash_sent = true
-    pcall(call, 'set_trash', { M.config.trash })
+  -- The first request starts the binary: tell it the option first, and
+  -- again when g:goda_filer_trash changed.
+  local trash = config.get('trash')
+  if trash ~= trash_sent then
+    trash_sent = trash
+    pcall(call, 'set_trash', { trash })
   end
   return call(method, { ... })
 end
@@ -216,7 +204,7 @@ local function load(buf, spec)
   buf = buf or vim.api.nvim_create_buf(true, false)
   local st = { meta = {} }
   M.bufs[buf] = st
-  local ok, page = pcall(req, 'open', buf, spec, { hidden = M.config.hidden, expanded = {} })
+  local ok, page = pcall(req, 'open', buf, spec, { hidden = config.get('hidden'), expanded = {} })
   if not ok then
     M.bufs[buf] = nil
     if new then
@@ -230,7 +218,7 @@ local function load(buf, spec)
   setup_buffer(buf)
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
-  set_base(buf, {}, M.config.hidden, texts)
+  set_base(buf, {}, config.get('hidden'), texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
   return buf
@@ -664,7 +652,7 @@ function M.save()
       confirm.report(res)
     end
   end
-  if M.config.auto_confirm_simple and plan.simple then
+  if config.get('auto_confirm_simple') and plan.simple then
     return apply()
   end
   -- After the write command: a window entered inside BufWriteCmd does not
@@ -719,7 +707,9 @@ function M._write_file(buf)
   vim.bo[buf].modified = false
 end
 
-local function hijack(buf)
+-- Open the directory buffer buf in the filer, in its window (for
+-- g:goda_filer_default_explorer, see plugin/goda_filer.vim).
+function M._hijack(buf)
   local name = vim.api.nvim_buf_get_name(buf)
   if name == '' or vim.bo[buf].buftype ~= '' or vim.fn.isdirectory(name) == 0 then
     return
@@ -746,25 +736,6 @@ end
 function M.run(name)
   if is_filer(vim.api.nvim_get_current_buf()) then
     M.actions[name]()
-  end
-end
-
-function M.setup(opts)
-  M.config = vim.tbl_deep_extend('force', vim.deepcopy(defaults), opts or {})
-  view.setup(M.config)
-  if trash_sent then
-    pcall(req, 'set_trash', M.config.trash)
-  end
-  if M.config.default_explorer then
-    vim.g.loaded_netrw = 1
-    vim.g.loaded_netrwPlugin = 1
-    local group = vim.api.nvim_create_augroup('goda_filer_explorer', { clear = true })
-    vim.api.nvim_create_autocmd('BufEnter', {
-      group = group,
-      callback = function(a) hijack(a.buf) end,
-    })
-    -- A directory given on the command line was entered before this.
-    hijack(vim.api.nvim_get_current_buf())
   end
 end
 
