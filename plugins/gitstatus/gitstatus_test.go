@@ -341,6 +341,19 @@ func TestStageUnstageDiscard(t *testing.T) {
 	if !slices.Contains(status(t, dir), "?? new.txt") {
 		t.Fatal(status(t, dir))
 	}
+	// ...and back: stage it, then ?? unstages it, as the list shows it.
+	b.relabel("new.txt", "A.")
+	save(t, s, b)
+	b.relabel("new.txt", "??")
+	if p := save(t, s, b); !p.Simple || p.Ops[0].Note != "unstage" {
+		t.Fatalf("plan %+v", p)
+	}
+	if !slices.Contains(status(t, dir), "?? new.txt") {
+		t.Fatal(status(t, dir))
+	}
+	if l := b.lines[b.at("new.txt")]; !strings.HasSuffix(l, " ??") {
+		t.Fatalf("new.txt shown as %q", l)
+	}
 
 	// A partly staged file: MM to M. stages the rest (simple).
 	b.relabel("sub/c.txt", "M.")

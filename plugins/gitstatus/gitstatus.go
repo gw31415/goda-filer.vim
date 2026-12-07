@@ -423,6 +423,11 @@ func letters(it item, old, new string) (change, error) {
 		c.add = true
 	case ox == '.' && letter(nx):
 		c.add = true
+	case ox == 'A' && oy != 'D' && nx == '?' && ny == '?':
+		// A new file unstaged is untracked again: ?? says so, as the list
+		// will show it (.. and .M say the same).
+		c.unstage = true
+		return c, nil
 	case letter(ox) && nx == ox && oy != '.' && ny == '.':
 		// Partly staged (MM → M.): staging it gives the same letters as
 		// discarding the work tree, and staging is what can be undone.
