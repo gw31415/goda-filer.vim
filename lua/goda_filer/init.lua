@@ -227,30 +227,32 @@ local function name_of(spec, n)
   return 'goda-filer://' .. spec .. (n > 1 and (' (' .. n .. ')') or '')
 end
 
-local function normalize(spec)
-  if spec == nil or spec == '' then
-    spec = vim.fn.getcwd()
+-- spec written the one way ("local:~/src" -> "local:/home/me/src"), or nil
+-- after an error. A spec always names its backend ("backend:path").
+local function resolve(spec)
+  local ok, out = pcall(req, 'resolve', spec or '')
+  if not ok then
+    notify(errmsg(out), vim.log.levels.ERROR)
+    return nil
   end
-  if not spec:find(':', 1, true) or vim.fn.isdirectory(spec) == 1 then
-    spec = vim.fn.fnamemodify(vim.fn.expand(spec), ':p')
-    if #spec > 1 then
-      spec = spec:gsub('/$', '')
-    end
-  end
-  return spec
+  return out
 end
 
--- Open the directory spec ("" for the current directory) in the current
+-- Open the directory spec ("local:/home/me", "rclone:drive:photos": the
+-- backends are the ones the configuration module registers) in the current
 -- window. opts: new (a new buffer even when spec is open); buf (load into
 -- this buffer and leave the windows alone, for a BufReadCmd of your own: a
 -- buffer that is already a filer is left as it is, as it reads itself).
 function M.open(spec, opts)
   opts = opts or {}
-  spec = normalize(spec)
+  if opts.buf and is_filer(opts.buf) then
+    return opts.buf
+  end
+  spec = resolve(spec)
+  if not spec then
+    return nil
+  end
   if opts.buf then
-    if is_filer(opts.buf) then
-      return opts.buf
-    end
     return load(opts.buf, spec)
   end
   local name, n = name_of(spec, 1), 1
@@ -723,7 +725,8 @@ local function write_file(buf)
   vim.bo[buf].modified = false
 end
 
--- Open the file spec of a backend without a local path (an rclone remote)
+-- Open the file spec ("rclone:drive:notes.txt") of a backend without a
+-- local path
 -- in the current window, in a buffer that :edit reads again and :write
 -- writes back. opts: buf (read into this buffer and leave the windows
 -- alone, for a BufReadCmd of your own: a buffer that already holds a file

@@ -3,10 +3,10 @@ if exists('g:loaded_goda_filer') || !has('nvim-0.11')
 endif
 let g:loaded_goda_filer = 1
 
-" No user commands. Open with goda_filer#open() (Vim), require('goda_filer').open()
-" (Lua), or a map of your own to this one (the current directory):
-"   nmap <Leader>e <Plug>(goda-filer-open)
-nnoremap <silent> <Plug>(goda-filer-open) <Cmd>call goda_filer#open()<CR>
+" No user commands and no default place to open: open with
+" goda_filer#open(spec) (Vim) or require('goda_filer').open(spec) (Lua), from a
+" map of your own:
+"   nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 
 " The actions, for the maps of the filer buffers (see ftplugin/goda_filer.vim):
 "   nmap <buffer> <Leader>. <Plug>(goda-filer-toggle-hidden)

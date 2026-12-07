@@ -1,47 +1,28 @@
 // Package plugins is the plugin API of goda-filer.vim, the Go side.
 //
-// A plugin is a Plugin value with a name, an order and one or more
-// capabilities. It registers itself in an init function, and a
-// configuration module (config/main.go) turns it on by importing its
-// package. The core of the filer has none of these capabilities itself: it
-// asks the plugins that have one, in order.
+// A plugin gives the filer one capability, and the configuration module
+// (config/main.go) registers it, in its main before host.Main:
 //
-//	Opener  opens a root spec: a backend (plugins/local, plugins/rclonefs)
-//	Trash   takes a delete to a trash (plugins/trash)
-//	Marker  marks the entries of a directory (plugins/git: Git status)
+//	RegisterBackend(name, opener)  opens the specs "name:path" (plugins/local, plugins/rclonefs)
+//	RegisterTrash(trash)           takes a delete to a trash (plugins/trash)
+//	RegisterMarker(marker)         marks the entries of a directory (plugins/git: Git status)
 //
-// The built-in plugins are no different from the others; plugins/builtin
-// imports them all. The Lua side has the same shape (lua/goda_filer/
-// plugins.lua): a plugin is a table of capabilities, found on 'runtimepath'.
+// The core of the filer has none of these capabilities itself. A spec always
+// names its backend ("local:/home/me", "rclone:drive:photos"): there is no
+// default backend. Trashes and markers are asked in the order they were
+// registered. The built-in plugins are no different from the others. The
+// Lua side has its own form (lua/goda_filer/plugins.lua): a plugin is a
+// table of capabilities, found on 'runtimepath'.
 package plugins
 
 import (
 	"context"
 	"fmt"
-	"sort"
+	"regexp"
 	"sync"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 )
-
-// Plugin is a plugin. Each capability is optional, but a plugin has at
-// least one.
-type Plugin struct {
-	// Name of the plugin, unique: "local", "trash".
-	Name string
-	// Order: the plugins are asked from the lowest Order (then by Name).
-	Order int
-
-	// Opener opens the root specs it takes. The first opener that takes a
-	// spec opens it.
-	Opener backend.Opener
-	// Trash takes deletes to a trash. A delete goes to the trash of the
-	// first plugin that takes the entry, else it is for good.
-	Trash Trash
-	// Marker marks entries. Every marker is asked; for an entry two mark,
-	// the first in order wins.
-	Marker Marker
-}
 
 // Trash is a trash: Takes says, when the plan is made, whether p of b can
 // go to it (and changes nothing); Trash moves it there.
@@ -62,45 +43,75 @@ type Marker interface {
 	Marks(ctx context.Context, b backend.Backend, dir string, names []string) (map[string]Mark, error)
 }
 
+// Backend is a registered backend: the specs "Name:path" go to Opener.
+type Backend struct {
+	Name   string
+	Opener backend.Opener
+}
+
+// Registry is what is registered, in order.
+type Registry struct {
+	Backends []Backend
+	Trashes  []Trash
+	Markers  []Marker
+}
+
+// Backend returns the backend registered as name.
+func (r Registry) Backend(name string) (backend.Opener, bool) {
+	for _, b := range r.Backends {
+		if b.Name == name {
+			return b.Opener, true
+		}
+	}
+	return nil, false
+}
+
 var (
 	mu       sync.Mutex
-	registry = map[string]Plugin{}
+	registry Registry
+	nameRe   = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 )
 
-// Register adds a plugin. It panics on a plugin with no name or no
-// capability, or a name registered already: mistakes of the program.
-func Register(p Plugin) {
+// RegisterBackend registers the opener of the specs "name:path". The name is
+// lower case letters, digits, "-" and "_", from a letter. It panics on a bad
+// or a taken name: mistakes of the configuration.
+func RegisterBackend(name string, o backend.Opener) {
 	mu.Lock()
 	defer mu.Unlock()
-	if p.Name == "" || (p.Opener == nil && p.Trash == nil && p.Marker == nil) {
-		panic("goda-filer: a plugin needs a name and a capability")
+	if !nameRe.MatchString(name) || o == nil {
+		panic(fmt.Sprintf("goda-filer: bad backend %q", name))
 	}
-	if _, dup := registry[p.Name]; dup {
-		panic(fmt.Sprintf("goda-filer: plugin %q registered twice", p.Name))
+	if _, dup := registry.Backend(name); dup {
+		panic(fmt.Sprintf("goda-filer: backend %q registered twice", name))
 	}
-	registry[p.Name] = p
+	registry.Backends = append(registry.Backends, Backend{name, o})
 }
 
-// All are the registered plugins, in order.
-func All() []Plugin {
+// RegisterTrash registers a trash. A delete goes to the first trash that
+// takes it, else it is for good.
+func RegisterTrash(t Trash) {
 	mu.Lock()
 	defer mu.Unlock()
-	out := make([]Plugin, 0, len(registry))
-	for _, p := range registry {
-		out = append(out, p)
-	}
-	Sort(out)
-	return out
+	registry.Trashes = append(registry.Trashes, t)
 }
 
-// Sort sorts ps in order: by Order, then by Name.
-func Sort(ps []Plugin) {
-	sort.SliceStable(ps, func(i, j int) bool {
-		if ps[i].Order != ps[j].Order {
-			return ps[i].Order < ps[j].Order
-		}
-		return ps[i].Name < ps[j].Name
-	})
+// RegisterMarker registers a marker. Every marker is asked; for an entry two
+// mark, the first registered wins.
+func RegisterMarker(m Marker) {
+	mu.Lock()
+	defer mu.Unlock()
+	registry.Markers = append(registry.Markers, m)
+}
+
+// Registered is what is registered.
+func Registered() Registry {
+	mu.Lock()
+	defer mu.Unlock()
+	return Registry{
+		Backends: append([]Backend(nil), registry.Backends...),
+		Trashes:  append([]Trash(nil), registry.Trashes...),
+		Markers:  append([]Marker(nil), registry.Markers...),
+	}
 }
 
 // TrashFunc makes a Trash of two functions.

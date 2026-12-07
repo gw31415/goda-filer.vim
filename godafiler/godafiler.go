@@ -16,9 +16,9 @@ const ScriptVersion = 2
 
 // Options of the plugin.
 type Options struct {
-	// Plugins: nil for the registered plugins (plugins.All), the ones the
-	// configuration module imports.
-	Plugins []plugins.Plugin
+	// Plugins: nil for what the configuration module registered
+	// (plugins.Registered).
+	Plugins *plugins.Registry
 }
 
 type plugin struct {
@@ -27,9 +27,9 @@ type plugin struct {
 
 // Plugin is the plugin "filer".
 func Plugin(opts Options) sdk.Plugin {
-	ps := opts.Plugins
-	if ps == nil {
-		ps = plugins.All()
+	ps := plugins.Registered()
+	if opts.Plugins != nil {
+		ps = *opts.Plugins
 	}
 	return &plugin{s: filer.NewSession(filer.Options{Plugins: ps})}
 }
@@ -61,6 +61,14 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 		// The configuration is fine: nothing to check.
 		"status": func(context.Context, sdk.Host, []any) (any, error) { return "", nil },
 
+		// resolve(spec) -> the spec written the one way
+		"resolve": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var spec string
+			if err := sdk.DecodeArgs(params, &spec); err != nil {
+				return nil, err
+			}
+			return p.s.Resolve(ctx, spec)
+		},
 		// open(buf, spec, state) -> {root, lines}
 		"open": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (

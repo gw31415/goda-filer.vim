@@ -7,39 +7,43 @@ import (
 	"github.com/gw31415/goda-filer.vim/backend"
 )
 
-func TestRegisterInOrder(t *testing.T) {
-	none := backend.OpenerFunc(func(context.Context, string) (backend.Root, bool, error) { return backend.Root{}, false, nil })
-	marker := MarkerFunc(func(context.Context, backend.Backend, string, []string) (map[string]Mark, error) { return nil, nil })
-	for _, p := range []Plugin{
-		{Name: "test-c", Order: 5, Opener: none},
-		{Name: "test-b", Order: 1, Marker: marker},
-		{Name: "test-a", Order: 5, Opener: none},
-	} {
-		Register(p)
+func TestRegister(t *testing.T) {
+	saved := registry
+	t.Cleanup(func() { registry = saved })
+	registry = Registry{}
+
+	none := backend.OpenerFunc(func(context.Context, string) (backend.Root, error) { return backend.Root{}, nil })
+	mark := func(text string) Marker {
+		return MarkerFunc(func(context.Context, backend.Backend, string, []string) (map[string]Mark, error) {
+			return map[string]Mark{"x": {Text: text}}, nil
+		})
 	}
-	t.Cleanup(func() {
-		for _, n := range []string{"test-a", "test-b", "test-c"} {
-			delete(registry, n)
-		}
-	})
-	var names []string
-	for _, p := range All() {
-		if len(p.Name) > 5 && p.Name[:5] == "test-" {
-			names = append(names, p.Name)
-		}
+	RegisterBackend("b", none)
+	RegisterBackend("a-1", none)
+	RegisterMarker(mark("first"))
+	RegisterMarker(mark("second"))
+
+	r := Registered()
+	if len(r.Backends) != 2 || r.Backends[0].Name != "b" || r.Backends[1].Name != "a-1" {
+		t.Fatalf("backends not in the order registered: %+v", r.Backends)
 	}
-	want := []string{"test-b", "test-a", "test-c"}
-	if len(names) != 3 || names[0] != want[0] || names[1] != want[1] || names[2] != want[2] {
-		t.Fatalf("got %v, want %v", names, want)
+	if _, ok := r.Backend("a-1"); !ok {
+		t.Fatal("a-1 not found")
 	}
-	for _, bad := range []Plugin{{Name: "test-a", Opener: none}, {Name: "test-d"}} {
+	if _, ok := r.Backend("c"); ok {
+		t.Fatal("c found")
+	}
+	if ms, _ := r.Markers[0].Marks(context.Background(), nil, "", nil); ms["x"].Text != "first" {
+		t.Fatal("markers not in the order registered")
+	}
+	for _, name := range []string{"b", "", "A", "1a", "a:b", "a b"} {
 		func() {
 			defer func() {
 				if recover() == nil {
-					t.Fatalf("%+v did not panic", bad)
+					t.Fatalf("RegisterBackend(%q) did not panic", name)
 				}
 			}()
-			Register(bad)
+			RegisterBackend(name, none)
 		}()
 	}
 }

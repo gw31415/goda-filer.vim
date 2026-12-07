@@ -11,12 +11,13 @@ import (
 	"github.com/Shougo/goda.vim/host"
 
 	"github.com/gw31415/goda-filer.vim/godafiler"
+	"github.com/gw31415/goda-filer.vim/plugins"
+	"github.com/gw31415/goda-filer.vim/plugins/git"
+	"github.com/gw31415/goda-filer.vim/plugins/local"
+	"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
+	"github.com/gw31415/goda-filer.vim/plugins/trash"
 
-	// The backend plugins: the built-in ones (local files and rclone). A
-	// plugin of another module is turned on the same way, by importing it.
-	_ "github.com/gw31415/goda-filer.vim/plugins/builtin"
-
-	// rclone backends: "remote:" of the types imported here.
+	// rclone backends: the remotes of the types imported here.
 	_ "github.com/rclone/rclone/backend/alias"
 	_ "github.com/rclone/rclone/backend/crypt"
 	_ "github.com/rclone/rclone/backend/drive"
@@ -27,5 +28,13 @@ import (
 )
 
 func main() {
+	// Backends: the specs "name:path". Every spec names its backend.
+	plugins.RegisterBackend("local", local.Opener())     // local:/home/me, local:~/src
+	plugins.RegisterBackend("rclone", rclonefs.Opener()) // rclone:drive:photos
+	// A delete of a local file goes to the trash (leave it out for deletes
+	// for good), and the entries in a Git work tree show their status.
+	plugins.RegisterTrash(trash.New())
+	plugins.RegisterMarker(git.New())
+
 	host.Main(godafiler.Plugin(godafiler.Options{}))
 }

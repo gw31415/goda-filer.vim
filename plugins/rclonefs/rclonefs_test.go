@@ -40,9 +40,9 @@ func names(t *testing.T, b backend.Backend, dir string) []string {
 
 func TestBackend(t *testing.T) {
 	t.Setenv("RCLONE_CONFIG", filepath.Join(t.TempDir(), "rclone.conf"))
-	r, ok, err := rclonefs.Opener().OpenRoot(ctx, ":memory:bucket/dir")
-	if !ok || err != nil {
-		t.Fatal(ok, err)
+	r, err := rclonefs.Opener().OpenRoot(ctx, ":memory:bucket/dir")
+	if err != nil {
+		t.Fatal(err)
 	}
 	b := r.B
 	if err := b.Mkdir(ctx, "bucket"); err != nil {
@@ -90,20 +90,20 @@ func TestMoveAcrossBackends(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	r, _, err := rclonefs.Opener().OpenRoot(ctx, ":memory:box")
+	r, err := rclonefs.Opener().OpenRoot(ctx, ":memory:box")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := r.B.Mkdir(ctx, "box"); err != nil {
 		t.Fatal(err)
 	}
-	s := filer.NewSession(filer.Options{Plugins: []plugins.Plugin{
-		{Name: "local", Opener: local.Opener()}, {Name: "rclone", Order: 100, Opener: rclonefs.Opener()},
-	}})
-	if _, err := s.Open(ctx, 1, dir); err != nil {
+	s := filer.NewSession(filer.Options{Plugins: plugins.Registry{Backends: []plugins.Backend{
+		{Name: "local", Opener: local.Opener()}, {Name: "rclone", Opener: rclonefs.Opener()},
+	}}})
+	if _, err := s.Open(ctx, 1, "local:"+dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Open(ctx, 2, ":memory:box"); err != nil {
+	if _, err := s.Open(ctx, 2, "rclone::memory:box"); err != nil {
 		t.Fatal(err)
 	}
 	l1, err := s.Render(ctx, 1, filer.State{Hidden: true})

@@ -16,7 +16,7 @@ import (
 	"github.com/gw31415/goda-filer.vim/filer"
 	"github.com/gw31415/goda-filer.vim/plugins"
 	"github.com/gw31415/goda-filer.vim/plugins/local"
-	_ "github.com/gw31415/goda-filer.vim/plugins/trash"
+	"github.com/gw31415/goda-filer.vim/plugins/trash"
 )
 
 var ctx = context.Background()
@@ -89,12 +89,12 @@ type buf struct {
 }
 
 func newSession() *filer.Session {
-	return filer.NewSession(filer.Options{Plugins: []plugins.Plugin{{Name: "local", Opener: local.Opener()}}})
+	return filer.NewSession(filer.Options{Plugins: plugins.Registry{Backends: []plugins.Backend{{Name: "local", Opener: local.Opener()}}}})
 }
 
 func open(t *testing.T, s *filer.Session, n int, dir string) *buf {
 	t.Helper()
-	if _, err := s.Open(ctx, n, dir); err != nil {
+	if _, err := s.Open(ctx, n, "local:"+dir); err != nil {
 		t.Fatal(err)
 	}
 	b := &buf{t: t, s: s, n: n}
@@ -352,7 +352,7 @@ func TestNeverOverwrite(t *testing.T) {
 	dir := t.TempDir()
 	tree(t, dir, "a", ".hidden")
 	s := newSession()
-	if _, err := s.Open(ctx, 1, dir); err != nil {
+	if _, err := s.Open(ctx, 1, "local:"+dir); err != nil {
 		t.Fatal(err)
 	}
 	b := &buf{t: t, s: s, n: 1, noHidden: true}
@@ -453,12 +453,15 @@ func plan(t *testing.T, s *filer.Session, bufs ...*buf) []string {
 	return out
 }
 
-// trashSession: a session with the registered plugins (local, trash), the
+// trashSession: a session with local and the trash, the
 // trash in a temporary directory. The trash of macOS is the user's own, so
 // a delete there goes to it: the tests delete only their own files.
 func trashSession(t *testing.T) *filer.Session {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	return filer.NewSession(filer.Options{Plugins: plugins.All()})
+	return filer.NewSession(filer.Options{Plugins: plugins.Registry{
+		Backends: []plugins.Backend{{Name: "local", Opener: local.Opener()}},
+		Trashes:  []plugins.Trash{trash.New()},
+	}})
 }
 
 // A delete goes to the trash of the first trash plugin that takes it, and
@@ -482,11 +485,14 @@ func TestTrashPlugin(t *testing.T) {
 	}
 
 	// A plugin that takes nothing leaves the deletes for good.
-	none := plugins.Plugin{Name: "none", Trash: plugins.TrashFunc{
+	none := plugins.TrashFunc{
 		TakesFunc: func(backend.Backend, string) bool { return false },
 		TrashFunc: func(context.Context, backend.Backend, string) error { return nil },
-	}}
-	s = filer.NewSession(filer.Options{Plugins: []plugins.Plugin{{Name: "local", Opener: local.Opener()}, none}})
+	}
+	s = filer.NewSession(filer.Options{Plugins: plugins.Registry{
+		Backends: []plugins.Backend{{Name: "local", Opener: local.Opener()}},
+		Trashes:  []plugins.Trash{none},
+	}})
 	b = open(t, s, 1, dir)
 	b.del("b")
 	eq(t, plan(t, s, b), []string{"delete b>"})
@@ -549,4 +555,23 @@ func TestDeletedIDIsUnknown(t *testing.T) {
 		t.Fatal("a deleted entry came back")
 	}
 	eq(t, list(t, dir), []string{"g"})
+}
+
+// A spec names its backend: no default, no guess.
+func TestSpecNamesBackend(t *testing.T) {
+	dir := t.TempDir()
+	s := newSession()
+	for _, spec := range []string{dir, "rclone:x:y", ":" + dir, "local:relative/path"} {
+		if _, err := s.Open(ctx, 1, spec); err == nil {
+			t.Fatalf("%q opened", spec)
+		}
+	}
+	got, err := s.Resolve(ctx, "local:"+dir+"/./")
+	if err != nil || got != "local:"+filepath.ToSlash(dir) {
+		t.Fatal(got, err)
+	}
+	home, _ := os.UserHomeDir()
+	if got, _ := s.Resolve(ctx, "local:~"); got != "local:"+filepath.ToSlash(home) {
+		t.Fatal(got)
+	}
 }

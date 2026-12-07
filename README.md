@@ -15,7 +15,6 @@ Neovim 0.11 以降と Go 1.26 以降が要る。[goda.vim](https://github.com/Sh
   'gw31415/goda-filer.vim',
   dependencies = { 'Shougo/goda.vim' },
   build = ':call goda_filer#build()',
-  keys = { { '<Leader>e', '<Plug>(goda-filer-open)' } },
 }
 ```
 
@@ -23,17 +22,17 @@ Neovim 0.11 以降と Go 1.26 以降が要る。[goda.vim](https://github.com/Sh
 
 ## 使い方
 
-コマンドは無い。開くキーを自分で割り当てる（上の例では `<Leader>e` で今のディレクトリが開く）。
+コマンドもキーも無い。関数で開く。場所は `ドメイン:パス` で書く。
 
 ```vim
-nmap <Leader>e <Plug>(goda-filer-open)
+call goda_filer#open('local:~/src')         " ローカルのディレクトリ
+call goda_filer#open('rclone:gdrive:docs')  " rclone のリモート
 ```
 
-場所を指定するときは関数で開く。
+開くキーは自分で割り当てる。たとえば `<Leader>e` で今のディレクトリを開く。
 
 ```vim
-call goda_filer#open('~/src')        " ローカルのディレクトリ
-call goda_filer#open('gdrive:docs')  " rclone のリモート
+nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 ```
 
 | こうすると | こうなる |
@@ -68,7 +67,7 @@ let g:goda_filer_auto_confirm_simple = 0  " 小さな変更でも確認を出す
 
 ## もっと知りたいとき
 
-- [詳しい説明](docs/details.md): undo の細かい動き、キーの変え方、rclone のバックエンドの選び方
+- [詳しい説明](docs/details.md): undo の細かい動き、キーの変え方、ドメインとバックエンドの選び方
 - [プラグイン](docs/plugins.md): アイコンやバックエンドを足す API、しくみ、テスト
 
 ## ライセンス

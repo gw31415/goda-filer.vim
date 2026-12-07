@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // FS is the local file system.
@@ -26,35 +25,31 @@ func New() *FS { return &FS{} }
 
 var shared = New()
 
-// The built-in plugin "local", tried first.
-func init() {
-	plugins.Register(plugins.Plugin{Name: "local", Order: 0, Opener: Opener()})
-}
-
-// Opener opens absolute paths, "~" and "~/...", and "file://" paths.
+// Opener opens absolute paths, "~" and "~/..." (register it as
+// plugins.RegisterBackend("local", local.Opener()) for "local:/home/me").
+// One backend serves every local root.
 func Opener() backend.Opener {
-	return backend.OpenerFunc(func(ctx context.Context, spec string) (backend.Root, bool, error) {
-		p, ok := localSpec(spec)
-		if !ok {
-			return backend.Root{}, false, nil
+	return backend.OpenerFunc(func(ctx context.Context, path string) (backend.Root, error) {
+		p, err := localPath(path)
+		if err != nil {
+			return backend.Root{}, err
 		}
-		return backend.Root{B: shared, Key: "local", Dir: backend.Clean(p)}, true, nil
+		return backend.Root{B: shared, Key: "/", Dir: backend.Clean(p)}, nil
 	})
 }
 
-func localSpec(spec string) (string, bool) {
-	spec = strings.TrimPrefix(spec, "file://")
+func localPath(path string) (string, error) {
 	switch {
-	case spec == "~" || strings.HasPrefix(spec, "~/"):
+	case path == "~" || strings.HasPrefix(path, "~/"):
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", false
+			return "", err
 		}
-		return filepath.ToSlash(filepath.Join(home, spec[1:])), true
-	case filepath.IsAbs(spec):
-		return filepath.ToSlash(filepath.Clean(spec)), true
+		return filepath.ToSlash(filepath.Join(home, path[1:])), nil
+	case filepath.IsAbs(path):
+		return filepath.ToSlash(filepath.Clean(path)), nil
 	}
-	return "", false
+	return "", fmt.Errorf("%q is not an absolute path", path)
 }
 
 func (*FS) abs(p string) string { return "/" + p }

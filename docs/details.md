@@ -27,15 +27,20 @@ undo は編集だけのもの。oil.nvim と同じく、undo は保存をまた�
 
 ## 開き方とキー
 
-ユーザーコマンドは用意しない。開くのは次のどれか。
+ユーザーコマンドも開くキーも用意しない。`goda_filer#open(spec [, opts])`（Lua では `require('goda_filer').open(spec, opts)`）で開く。
 
-| 開き方 | 開くもの |
+spec は `ドメイン:パス` で、ドメインは省けない。
+
+| spec | 開くもの |
 |---|---|
-| `<Plug>(goda-filer-open)` | 今のディレクトリ |
-| `goda_filer#open([spec [, opts]])` | spec（ローカルのパスか `remote:path`）。省くと今のディレクトリ |
-| `require('goda_filer').open(spec, opts)` | 同じ（Lua） |
+| `local:/home/me`・`local:~/src` | ローカルのディレクトリ（絶対パスか `~` から） |
+| `rclone:gdrive:docs`・`rclone::sftp,host=example.com:/srv` | rclone のリモート（`rclone:` の後ろは rclone のパスの書き方） |
 
-`opts` の `new` を真にすると、開いていても新しいバッファで開く（`call goda_filer#open('~/src', #{new: v:true})`）。
+ドメインの名前は、設定の `main.go` がバックエンドを登録するときに付ける（下の「ドメインとバックエンドを選ぶ」）。
+登録されていないドメインやドメインの無い spec はエラーになり、何も開かない。
+バッファの名前は `goda-filer://` に spec を正規化したもの（`~` を展開し、`.` や末尾の `/` を取ったもの）を付けたものになる。
+
+`opts` の `new` を真にすると、開いていても新しいバッファで開く（`call goda_filer#open('local:~/src', #{new: v:true})`）。
 
 ファイラの中のキーは Vim の普通の仕組みで決める。どの動作にも `<Plug>(goda-filer-…)` の割り当てがあり、README の既定のキーは `ftplugin/goda_filer.vim` の buffer-local な `nmap` にすぎない。
 既定のキーを使わないなら `let g:no_goda_filer_maps = 1`（`g:no_plugin_maps` でもよい）。
@@ -59,7 +64,7 @@ nmap <buffer> <C-]> <Plug>(goda-filer-enter)
 
 ## ウィンドウと見た目
 
-ファイラは今のウィンドウに開き、ファイルも同じウィンドウで開く（netrw と同じ）。分割・タブ・浮動窓などのウィンドウの扱いはこのプラグインでは持たない。`:vsplit | call goda_filer#open()` のように Vim の操作や自分の設定で組む。戻るには `<C-^>` や `:b#` を使う。
+ファイラは今のウィンドウに開き、ファイルも同じウィンドウで開く（netrw と同じ）。分割・タブ・浮動窓などのウィンドウの扱いはこのプラグインでは持たない。`:vsplit | call goda_filer#open('local:' .. getcwd())` のように Vim の操作や自分の設定で組む。戻るには `<C-^>` や `:b#` を使う。
 
 ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor` だけをウィンドウに設定する。`cursorline` や `wrap` などの見た目は `ftplugin/goda_filer.lua` などで自分で決める。
 
@@ -67,8 +72,10 @@ nmap <buffer> <C-]> <Plug>(goda-filer-enter)
 
 次の2つは goda-filer に入っていない。要るなら自分の設定に書く。
 
-- **既定のファイラ:** `:edit .` などでディレクトリを開いたときに goda-filer で開く。ディレクトリのバッファの `BufEnter` から `goda_filer#open(path)` を呼ぶ。
-- **URL 風の open:** `:edit goda-filer://~/src` のように名前で開く。セッションや `:restart` でファイラのバッファを戻すのにも要る。
+- **既定のファイラ:** `:edit .` などでディレクトリを開いたときに goda-filer で開く。
+- **URL 風の open:** `:edit goda-filer://local:~/src` のように名前で開く。セッションや `:restart` でファイラのバッファを戻すのにも要る。
+
+URL 風の open は、自分の `BufReadCmd` から `opts.buf` を付けて呼べば作れる。
 
 ```lua
 vim.api.nvim_create_autocmd('BufReadCmd', {
@@ -85,16 +92,29 @@ vim.api.nvim_create_autocmd('BufReadCmd', {
 
 ## 遅延読み込み
 
-遅延読み込みにしてよい（`<Plug>(goda-filer-open)` か `goda_filer#open()` で読む）。ただし、まだ読んでいないプラグインの Go のコードを goda.vim が見つけられないプラグインマネージャー（プラグインを別々の場所に置くもの、古いバージョンを残すもの）では、goda.vim の `g:goda#workspace` に入っているプラグインの場所を設定する。設定しないと、このプラグインは go.mod に書いたバージョンでビルドされる。
+遅延読み込みにしてよい（`goda_filer#open()` で読む）。ただし、まだ読んでいないプラグインの Go のコードを goda.vim が見つけられないプラグインマネージャー（プラグインを別々の場所に置くもの、古いバージョンを残すもの）では、goda.vim の `g:goda#workspace` に入っているプラグインの場所を設定する。設定しないと、このプラグインは go.mod に書いたバージョンでビルドされる。
 
 `require('goda_filer')` から読み込むと、プラグインマネージャーによっては goda.vim が読まれない（rsplug など）。そのときは `goda_filer#open()` から開く（rsplug なら `on_func`）。
 
-バイナリは `stdpath('cache')/goda-filer/` にできる。既定ではこのプラグインの `config/` をそのまま設定として使う。`config/` が取り込む rclone のバックエンドは alias・crypt・drive・local・s3・sftp・webdav。
+バイナリは `stdpath('cache')/goda-filer/` にできる。既定ではこのプラグインの `config/` をそのまま設定として使う。
 
-## rclone のバックエンドを選ぶ
+## ドメインとバックエンドを選ぶ
 
-使う rclone のバックエンドを変えたいときは、`config/` を
-`stdpath('config')/goda-filer`（または `g:goda_filer#config_dir`）にコピーして
-`main.go` の import を書き換える。バックエンドのプラグインを足すのも同じ（[プラグイン](plugins.md)）。
+既定の `config/main.go` は、ドメイン `local` と `rclone` を登録し、ゴミ箱と Git の印を入れる。`config/` が取り込む rclone のバックエンドは alias・crypt・drive・local・s3・sftp・webdav。
+
+```go
+func main() {
+	plugins.RegisterBackend("local", local.Opener())
+	plugins.RegisterBackend("rclone", rclonefs.Opener())
+	plugins.RegisterTrash(trash.New())
+	plugins.RegisterMarker(git.New())
+	host.Main(godafiler.Plugin(godafiler.Options{}))
+}
+```
+
+ドメインの名前、使う rclone のバックエンド、ゴミ箱や Git の印の有無を変えたいときは、`config/` を
+`stdpath('config')/goda-filer`（または `g:goda_filer#config_dir`）にコピーして `main.go` を書き換える。
+たとえば `RegisterBackend("gd", ...)` にすれば spec は `gd:gdrive:docs` になり、`RegisterTrash` を消せば削除は完全な削除になる。
+自分で書いたバックエンドを足すのも同じ（[プラグイン](plugins.md)）。
 コピーした `go.mod` の `replace` は、このプラグインのディレクトリを指すように直す
 （プラグインはまだリリースしていないので、モジュールを取りに行けない）。

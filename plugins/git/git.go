@@ -14,9 +14,8 @@ import (
 	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
-func init() {
-	plugins.Register(plugins.Plugin{Name: "git", Order: 0, Marker: plugins.MarkerFunc(marks)})
-}
+// New returns the marker: register it with plugins.RegisterMarker(git.New()).
+func New() plugins.Marker { return plugins.MarkerFunc(marks) }
 
 func marks(ctx context.Context, b backend.Backend, dir string, names []string) (map[string]plugins.Mark, error) {
 	full, ok := plugins.LocalPath(b, dir)

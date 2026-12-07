@@ -1,7 +1,7 @@
 // Package trash is the built-in plugin "trash" of goda-filer.vim, with the
 // capability Trash: a delete of a local file (an entry of a backend with a
-// local path, backend.Localizer) moves it to the trash of the user instead. plugins/builtin imports it;
-// leave it out of a configuration module for deletes for good.
+// local path, backend.Localizer) moves it to the trash of the user instead.
+// Leave it out of the configuration module for deletes for good.
 package trash
 
 import (
@@ -22,8 +22,9 @@ import (
 	"github.com/gw31415/goda-filer.vim/plugins/local"
 )
 
-func init() {
-	plugins.Register(plugins.Plugin{Name: "trash", Order: 0, Trash: plugins.TrashFunc{TakesFunc: takes, TrashFunc: trashEntry}})
+// New returns the trash: register it with plugins.RegisterTrash(trash.New()).
+func New() plugins.Trash {
+	return plugins.TrashFunc{TakesFunc: takes, TrashFunc: trashEntry}
 }
 
 func takes(b backend.Backend, p string) bool {

@@ -67,8 +67,8 @@ func (v *View) set(st State) {
 // Options of a Session.
 type Options struct {
 	// Plugins: what opens the roots, takes deletes to a trash and marks the
-	// entries (package plugins), in order.
-	Plugins []plugins.Plugin
+	// entries (package plugins).
+	Plugins plugins.Registry
 }
 
 // Session holds the nodes and the views of one editor.
@@ -163,38 +163,49 @@ func (s *Session) parentID(n *Node) int {
 	return 0
 }
 
-// openRoot opens a spec with the openers.
+// openRoot opens a spec "domain:path" with the backend registered as
+// domain. The key of the root is "domain:" and the key the backend gives.
 func (s *Session) openRoot(ctx context.Context, spec string) (backend.Root, error) {
-	for _, pl := range s.opts.Plugins {
-		if pl.Opener == nil {
-			continue
-		}
-		r, ok, err := pl.Opener.OpenRoot(ctx, spec)
-		if !ok {
-			continue
-		}
-		if err != nil {
-			return backend.Root{}, err
-		}
-		return r, nil
+	domain, path, ok := strings.Cut(spec, ":")
+	if !ok || domain == "" {
+		return backend.Root{}, fmt.Errorf("%q has no backend: write it as backend:path (%s)", spec, s.domains())
 	}
-	return backend.Root{}, fmt.Errorf("no backend for %q", spec)
+	o, ok := s.opts.Plugins.Backend(domain)
+	if !ok {
+		return backend.Root{}, fmt.Errorf("%q: no backend %q (%s)", spec, domain, s.domains())
+	}
+	r, err := o.OpenRoot(ctx, path)
+	if err != nil {
+		return backend.Root{}, fmt.Errorf("%s: %w", spec, err)
+	}
+	r.Key = domain + ":" + r.Key
+	return r, nil
 }
 
-// Display is the spec-like text of (key, p) for the user.
-func Display(key, p string) string {
-	switch {
-	case key == "local":
-		return "/" + p
-	case strings.HasPrefix(key, "rclone:"):
-		k := strings.TrimPrefix(key, "rclone:")
-		if strings.HasSuffix(k, "/") {
-			return k + p
-		}
-		return k + p
+// domains lists the registered backends, for an error.
+func (s *Session) domains() string {
+	if len(s.opts.Plugins.Backends) == 0 {
+		return "none is registered"
 	}
-	return key + ":" + p
+	names := make([]string, len(s.opts.Plugins.Backends))
+	for i, b := range s.opts.Plugins.Backends {
+		names[i] = b.Name
+	}
+	return "registered: " + strings.Join(names, ", ")
 }
+
+// Resolve is the spec of the root that spec opens, written the one way
+// ("local:~/src" -> "local:/home/me/src"), for the name of its buffer.
+func (s *Session) Resolve(ctx context.Context, spec string) (string, error) {
+	r, err := s.openRoot(ctx, spec)
+	if err != nil {
+		return "", err
+	}
+	return Display(r.Key, r.Dir), nil
+}
+
+// Display is the spec of (key, p): "local:/home/me", "rclone:drive:photos".
+func Display(key, p string) string { return key + p }
 
 func (s *Session) display(key, p string) string { return Display(key, p) }
 
@@ -278,17 +289,14 @@ func sortEntries(es []backend.Entry) {
 func (s *Session) marks(ctx context.Context, b backend.Backend, dir string, es []backend.Entry) map[string]plugins.Mark {
 	var names []string
 	var out map[string]plugins.Mark
-	for _, pl := range s.opts.Plugins {
-		if pl.Marker == nil {
-			continue
-		}
+	for _, mk := range s.opts.Plugins.Markers {
 		if names == nil {
 			names = make([]string, len(es))
 			for i, e := range es {
 				names[i] = e.Name
 			}
 		}
-		ms, err := pl.Marker.Marks(ctx, b, dir, names)
+		ms, err := mk.Marks(ctx, b, dir, names)
 		if err != nil {
 			continue
 		}

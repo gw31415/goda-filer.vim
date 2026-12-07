@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"io"
 	iofs "io/fs"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -25,7 +24,6 @@ import (
 	"github.com/rclone/rclone/fs/operations"
 
 	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 var (
@@ -34,23 +32,19 @@ var (
 	opened      = map[string]*Remote{}
 )
 
-// The built-in plugin "rclone", tried after "local". The rclone backends
-// that it can open are the ones the configuration module imports.
-func init() {
-	plugins.Register(plugins.Plugin{Name: "rclone", Order: 100, Opener: Opener()})
-}
-
-// Opener opens rclone specs: "remote:path", ":backend,opt=val:path".
-// A spec with no remote (a local path) is not its own. The config file is
-// the one of the rclone command (RCLONE_CONFIG, or the default place).
+// Opener opens rclone paths: "remote:path", ":backend,opt=val:path"
+// (register it as plugins.RegisterBackend("rclone", rclonefs.Opener()) for
+// "rclone:drive:photos"). The rclone backends that it can open are the ones
+// the configuration module imports. The config file is the one of the
+// rclone command (RCLONE_CONFIG, or the default place).
 func Opener() backend.Opener {
-	return backend.OpenerFunc(func(ctx context.Context, spec string) (backend.Root, bool, error) {
-		if filepath.IsAbs(spec) || strings.HasPrefix(spec, "~") {
-			return backend.Root{}, false, nil
-		}
+	return backend.OpenerFunc(func(ctx context.Context, spec string) (backend.Root, error) {
 		name, p, err := fspath.SplitFs(spec)
-		if err != nil || name == "" {
-			return backend.Root{}, false, nil
+		if err != nil {
+			return backend.Root{}, err
+		}
+		if name == "" {
+			return backend.Root{}, fmt.Errorf("%q has no remote (remote:path)", spec)
 		}
 		installOnce.Do(configfile.Install)
 		// A path from "/" is opened from "/" (sftp "remote:/srv" is not
@@ -61,9 +55,9 @@ func Opener() backend.Opener {
 		}
 		r, err := open(ctx, key)
 		if err != nil {
-			return backend.Root{}, true, err
+			return backend.Root{}, err
 		}
-		return backend.Root{B: r, Key: "rclone:" + key, Dir: backend.Clean(p)}, true, nil
+		return backend.Root{B: r, Key: key, Dir: backend.Clean(p)}, nil
 	})
 }
 
