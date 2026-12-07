@@ -342,17 +342,24 @@ func TestStageUnstageDiscard(t *testing.T) {
 		t.Fatal(status(t, dir))
 	}
 
-	// Discard: not undoable, so it asks; MM to M. keeps the index.
+	// A partly staged file: MM to M. stages the rest (simple).
 	b.relabel("sub/c.txt", "M.")
+	p = save(t, s, b)
+	if !p.Simple || p.Ops[0].Note != "stage" {
+		t.Fatalf("plan %+v %+v", p, p.Ops[0])
+	}
+	same(t, status(t, dir), []string{" M a.txt", "?? dir/n.txt", "?? new.txt", "D  sub/d.txt", "M  b.txt", "M  sub/c.txt"})
+	if got, _ := os.ReadFile(filepath.Join(dir, "sub/c.txt")); string(got) == "c2\n" {
+		t.Fatalf("c.txt %q: the work tree change is gone", got)
+	}
+
+	// Discard: not undoable, so it asks.
 	b.relabel("a.txt", "..")
 	p = save(t, s, b)
 	if p.Simple {
-		t.Fatal("a discard is simple")
+		t.Fatalf("a discard is simple: %+v %q", p.Ops[0], b.shown())
 	}
 	same(t, status(t, dir), []string{"?? dir/n.txt", "?? new.txt", "D  sub/d.txt", "M  b.txt", "M  sub/c.txt"})
-	if got, _ := os.ReadFile(filepath.Join(dir, "sub/c.txt")); string(got) != "c2\n" {
-		t.Fatalf("c.txt %q", got)
-	}
 }
 
 func TestUnstageAndDiscard(t *testing.T) {

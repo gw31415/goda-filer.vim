@@ -423,6 +423,10 @@ func letters(it item, old, new string) (change, error) {
 		c.add = true
 	case ox == '.' && letter(nx):
 		c.add = true
+	case letter(ox) && nx == ox && oy != '.' && ny == '.':
+		// Partly staged (MM → M.): staging it gives the same letters as
+		// discarding the work tree, and staging is what can be undone.
+		c.add = true
 	default:
 		if nx != ox {
 			if nx != '.' {
