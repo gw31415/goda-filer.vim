@@ -572,6 +572,47 @@ run('no user command or map; open by the function with a domain', function()
   check('canonical', vim.api.nvim_buf_get_name(0), 'goda-filer://local:' .. dir)
 end)
 
+run('hidden buffers go 2 seconds after the last one is hidden, unless edited', function()
+  vim.cmd('silent! only')
+  vim.cmd('enew!')
+  for b in pairs(filer.bufs) do
+    pcall(vim.api.nvim_buf_delete, b, { force = true })
+  end
+  local a, b = tmp .. '/W1', tmp .. '/W2'
+  write(a, { 'x.txt' })
+  write(b, { 'y.txt' })
+  local function gone(buf)
+    return not vim.api.nvim_buf_is_valid(buf)
+  end
+  -- Another filer buffer shown keeps the hidden one.
+  local ba = filer.open('local:' .. a)
+  local bb = filer.open('local:' .. b)
+  vim.wait(2300, function() return gone(ba) end)
+  check('kept while one is shown', gone(ba), false)
+  -- None shown: both go.
+  vim.cmd('enew')
+  vim.wait(1000, function() return false end)
+  check('not yet', gone(ba) or gone(bb), false)
+  vim.wait(2000, function() return gone(ba) and gone(bb) end)
+  check('both gone', gone(ba) and gone(bb), true)
+  -- Shown again within the 2 seconds: kept.
+  ba = filer.open('local:' .. a)
+  vim.cmd('enew')
+  vim.wait(500, function() return false end)
+  check('reopened', filer.open('local:' .. a), ba)
+  vim.wait(2300, function() return gone(ba) end)
+  check('kept when shown again', gone(ba), false)
+  -- One has edits: none goes, so a line moved between them stays.
+  bb = filer.open('local:' .. b)
+  local i = find(ba, 'x.txt')
+  set(ba, i, (line(ba, i):gsub('x%.txt$', 'z.txt')))
+  check('A edited', changed(ba), true)
+  vim.cmd('enew')
+  vim.wait(2300, function() return gone(bb) end)
+  check('kept with edits', gone(ba) or gone(bb), false)
+  vim.api.nvim_buf_delete(ba, { force = true })
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

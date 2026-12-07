@@ -82,6 +82,40 @@ local function update_modified(buf)
   end
 end
 
+-- Like oil.nvim, hidden filer buffers are wiped 2 seconds after one is
+-- hidden, but only while no filer buffer is shown and none has edits: an
+-- edit may have moved a line from one buffer to another, so none goes while
+-- one waits to be saved. A buffer shown again within the 2 seconds stays.
+local CLEANUP_MS = 2000
+
+-- The filer buffers to wipe, or nil when one is shown or has edits.
+local function hidden_filers()
+  local shown = {}
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    shown[vim.api.nvim_win_get_buf(win)] = true
+  end
+  local hidden = {}
+  for buf in pairs(M.bufs) do
+    if is_filer(buf) then
+      update_modified(buf)
+      if shown[buf] or vim.bo[buf].modified then
+        return nil
+      end
+      table.insert(hidden, buf)
+    end
+  end
+  return hidden
+end
+
+local function cleanup()
+  if vim.fn.getcmdwintype() ~= '' then
+    return
+  end
+  for _, buf in ipairs(hidden_filers() or {}) do
+    pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  end
+end
+
 local function set_base(buf, exp, hidden, lines)
   M.bufs[buf].base = { exp = exp, hidden = hidden, lines = lines }
 end
@@ -261,6 +295,13 @@ local function setup_buffer(buf)
       if p.id and c[2] < p.col then
         vim.api.nvim_win_set_cursor(0, { c[1], p.col })
       end
+    end,
+  })
+  vim.api.nvim_create_autocmd('BufHidden', {
+    group = group, buffer = buf,
+    callback = function()
+      update_modified(buf)
+      vim.defer_fn(cleanup, CLEANUP_MS)
     end,
   })
   vim.api.nvim_create_autocmd('BufUnload', {
