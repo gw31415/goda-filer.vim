@@ -57,9 +57,13 @@ if addr := os.Getenv("GODA_FILER_LSP"); addr != "" {
 ```
 
 ```lua
--- Neovim: after/lsp/goda_filer.lua
-return { cmd = vim.lsp.rpc.connect('/path/to.sock'), filetypes = { 'goda_filer' } }
--- init.lua: vim.lsp.enable('goda_filer')
+-- Neovim: ファイラのバッファは buftype が acwrite なので vim.lsp.enable はつながない。FileType で vim.lsp.start する
+vim.api.nvim_create_autocmd('FileType', {
+  pattern = 'goda_filer',
+  callback = function(args)
+    vim.lsp.start({ name = 'goda_filer', cmd = vim.lsp.rpc.connect('/path/to.sock') }, { bufnr = args.buf })
+  end,
+})
 ```
 
 Vim で使えるようにするときは、既定を `'none'` にし、同じ一覧を次で出す予定（まだ無い）。Vim 9 には `vim.diagnostic` も組み込みの LSP クライアントも無い。
