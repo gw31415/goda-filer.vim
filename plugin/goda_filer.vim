@@ -16,10 +16,3 @@ for s:action in ['select', 'parent', 'toggle', 'collapse', 'collapse_all',
         \ substitute(s:action, '_', '-', 'g'), s:action)
 endfor
 unlet s:action
-
-augroup goda_filer
-  autocmd!
-  autocmd BufReadCmd goda-filer://* lua require('goda_filer')._reopen(tonumber(vim.fn.expand('<abuf>')))
-  autocmd BufReadCmd goda-filer-file://* lua require('goda_filer')._read_file(tonumber(vim.fn.expand('<abuf>')))
-  autocmd BufWriteCmd goda-filer-file://* lua require('goda_filer')._write_file(tonumber(vim.fn.expand('<abuf>')))
-augroup END

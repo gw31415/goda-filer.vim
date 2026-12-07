@@ -149,6 +149,16 @@ local function setup_buffer(buf)
   vim.bo[buf].undofile = false
   vim.bo[buf].filetype = 'goda_filer'
   local group = vim.api.nvim_create_augroup('goda_filer_buf_' .. buf, { clear = true })
+  -- :edit reads the disk again, unless there are edits; :edit! drops them.
+  vim.api.nvim_create_autocmd('BufReadCmd', {
+    group = group, buffer = buf,
+    callback = function()
+      update_modified(buf)
+      if vim.v.cmdbang == 1 or not vim.bo[buf].modified then
+        reload(buf)
+      end
+    end,
+  })
   vim.api.nvim_create_autocmd('BufWriteCmd', {
     group = group, buffer = buf,
     callback = function() M.save() end,
@@ -231,10 +241,18 @@ local function normalize(spec)
 end
 
 -- Open the directory spec ("" for the current directory) in the current
--- window. opts: new (a new buffer even when spec is open).
+-- window. opts: new (a new buffer even when spec is open); buf (load into
+-- this buffer and leave the windows alone, for a BufReadCmd of your own: a
+-- buffer that is already a filer is left as it is, as it reads itself).
 function M.open(spec, opts)
   opts = opts or {}
   spec = normalize(spec)
+  if opts.buf then
+    if is_filer(opts.buf) then
+      return opts.buf
+    end
+    return load(opts.buf, spec)
+  end
   local name, n = name_of(spec, 1), 1
   local buf = vim.fn.bufnr('^' .. vim.fn.escape(name, '\\^$.*~[]') .. '$')
   if opts.new then
@@ -261,20 +279,6 @@ function M.open(spec, opts)
   end
   vim.api.nvim_win_set_buf(0, buf)
   return buf
-end
-
--- :edit of a goda-filer:// buffer (:edit! drops the edits).
-function M._reopen(buf)
-  local name = vim.api.nvim_buf_get_name(buf)
-  local spec = name:gsub('^goda%-filer://', ''):gsub(' %(%d+%)$', '')
-  if is_filer(buf) then
-    update_modified(buf)
-    if vim.v.cmdbang == 1 or not vim.bo[buf].modified then
-      reload(buf)
-    end
-  else
-    load(buf, spec)
-  end
 end
 
 -- The entry of the cursor line: {id, depth, line} or nil.
@@ -448,7 +452,7 @@ local function open_entry(e)
   if e.local_path then
     vim.cmd.edit(vim.fn.fnameescape(e.local_path))
   else
-    vim.cmd.edit(vim.fn.fnameescape('goda-filer-file://' .. e.spec))
+    M.open_file(e.spec)
   end
 end
 
@@ -677,13 +681,16 @@ function M.save()
   end)
 end
 
--- Files of a backend without a local path (goda-filer-file://spec).
-function M._read_file(buf)
-  local spec = vim.api.nvim_buf_get_name(buf):gsub('^goda%-filer%-file://', '')
+-- Files of a backend without a local path, in buffers named
+-- goda-filer-file://spec: buf -> spec.
+M.files = {}
+
+local function read_file(buf)
+  local spec = M.files[buf]
   local ok, text = pcall(req, 'read', spec)
   if not ok then
     notify(errmsg(text), vim.log.levels.ERROR)
-    return
+    return false
   end
   local lines = vim.split(text, '\n', { plain = true })
   if lines[#lines] == '' then
@@ -700,20 +707,67 @@ function M._read_file(buf)
   if ft then
     vim.bo[buf].filetype = ft
   end
+  return true
 end
 
-function M._write_file(buf)
-  local spec = vim.api.nvim_buf_get_name(buf):gsub('^goda%-filer%-file://', '')
+local function write_file(buf)
   local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
   if vim.bo[buf].eol then
     text = text .. '\n'
   end
-  local ok, err = pcall(req, 'write', spec, text)
+  local ok, err = pcall(req, 'write', M.files[buf], text)
   if not ok then
     notify(errmsg(err), vim.log.levels.ERROR)
     return
   end
   vim.bo[buf].modified = false
+end
+
+-- Open the file spec of a backend without a local path (an rclone remote)
+-- in the current window, in a buffer that :edit reads again and :write
+-- writes back. opts: buf (read into this buffer and leave the windows
+-- alone, for a BufReadCmd of your own: a buffer that already holds a file
+-- is left as it is, as it reads itself).
+function M.open_file(spec, opts)
+  opts = opts or {}
+  local buf = opts.buf
+  if buf and M.files[buf] then
+    return buf
+  end
+  if not buf then
+    local name = 'goda-filer-file://' .. spec
+    buf = vim.fn.bufnr('^' .. vim.fn.escape(name, '\\^$.*~[]') .. '$')
+    if buf ~= -1 and M.files[buf] then
+      vim.api.nvim_win_set_buf(0, buf)
+      return buf
+    end
+    if buf == -1 then
+      buf = vim.api.nvim_create_buf(true, false)
+      vim.api.nvim_buf_set_name(buf, name)
+    end
+  end
+  M.files[buf] = spec
+  if not read_file(buf) then
+    M.files[buf] = nil
+    return nil
+  end
+  local group = vim.api.nvim_create_augroup('goda_filer_file_' .. buf, { clear = true })
+  vim.api.nvim_create_autocmd('BufReadCmd', {
+    group = group, buffer = buf,
+    callback = function() read_file(buf) end,
+  })
+  vim.api.nvim_create_autocmd('BufWriteCmd', {
+    group = group, buffer = buf,
+    callback = function() write_file(buf) end,
+  })
+  vim.api.nvim_create_autocmd('BufWipeout', {
+    group = group, buffer = buf,
+    callback = function() M.files[buf] = nil end,
+  })
+  if not opts.buf then
+    vim.api.nvim_win_set_buf(0, buf)
+  end
+  return buf
 end
 
 -- Run the action name in the current buffer, when it is a filer buffer

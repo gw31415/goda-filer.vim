@@ -177,6 +177,27 @@ run('an rclone remote', function()
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'hello' })
   save()
   check('written', filer._req('read', ':memory:box/x.txt'), 'hello\n')
+  -- :edit reads it again.
+  filer._req('write', ':memory:box/x.txt', 'again\n')
+  vim.cmd('edit')
+  check(':edit reads again', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'again' })
+end)
+
+run('no URL-style open: a BufReadCmd of your own uses buf', function()
+  check('no goda-filer:// handler', vim.fn.exists('#BufReadCmd#goda-filer://x'), 0)
+  check('no goda-filer-file:// handler', vim.fn.exists('#BufReadCmd#goda-filer-file://x'), 0)
+  local dir = tmp .. '/router'
+  write(dir, { 'a.txt' })
+  local b = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(b, 'goda-filer://' .. dir)
+  check('open into buf', filer.open(dir, { buf = b }), b)
+  check('shown', shown(b), { 'a.txt' })
+  check('again: left as it is', filer.open(dir, { buf = b }), b)
+  filer._req('write', ':memory:box/y.txt', 'why\n')
+  local f = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(f, 'goda-filer-file://:memory:box/y.txt')
+  check('open_file into buf', filer.open_file(':memory:box/y.txt', { buf = f }), f)
+  check('file text', vim.api.nvim_buf_get_lines(f, 0, -1, false), { 'why' })
 end)
 
 -- An undo step ends here, as when keys are typed.
