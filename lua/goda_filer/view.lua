@@ -50,8 +50,9 @@ function M.parse(line)
   return { indent = indent, id = id, name = name, dir = dir, col = col }
 end
 
--- The icon of an entry. An icon plugin gives it with g:goda_filer_icon, a
--- function (a Lua function or a Funcref) of a dict:
+-- The icon of an entry. An icon plugin gives it with g:goda_filer_icon: a
+-- Lua function, or the name of a Vim function (a g: variable cannot hold a
+-- Funcref in Vim script), called with a dict:
 --
 --   name  the name of the entry
 --   dir   v:true for a directory (or a link to one)
@@ -62,7 +63,10 @@ end
 -- each drawing, so it can be set or changed at any time.
 local function icon(name, dir, open)
   local f = vim.g.goda_filer_icon
-  if f ~= nil and f ~= vim.NIL then
+  if type(f) == 'string' and f ~= '' then
+    f = vim.fn[f]
+  end
+  if type(f) == 'function' then
     local ok, r = pcall(f, { name = name, dir = dir and true or false, open = open and true or false })
     if ok and type(r) == 'table' and type(r[1]) == 'string' and r[1] ~= '' then
       return r[1], type(r[2]) == 'string' and r[2] or 'GodaFilerIcon'

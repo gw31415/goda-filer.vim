@@ -293,7 +293,7 @@ run('icons come from g:goda_filer_icon', function()
       return a:e.dir ? 'V' : ['W', 'Comment']
     endfunction
   ]])
-  vim.g.goda_filer_icon = vim.fn['function']('GodaFilerTestIcon')
+  vim.g.goda_filer_icon = 'GodaFilerTestIcon'
   vim.cmd('normal ' .. find(buf, 'd/') .. 'Gza')
   check('funcref', icons(buf), { 'V |GodaFilerIcon', 'W |Comment' })
   vim.g.goda_filer_icon = nil
