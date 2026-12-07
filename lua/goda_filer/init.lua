@@ -10,6 +10,7 @@
 local view = require('goda_filer.view')
 local confirm = require('goda_filer.confirm')
 local config = require('goda_filer.config')
+local history = require('goda_filer.history')
 
 local M = {}
 
@@ -43,8 +44,8 @@ end
 -- when it reads the disk (opened, read again with <C-l>, :edit or dot files
 -- shown or hidden, and after every save), so an undo never goes back past a
 -- save. Opening and closing a directory is not an edit: it changes the
--- base, and leaves no undo step (it drops the history too, as Vim cannot
--- change lines out of it).
+-- base, and leaves no undo step. The history is built again with the
+-- directory opened or closed in each state (history.lua).
 M.bufs = {}
 
 local function is_filer(buf)
@@ -495,19 +496,28 @@ local function expand(buf, lnum, p)
   for id in pairs(exp_of(lines)) do
     exp[id] = true
   end
-  -- The text of the directory may be indented otherwise than its base.
-  local shift = p.indent - bp.indent
-  local shown = {}
-  for i, t in ipairs(add) do
-    local ws = t:match('^ *')
-    shown[i] = string.rep(' ', math.max(0, #ws + shift)) .. t:sub(#ws + 1)
+  -- Put the lines under the directory in a text (the base, the lines and
+  -- every state of the undo history), indented as the directory is there.
+  -- A text where it is not on one line is kept as it is.
+  local function put(text)
+    local at, n = find(text, p.id)
+    if n ~= 1 then
+      return text
+    end
+    local shift = view.parse(text[at]).indent - bp.indent
+    local out = vim.list_slice(text, 1, at)
+    for _, t in ipairs(add) do
+      local ws = t:match('^ *')
+      table.insert(out, string.rep(' ', math.max(0, #ws + shift)) .. t:sub(#ws + 1))
+    end
+    return vim.list_extend(out, text, at + 1)
   end
-  local base = vim.list_extend(vim.list_slice(s.lines, 1, bi), add)
-  vim.list_extend(base, s.lines, bi + 1)
-  view.unrecorded(buf, function()
-    vim.api.nvim_buf_set_lines(buf, lnum, lnum, false, shown)
-  end)
-  set_base(buf, exp, s.hidden, base)
+  local col = vim.api.nvim_win_get_cursor(0)[2]
+  history.rebuild(buf, put)
+  if vim.api.nvim_get_current_buf() == buf then
+    vim.api.nvim_win_set_cursor(0, { lnum, col })
+  end
+  set_base(buf, exp, s.hidden, put(s.lines))
   update_modified(buf)
   view.decorate(buf, st)
 end
@@ -534,9 +544,7 @@ local function close(buf, s, dirs)
   local text = lines_of(buf)
   local exp = vim.deepcopy(s.exp)
   local cut = {} -- base indexes to drop
-  local ranges = {}
   for i, d in pairs(dirs) do
-    table.insert(ranges, { i, d.last })
     if d.bi then
       local blast = subtree(s.lines, d.bi, view.parse(s.lines[d.bi]).indent)
       for j = d.bi + 1, blast do
@@ -549,18 +557,49 @@ local function close(buf, s, dirs)
     end
     exp[d.p.id] = nil
   end
-  table.sort(ranges, function(a, b) return a[1] > b[1] end)
   local base = {}
   for j, l in ipairs(s.lines) do
     if not cut[j] then
       table.insert(base, l)
     end
   end
-  view.unrecorded(buf, function()
-    for _, r in ipairs(ranges) do
-      vim.api.nvim_buf_set_lines(buf, r[1], r[2], false, {})
+  -- The lines to drop from a text (the lines and every state of the undo
+  -- history): those under each directory that is on one line there.
+  local function dropped(text)
+    local drop = {}
+    for _, d in pairs(dirs) do
+      local at, n = find(text, d.p.id)
+      if n == 1 then
+        local last = subtree(text, at, view.parse(text[at]).indent)
+        for j = at + 1, last do
+          drop[j] = true
+        end
+      end
     end
-  end)
+    return drop
+  end
+  local function shut(t)
+    local drop, out = dropped(t), {}
+    for j, l in ipairs(t) do
+      if not drop[j] then
+        table.insert(out, l)
+      end
+    end
+    return out
+  end
+  -- The cursor stays on its line, or goes to the line above the ones
+  -- dropped.
+  local cur = vim.api.nvim_win_get_cursor(0)
+  local drop, row = dropped(text), 0
+  for j = 1, cur[1] do
+    if not drop[j] then
+      row = row + 1
+    end
+  end
+  history.rebuild(buf, shut)
+  if vim.api.nvim_get_current_buf() == buf then
+    vim.api.nvim_win_set_cursor(0, { math.max(1, row), drop[cur[1]] and 0 or cur[2] })
+  end
   set_base(buf, exp, s.hidden, base)
   update_modified(buf)
   view.decorate(buf, M.bufs[buf])
