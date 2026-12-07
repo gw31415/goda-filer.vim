@@ -159,6 +159,36 @@ run('expand, move into it, collapse', function()
   check('collapsed', shown(buf), { 'd/' })
 end)
 
+run('toggle closes one level, collapse_all every level', function()
+  local dir = tmp .. '/fold'
+  write(dir, { 'a/b/c/x', 'a/y' })
+  local buf = filer.open('local:' .. dir)
+  for _, d in ipairs({ 'a/', 'b/', 'c/' }) do
+    vim.api.nvim_win_set_cursor(0, { find(buf, d), 0 })
+    filer.actions.toggle()
+  end
+  local open = { 'a/', '  b/', '    c/', '      x', '  y' }
+  check('all open', shown(buf), open)
+  -- za on a: a closes, and opens again with b/ and c/ as they were.
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  filer.actions.toggle()
+  check('a closed', shown(buf), { 'a/' })
+  filer.actions.toggle()
+  check('a open, inside as it was', shown(buf), open)
+  -- So after a read of the disk too.
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  filer.actions.toggle()
+  filer.actions.refresh()
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  filer.actions.toggle()
+  check('after a refresh', shown(buf), open)
+  -- zM closes every level: a opens with b/ closed.
+  filer.actions.collapse_all()
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  filer.actions.toggle()
+  check('after collapse_all', shown(buf), { 'a/', '  b/', '  y' })
+end)
+
 run('a move between two buffers', function()
   local a, b = tmp .. '/A', tmp .. '/B'
   write(a, { 'moved.txt', 'stay.txt' })

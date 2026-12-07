@@ -295,6 +295,21 @@ local function exp_of(lines)
   return exp
 end
 
+-- exp_of(lines), keeping from old the directories not on lines: those
+-- inside a closed directory, which open again with it as they were.
+local function exp_kept(old, lines)
+  local exp, shown = exp_of(lines), {}
+  for _, l in ipairs(lines) do
+    shown[l.id] = true
+  end
+  for id in pairs(old or {}) do
+    if not shown[id] then
+      exp[id] = true
+    end
+  end
+  return exp
+end
+
 -- Read the disk again for buf, with the directories of its state open
 -- (and the dot files flipped when flip_hidden). The edits are dropped, and
 -- so is the undo history: an undo does not go back past a read.
@@ -313,7 +328,7 @@ local function reload(buf, flip_hidden)
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
   st.holds = {}
-  set_base(buf, exp_of(page.lines), state.hidden, texts)
+  set_base(buf, exp_kept(st.base.exp, page.lines), state.hidden, texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
   return true
@@ -745,8 +760,10 @@ local function closable(text, i, p, base)
 end
 
 -- Close the directories of lines (text index -> parse of the line, none
--- inside another).
-local function close(buf, s, dirs)
+-- inside another). The directories inside them stay open or closed as they
+-- were, to show so when they open again (as a fold does), or close too
+-- when all.
+local function close(buf, s, dirs, all)
   local text = lines_of(buf)
   local exp = vim.deepcopy(s.exp)
   local cut = {} -- base indexes to drop
@@ -756,7 +773,7 @@ local function close(buf, s, dirs)
       for j = d.bi + 1, blast do
         cut[j] = true
         local id = view.parse(s.lines[j]).id
-        if id then
+        if id and all then
           exp[id] = nil
         end
       end
@@ -961,7 +978,7 @@ function M.actions.collapse_all()
     i = i + 1
   end
   if any then
-    close(buf, s, dirs)
+    close(buf, s, dirs, true)
   end
   if #left > 0 then
     warn('left open, with edits inside: ' .. table.concat(left, ' '))
