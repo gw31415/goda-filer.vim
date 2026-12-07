@@ -193,9 +193,19 @@ run('never replaces', function()
   local buf = filer.open('local:' .. dir)
   local i = find(buf, 'a')
   set(buf, i, (line(buf, i):gsub('a$', '.b')))
+  -- .b is hidden, so only the save finds it: not saved, and shown on the
+  -- line until the buffer changes.
+  local notify, msg = vim.notify, nil
+  vim.notify = function(m) msg = m end
   save()
-  check('reported', reported and reported.ops[1].status, 'failed')
+  vim.notify = notify
+  check('not saved', asked, nil)
+  check('message', msg and msg:find('already exists') ~= nil, true)
+  vim.wait(200, function() return false end)
+  check('shown', vim.tbl_map(function(d) return d.code end, vim.diagnostic.get(buf, { namespace = filer.diagnostic_namespace() })), { 'exists' })
   check('kept', vim.fn.readfile(dir .. '/.b'), { 'content of .b' })
+  check('both kept', ls(dir), { '.b', 'a' })
+  vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
 run('an rclone remote', function()
