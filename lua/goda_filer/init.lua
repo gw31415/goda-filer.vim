@@ -30,17 +30,17 @@ local defaults = {
   -- Icons from mini.icons or nvim-web-devicons when either is there.
   icons = true,
   -- Keys of the filer buffers: a key = the name of an action (or false).
+  -- Only keys whose meaning Vim already has (netrw, folds, gx) are mapped;
+  -- the other actions (enter, toggle_hidden, close) have no key unless one
+  -- is given here.
   mappings = {
     ['<CR>'] = 'select',
     ['-'] = 'parent',
-    ['='] = 'enter',
     ['za'] = 'toggle',
     ['zc'] = 'collapse',
     ['zM'] = 'collapse_all',
-    ['g.'] = 'toggle_hidden',
     ['gx'] = 'system_open',
     ['<C-l>'] = 'refresh',
-    ['q'] = 'close',
   },
 }
 
