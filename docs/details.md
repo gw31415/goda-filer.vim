@@ -63,6 +63,26 @@ nmap <buffer> <C-]> <Plug>(goda-filer-enter)
 
 ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor` だけをウィンドウに設定する。`cursorline` や `wrap` などの見た目は `ftplugin/goda_filer.lua` などで自分で決める。
 
+## 同梱しないもの
+
+次の2つは goda-filer に入っていない。要るなら自分の設定に書く。
+
+- **既定のファイラ:** `:edit .` などでディレクトリを開いたときに goda-filer で開く。ディレクトリのバッファの `BufEnter` から `goda_filer#open(path)` を呼ぶ。
+- **URL 風の open:** `:edit goda-filer://~/src` のように名前で開く。セッションや `:restart` でファイラのバッファを戻すのにも要る。
+
+```lua
+vim.api.nvim_create_autocmd('BufReadCmd', {
+  pattern = 'goda-filer://*',
+  callback = function(a)
+    local spec = a.match:gsub('^goda%-filer://', ''):gsub(' %(%d+%)$', '')
+    vim.fn['goda_filer#open'](spec, { buf = a.buf })
+  end,
+})
+-- rclone のリモートのファイルは goda-filer-file://spec を goda_filer#open_file() で同じように読む
+```
+
+ファイラが自分で作ったバッファは、これが無くても `:edit` で読み直せる。
+
 ## 遅延読み込み
 
 遅延読み込みにしてよい（`<Plug>(goda-filer-open)` か `goda_filer#open()` で読む）。ただし、まだ読んでいないプラグインの Go のコードを goda.vim が見つけられないプラグインマネージャー（プラグインを別々の場所に置くもの、古いバージョンを残すもの）では、goda.vim の `g:goda#workspace` に入っているプラグインの場所を設定する。設定しないと、このプラグインは go.mod に書いたバージョンでビルドされる。
