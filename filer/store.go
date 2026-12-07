@@ -57,7 +57,9 @@ type View struct {
 	// names. Its directories are shown open when first seen (but those a
 	// backend.Folded keeps closed).
 	Labeled bool
-	seen    map[int]bool
+	// Arranged: the backend is a backend.Arranger, whose lines move too.
+	Arranged bool
+	seen     map[int]bool
 	// hiddenIn: by directory listed last, how many of its entries are dot
 	// files not shown.
 	hiddenIn map[int]int
@@ -342,6 +344,9 @@ func (s *Session) Open(ctx context.Context, buf int, spec string) (*View, error)
 	v := &View{Buf: buf, Spec: spec, Key: r.Key, Root: root.ID, Expanded: map[int]bool{}}
 	if _, ok := r.B.(backend.Labeler); ok {
 		v.Labeled, v.seen = true, map[int]bool{}
+	}
+	if _, ok := r.B.(backend.Arranger); ok {
+		v.Arranged = true
 	}
 	s.views[buf] = v
 	return v, nil
@@ -807,7 +812,14 @@ func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 	if _, err := io.Copy(&b, rc); err != nil {
 		return File{}, err
 	}
-	return File{Text: b.String(), ReadOnly: r.B.Info().ReadOnly, Path: r.Dir}, nil
+	return File{Text: b.String(), ReadOnly: fileReadOnly(r.B), Path: r.Dir}, nil
+}
+
+// fileReadOnly: the files of b are not written. Those of a Labeler are
+// not (its lines are labels: what it opens is to read).
+func fileReadOnly(b backend.Backend) bool {
+	_, labeler := b.(backend.Labeler)
+	return b.Info().ReadOnly || labeler
 }
 
 // Write writes text to the file of spec, replacing it.
@@ -816,7 +828,7 @@ func (s *Session) Write(ctx context.Context, spec, text string) error {
 	if err != nil {
 		return err
 	}
-	if r.B.Info().ReadOnly {
+	if fileReadOnly(r.B) {
 		return fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
 	}
 	_, err = r.B.Put(ctx, r.Dir, strings.NewReader(text), backend.PutHint{Size: int64(len(text)), Overwrite: true})

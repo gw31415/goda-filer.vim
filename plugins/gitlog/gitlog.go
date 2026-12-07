@@ -1,6 +1,7 @@
 // Package gitlog is the built-in plugin "gitlog" of goda-filer.vim: three
-// read-only backends that show the history of a Git repository, so that the
-// filer browses it the way it browses files.
+// backends that show the history of a Git repository, so that the filer
+// browses it the way it browses files. The tree and the changes are
+// read-only; the log is edited to rewrite the history (rewrite.go).
 //
 //	the log       the commits of HEAD, newest first: "gitlog:/path/to/repo"
 //	the tree      the whole tree of a commit: "gittree:/path/to/repo:a1b2c3d"
@@ -197,6 +198,7 @@ func (r *repo) git(ctx context.Context, args ...string) ([]byte, error) {
 type commit struct {
 	hash, short string
 	parent      string // the first parent ("" for a root commit)
+	parents     int
 	date        time.Time
 	subject     string
 	author      string
@@ -215,7 +217,7 @@ func parseCommit(rec string) *commit {
 	}
 	c := &commit{hash: f[0], short: f[1], author: f[4], refs: f[5], subject: f[6]}
 	if ps := strings.Fields(f[2]); len(ps) > 0 {
-		c.parent = ps[0]
+		c.parent, c.parents = ps[0], len(ps)
 	}
 	if sec, err := strconv.ParseInt(f[3], 10, 64); err == nil {
 		c.date = time.Unix(sec, 0)
@@ -467,7 +469,7 @@ type Log struct {
 func (r *repo) log(d Domains) *Log { return &Log{r: r, d: d} }
 
 func (b *Log) Info() backend.Info {
-	return backend.Info{Name: "git log", ReadOnly: true, ModTimePrecision: time.Second}
+	return backend.Info{Name: "git log", ModTimePrecision: time.Second}
 }
 
 // InOrder: the commits are listed newest first (backend.Ordered); the
@@ -563,8 +565,8 @@ func (b *Log) Link(p string) string {
 
 func (b *Log) Up() (string, string) { return "", "" }
 
-// The labels are not edited: the log is read-only (the filer refuses
-// before it asks).
+// The labels are edited as lines of an arrangement (Arrange, rewrite.go),
+// not one by one.
 
 func (b *Log) CheckRelabel(p, old, new string) (string, bool, error) {
 	return "", false, readOnly(p)
@@ -852,6 +854,7 @@ func mark(ch *change) plugins.Mark {
 // The backends are of these capabilities.
 var (
 	_ backend.Labeler    = (*Log)(nil)
+	_ backend.Arranger   = (*Log)(nil)
 	_ backend.LabelGuide = (*Log)(nil)
 	_ backend.Ordered    = (*Log)(nil)
 	_ backend.Folded     = (*Log)(nil)

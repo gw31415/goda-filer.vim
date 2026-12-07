@@ -189,7 +189,7 @@ func TestLog(t *testing.T) {
 		"  b.txt A",
 	})
 	info, err := s.RootInfo(1)
-	if err != nil || info["labeled"] != true || info["read_only"] != true || info["parent"] != nil {
+	if err != nil || info["labeled"] != true || info["read_only"] != false || info["parent"] != nil {
 		t.Fatalf("root info %v %v", info, err)
 	}
 	// A commit opens its tree.
@@ -289,13 +289,6 @@ func refused(t *testing.T, s *filer.Session, e filer.Edit) {
 func TestReadOnly(t *testing.T) {
 	dir, _, second := repo(t)
 	s := newSession()
-	lv := open(t, s, 1, "gitlog:"+dir)
-	e := lv.edit
-	e.Lines = slices.Clone(e.Lines)
-	m := idRe.FindString(e.Lines[0])
-	e.Lines[0] = m + "2026-12-01 other"
-	refused(t, s, e)
-
 	for _, spec := range []string{"gittree:" + dir + ":" + second, "gitdiff:" + dir + ":" + second} {
 		v := open(t, s, 2, spec)
 		last := len(v.edit.Lines) - 1

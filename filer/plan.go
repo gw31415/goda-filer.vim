@@ -25,7 +25,7 @@ type Edit struct {
 
 // Op is one change of a plan, for the user to confirm.
 type Op struct {
-	Kind string `json:"kind"` // create, move, copy, relabel, trash, delete
+	Kind string `json:"kind"` // create, move, copy, relabel, arrange, trash, delete
 	Src  string `json:"src,omitempty"`
 	Dst  string `json:"dst,omitempty"`
 	Dir  bool   `json:"dir"`
@@ -40,6 +40,8 @@ type Op struct {
 	pl    *pline
 	node  *Node         // the source (move, copy, delete)
 	trash plugins.Trash // the trash of a trash
+	// arrange: the arrangement an "arrange" op is a step of.
+	arrange *arrangeJob
 }
 
 // Plan is the changes that saving the buffers makes.
@@ -64,7 +66,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		// What only a plan finds stays shown while the buffer is as it is.
 		by := map[int][]Problem{}
 		for _, pr := range pe.Problems {
-			if pr.Code == "exists" || pr.Code == "read-only" || pr.Code == "bad-label" {
+			if pr.Code == "exists" || pr.Code == "read-only" || pr.Code == "bad-label" || pr.Code == "bad-arrange" {
 				by[pr.Buf] = append(by[pr.Buf], pr)
 			}
 		}
@@ -86,6 +88,16 @@ type analysis struct {
 	deletes []*Node // the top one of each deleted tree
 	gone    map[int]*Node
 	bufs    []int
+	// arranged: the lines of each view of a backend.Arranger (by buffer),
+	// which the backend checks as a whole, and the entries of its base on
+	// no line.
+	arranged []*arrangedView
+}
+
+type arrangedView struct {
+	view  *View
+	lines []*pline
+	gone  []*Node
 }
 
 // analyze reads the edits against s.nodes. It goes on past a problem, so
@@ -114,6 +126,28 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		root := s.nodes[v.Root]
 		if root == nil {
 			ps.atBuf(e.Buf, "gone", v.Spec+" is gone")
+			continue
+		}
+		if v.Arranged {
+			av := &arrangedView{view: v, lines: s.parseArranged(v, e.Lines, &ps)}
+			for _, o := range a.arranged {
+				if o.view.Key == v.Key {
+					ps.atBuf(e.Buf, "views-differ", v.Spec+" is changed in two buffers: save one of them")
+				}
+			}
+			on := map[int]bool{}
+			for _, pl := range av.lines {
+				on[pl.id] = true
+			}
+			ids := slices.Clone(e.Visible)
+			sort.Ints(ids)
+			for _, id := range ids {
+				if n, ok := s.nodes[id]; ok && !on[id] && n.Key == v.Key {
+					av.gone = append(av.gone, n)
+				}
+			}
+			a.arranged = append(a.arranged, av)
+			delete(visible, e.Buf)
 			continue
 		}
 		if v.Labeled {
@@ -224,6 +258,22 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	})
 
 	s.checkInside(a.lines, &ps)
+
+	// The lines of the Arrangers are checked by their backends (in a
+	// plan); here they only get their kinds, for their colours.
+	for _, av := range a.arranged {
+		for _, pl := range av.lines {
+			switch {
+			case pl.id == 0:
+				pl.kind = kNew
+			case pl.final != s.nodes[pl.id].Path:
+				pl.kind = kMove
+			default:
+				pl.kind = kStay
+			}
+		}
+		a.lines = append(a.lines, av.lines...)
+	}
 	return a, ps
 }
 
@@ -237,7 +287,20 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	// The ops, in the order of the lines, then the deletes.
 	counts := map[string]int{}
 	simple := true
+	for _, av := range a.arranged {
+		ops, err := s.arrangeOps(ctx, av, &ps)
+		if err != nil {
+			return nil, err
+		}
+		if len(ops) > 0 {
+			simple = false
+		}
+		p.Ops = append(p.Ops, ops...)
+	}
 	for _, pl := range p.lines {
+		if pl.arranged {
+			continue
+		}
 		if pl.labeled {
 			n := s.nodes[pl.id]
 			if pl.label == n.Label {
@@ -320,6 +383,72 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	s.nextPlan++
 	s.plans[p.ID] = p
 	return p, nil
+}
+
+// arrangeOps asks the backend of av what saving its lines does: an op
+// for each step (all of them sharing the one arrangement, made at once),
+// or the problems at the lines.
+func (s *Session) arrangeOps(ctx context.Context, av *arrangedView, ps *problems) ([]*Op, error) {
+	v := av.view
+	root := s.nodes[v.Root]
+	b := s.backends[v.Key]
+	src := s.display(v.Key, root.Path)
+	if err := s.writable(v.Key, src); err != nil {
+		ps.atBuf(v.Buf, "read-only", err.Error())
+		return nil, nil
+	}
+	for _, pl := range av.lines {
+		if pl.bad {
+			return nil, nil // told already
+		}
+	}
+	arr := backend.Arrangement{Root: root.Path, Lines: make([]backend.Placed, len(av.lines))}
+	index := map[*pline]int{}
+	for i, pl := range av.lines {
+		index[pl] = i
+	}
+	for i, pl := range av.lines {
+		pc := backend.Placed{At: pl.final, Parent: -1, Label: pl.label, Dir: pl.dir}
+		if pl.id != 0 {
+			pc.Path = s.nodes[pl.id].Path
+		}
+		if pl.parent != nil {
+			pc.Parent = index[pl.parent]
+		}
+		arr.Lines[i] = pc
+	}
+	for _, n := range av.gone {
+		arr.Gone = append(arr.Gone, n.Path)
+	}
+	steps, lps := b.(backend.Arranger).CheckArrange(ctx, arr)
+	if len(lps) > 0 {
+		for _, lp := range lps {
+			if lp.Line >= 0 && lp.Line < len(av.lines) {
+				ps.at(av.lines[lp.Line], "bad-arrange", lp.Msg)
+			} else {
+				ps.atBuf(v.Buf, "bad-arrange", lp.Msg)
+			}
+		}
+		return nil, nil
+	}
+	job := &arrangeJob{key: v.Key, arr: arr}
+	var ops []*Op
+	for _, st := range steps {
+		op := &Op{Kind: "arrange", Src: src, Dir: true, Note: st.What, arrange: job}
+		if st.Line >= 0 && st.Line < len(av.lines) {
+			op.pl = av.lines[st.Line]
+		}
+		ops = append(ops, op)
+	}
+	return ops, nil
+}
+
+// arrangeJob is an arrangement to make (backend.Arranger), shared by the
+// ops of its steps.
+type arrangeJob struct {
+	key  string
+	arr  backend.Arrangement
+	done bool
 }
 
 // checkInside refuses to move a directory into itself or below it: the

@@ -24,6 +24,7 @@ local labels = {
   move = { 'Move', 'GodaFilerOpMove' },
   copy = { 'Copy', 'GodaFilerOpCopy' },
   relabel = { 'Change', 'GodaFilerOpMove' },
+  arrange = { 'Rewrite', 'GodaFilerOpMove' },
   remove = { 'Remove', 'GodaFilerOpDelete' },
   trash = { 'Trash', 'GodaFilerOpTrash' },
   delete = { 'Delete for good', 'GodaFilerOpDelete' },
@@ -50,6 +51,9 @@ local function describe(op)
     text = dirmark(op, op.dst)
   elseif op.kind == 'relabel' then
     text = dirmark(op, op.src) .. '  ' .. (op.from or '') .. ' → ' .. (op.to or '')
+  elseif op.kind == 'arrange' then
+    -- A step of a new arrangement (backend.Arranger): the backend says it.
+    return op.note or ''
   else
     text = dirmark(op, op.src)
   end

@@ -1171,7 +1171,7 @@ run('the history of a Git repository: the log, a tree, its changes', function()
   -- The labels, newest first (the names are beside them, not text).
   local today = os.date('%Y-%m-%d')
   check('log', shown(buf), { today .. ' second', today .. ' first' })
-  check('log read-only', vim.bo[buf].modifiable, false)
+  check('log editable', vim.bo[buf].modifiable, true)
   -- The date of a commit, the hash and the refs are coloured.
   local groups = {}
   for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
@@ -1218,6 +1218,57 @@ run('the history of a Git repository: the log, a tree, its changes', function()
   local log = vim.api.nvim_get_current_buf()
   check('parent', vim.api.nvim_buf_get_name(log), 'goda-filer://gitlog:' .. dir .. ':')
   check('parent cursor', vim.api.nvim_win_get_cursor(0)[1], 2)
+end)
+
+run('rewriting the history in the log', function()
+  local dir = tmp .. '/rewrite'
+  vim.fn.mkdir(dir, 'p')
+  local function git(...)
+    local out = vim.fn.system(vim.list_extend({ 'git', '-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t' }, { ... }))
+    assert(vim.v.shell_error == 0, out)
+    return vim.trim(out)
+  end
+  git('init', '-q', '-b', 'main')
+  for _, c in ipairs({ 'one', 'two', 'three' }) do
+    write(dir, { c .. '.txt' })
+    git('add', '.')
+    git('commit', '-qm', c)
+  end
+  local tree = git('rev-parse', 'HEAD^{tree}')
+  local buf = filer.open('gitlog:' .. dir)
+  local today = os.date('%Y-%m-%d')
+  check('rewrite log', shown(buf), { today .. ' three', today .. ' two', today .. ' one' })
+  -- dd on three, p on two: the new order.
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.cmd('normal! dd')
+  vim.cmd('normal! p')
+  -- Reword one.
+  local i = find(buf, today .. ' one')
+  set(buf, i, (line(buf, i):gsub('one$', 'first')))
+  save()
+  check('rewrite asked', asked and asked.ops[1].kind, 'arrange')
+  check('rewrite subjects', vim.split(git('log', '--format=%s'), '\n'), { 'two', 'three', 'first' })
+  check('rewrite tree', git('rev-parse', 'HEAD^{tree}'), tree)
+  check('rewrite shown', shown(buf), { today .. ' two', today .. ' three', today .. ' first' })
+  check('rewrite unmodified', vim.bo[buf].modified, false)
+  -- A conflict-free fixup: three right under two (open).
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  filer.actions.expand()
+  check('rewrite open', shown(buf), { today .. ' two', '  ', today .. ' three', today .. ' first' })
+  vim.api.nvim_win_set_cursor(0, { 3, 0 })
+  vim.cmd('normal! dd')
+  put(buf, 1, 'p')
+  check('fixup put', shown(buf), { today .. ' two', '  ' .. today .. ' three', '  ', today .. ' first' })
+  save()
+  check('fixup subjects', vim.split(git('log', '--format=%s'), '\n'), { 'two', 'first' })
+  check('fixup files', vim.split(git('show', '--format=', '--name-only', 'HEAD'), '\n'), { 'three.txt', 'two.txt' })
+  -- The date cannot be changed: not saved.
+  set(buf, 1, (line(buf, 1):gsub('%d%d%d%d%-%d%d%-%d%d', '1999-01-01')))
+  asked = nil
+  pcall(save)
+  check('date refused', asked, nil)
+  check('date still modified', changed(buf), true)
+  vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
 if #failures > 0 then

@@ -124,7 +124,22 @@ func (r *run) do(p *Plan) error {
 		}
 	}
 
-	// 3. Relabels, then deletes.
+	// 3. The arrangements (each made at once), relabels, then deletes.
+	for _, op := range p.Ops {
+		j := op.arrange
+		if op.Kind != "arrange" || j.done {
+			continue
+		}
+		j.done = true
+		if err := s.backends[j.key].(backend.Arranger).Arrange(r.ctx, j.arr); err != nil {
+			return fail(op, err)
+		}
+		for _, o := range p.Ops {
+			if o.arrange == j {
+				o.Status = "done"
+			}
+		}
+	}
 	for _, op := range p.Ops {
 		if op.Kind != "relabel" {
 			continue
@@ -155,7 +170,7 @@ func (r *run) do(p *Plan) error {
 	// in it.
 	for _, pl := range p.lines {
 		op := ops[pl]
-		if op == nil || op.Kind == "relabel" {
+		if op == nil || op.Kind == "relabel" || op.Kind == "arrange" {
 			continue
 		}
 		key := pl.view.Key

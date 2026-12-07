@@ -4,7 +4,7 @@
 //
 // A Backend must implement the seven methods of Backend. Everything else is
 // an optional capability (Mover, Copier, Purger, Linker, Localizer,
-// Labeler, Ordered, Folded, Neighbor) found with a type assertion; the filer falls back to the
+// Labeler, Arranger, Ordered, Folded, Neighbor) found with a type assertion; the filer falls back to the
 // required methods when a backend lacks one. A backend is opened by a plugin (package plugins),
 // and so are the trash and the marks (Git status): they are plugins too,
 // not capabilities of a backend.
@@ -148,8 +148,8 @@ type Localizer interface {
 // the Git status of a file, say). Its buffers show each line as the label,
 // the name beside it and not part of the text, and every directory open at
 // first. A line is changed by editing its label (Relabel), or deleted
-// (Remove); lines are not added, copied or moved there, and names are not
-// edited.
+// (Remove); lines are not added, copied or moved there (but in an
+// Arranger), and names are not edited. Its files are read, not written.
 type Labeler interface {
 	// CheckRelabel checks a change of the label of p (Entry.Label) from
 	// old to new before it is saved: what it does, in a few words, and
@@ -193,6 +193,65 @@ type Neighbor interface {
 	// above the tree of a commit), and the name of the entry there that
 	// leads here.
 	Up() (spec, name string)
+}
+
+// Arranger is a Labeler whose lines can be moved as well: put in another
+// order (in a directory it lists in order, Ordered) or under another line,
+// and new directory lines typed to hold them. Lines are still not copied.
+// A buffer of an Arranger is saved as a whole: the filer gives the backend
+// the new arrangement of the lines (with their labels, and the entries
+// whose lines are gone), and the backend says what it does, step by step,
+// or refuses it, line by line. Relabel and Remove are not used for it.
+// What a moved line means is the backend's (the commits of a log: a new
+// order, or one commit put into another).
+type Arranger interface {
+	Labeler
+	// CheckArrange checks a new arrangement before it is saved: the steps
+	// it makes, for the user to confirm, or the problems that refuse it
+	// (each at a line, Line -1 for the whole buffer). It changes nothing.
+	CheckArrange(ctx context.Context, a Arrangement) ([]Step, []LineProblem)
+	// Arrange makes it.
+	Arrange(ctx context.Context, a Arrangement) error
+}
+
+// Arrangement is the lines of a buffer of an Arranger, as saved.
+type Arrangement struct {
+	// Root is the directory the buffer shows.
+	Root string
+	// Lines in the order of the buffer.
+	Lines []Placed
+	// Gone are the entries the buffer showed that are on no line. An
+	// entry it did not show (in a closed directory) is on no line either,
+	// and stays with the line above it.
+	Gone []string
+}
+
+// Placed is a line of an Arrangement.
+type Placed struct {
+	// Path is the entry of the line, as read; "" for a new line.
+	Path string
+	// At is where the line is now: the At of the line it is under (Root
+	// for none) joined with the name of its entry (the text typed, without
+	// its "/", for a new line).
+	At string
+	// Parent is the index in Lines of the line it is under; -1 for none.
+	Parent int
+	Label  string
+	Dir    bool
+}
+
+// Step is a change an Arrangement makes, in a few words.
+type Step struct {
+	What string
+	// Line is the line it is about (an index in Lines; -1 for none).
+	Line int
+}
+
+// LineProblem is why an Arrangement cannot be saved, at a line (an index
+// in Lines; -1 for the whole buffer).
+type LineProblem struct {
+	Line int
+	Msg  string
 }
 
 // LabelGuide is a Labeler that helps to write its labels: which labels an

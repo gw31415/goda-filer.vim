@@ -31,6 +31,7 @@ const (
 //	views-differ   an entry changed in one buffer but not in another
 //	read-only      a change to a read-only backend
 //	gone           the buffer's directory is gone
+//	bad-arrange    a backend.Arranger refuses the lines (in a plan)
 
 type problems []Problem
 

@@ -29,6 +29,8 @@ type pline struct {
 	// is the text after its ID.
 	labeled bool
 	label   string
+	// A line of a view of a backend.Arranger: it may move (parseArranged).
+	arranged bool
 }
 
 type kind int
@@ -170,6 +172,67 @@ func (s *Session) parseLabeled(v *View, lines []string, ps *problems) []*pline {
 			seen[id] = true
 			pl.name, pl.dir, pl.final = backend.Base(n.Path), n.isDir(), n.Path
 		}
+		out = append(out, pl)
+	}
+	return out
+}
+
+// parseArranged parses the lines of a view of a backend.Arranger: a tree,
+// as parseBuffer reads it, of the entries of the view, with their labels.
+// A line moves (the backend says what that means), but is not copied: a
+// second line of an ID is a problem. A line without an ID is a new one,
+// its label its name.
+func (s *Session) parseArranged(v *View, lines []string, ps *problems) []*pline {
+	type frame struct {
+		indent int
+		pl     *pline
+	}
+	var stack []frame
+	var out []*pline
+	seen := map[int]bool{}
+	root := s.nodes[v.Root]
+	for i, text := range lines {
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		indent, id, name, dir, col, endCol := parseLine(text)
+		label := strings.TrimRight(text[col:], "\r \t")
+		pl := &pline{buf: v.Buf, view: v, lnum: i + 1, id: id, indent: indent, col: col, endCol: endCol,
+			labeled: true, arranged: true, label: label}
+		n, ok := s.nodes[id]
+		switch {
+		case id == 0:
+			pl.name, pl.dir = name, dir
+			if err := checkName(name); err != nil {
+				ps.at(pl, "bad-name", err.Error())
+			}
+		case !ok || n.Key != v.Key:
+			ps.at(pl, "unknown-entry", fmt.Sprintf("unknown entry /%d: undo the change", id))
+			pl.id = 0
+		case seen[id]:
+			ps.at(pl, "labeled-copy", "lines cannot be copied here: delete this one")
+		default:
+			seen[id] = true
+			pl.name, pl.dir = backend.Base(n.Path), n.isDir()
+		}
+		for len(stack) > 0 && stack[len(stack)-1].indent >= indent {
+			stack = stack[:len(stack)-1]
+		}
+		if len(stack) > 0 {
+			pl.parent = stack[len(stack)-1].pl
+		}
+		stack = append(stack, frame{indent, pl})
+		if pl.parent != nil && !pl.parent.dir && !pl.parent.bad {
+			ps.at(pl, "under-file", fmt.Sprintf("this line is under the file %q", pl.parent.name))
+		}
+		if pl.parent != nil && pl.parent.bad {
+			pl.bad = true
+		}
+		parent := root.Path
+		if pl.parent != nil {
+			parent = pl.parent.final
+		}
+		pl.final = backend.Join(parent, pl.name)
 		out = append(out, pl)
 	}
 	return out
