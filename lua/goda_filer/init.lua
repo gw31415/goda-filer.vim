@@ -466,6 +466,11 @@ local function load(buf, spec)
   set_base(buf, exp_of(page.lines), config.get('hidden'), texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
+  -- A buffer already in a window (a session that gives a filer its name
+  -- with :file and reads it later) gets no BufWinEnter: hide the IDs there.
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    view.window_options(win)
+  end
   return buf
 end
 
