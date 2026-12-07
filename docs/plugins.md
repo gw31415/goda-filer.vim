@@ -6,9 +6,9 @@ core はファイラの編集・計画・実行と描画だけを持ち、ロー
 
 | 側 | 能力 | 聞き方 | 既定で入るもの |
 |---|---|---|---|
-| Go | バックエンド（root を開く） | spec のドメインで選ぶ | local・rclone・git |
+| Go | バックエンド（root を開く） | spec のドメインで選ぶ | local・rclone・gitstatus・gitlog |
 | Go | ゴミ箱（削除をゴミ箱へ） | 並べた順に聞き、最初に引き受けたもの。どれも引き受けなければ完全に削除 | trash |
-| Go | 印（項目の印） | 並べた全部。同じ項目は先に並べたもの | git・gitstatus |
+| Go | 印（項目の印） | 並べた全部。同じ項目は先に並べたもの | git・gitstatus・gitlog |
 | Lua | `icon`（項目のアイコン） | `order` の小さい順に聞き、最初に返したもの。どれも返さなければ ▸・▾ と空白 | （無し。下の例） |
 
 ## Go のプラグイン
@@ -40,11 +40,17 @@ func main() {
 | `trash.New()` | `plugins/trash` | ローカルのファイルの削除をゴミ箱へ（macOS は `~/.Trash`、ほかは freedesktop.org のゴミ箱） |
 | `git.New()` | `plugins/git` | ローカルの Git の作業ツリーで、名前の後ろに状態（M・A・?・! など）を出す。git を待たない印（`plugins.Late`） |
 | `gitstatus.Opener()`・`gitstatus.Marker()` | `plugins/gitstatus` | Git の変更の一覧を開く。行の文字は状態の2文字（`M.`・`.M`・`??` など）で、書き換えるとステージする・外す・変更を捨てる（[詳しい説明](gitstatus.md)） |
+| `gitlog.Domains{…}` の `LogOpener()`・`TreeOpener()`・`ChangesOpener()`、`gitlog.Marker()` | `plugins/gitlog` | Git の履歴を読むだけで開く。コミットの一覧、コミットのツリー全体、コミットで変わったファイルだけの3つのドメイン（[詳しい説明](gitlog.md)） |
 | `lsp.Reporter(addr)` | `plugins/lsp` | 保存できない編集を、診断だけの言語サーバーで出す（`unix:PATH`・`tcp:HOST:PORT`。[詳しい説明](details.md#lsp-で出す)） |
 
 バックエンドを書くときは `backend.Opener` を実装する。`OpenRoot(ctx, path)` はドメインより後ろのパスを受け取り、`backend.Root{B, Key, Dir}` を返す。`Key` は spec のうち `Dir` より前の部分（local なら `/`、rclone なら `gdrive:`）で、バッファの名前は `ドメイン:` + `Key` + `Dir` になる。開けないパスにはエラーを返す。
 
 行の文字は項目のラベルで、ふつうはラベルが名前になる（書き換えると名前の変更）。バックエンドが `backend.Labeler` を実装すると、項目は名前とは別のラベル（`Entry.Label`）を持ち、行の文字はそのラベルになって、書き換えの保存は `Relabel` になる。名前は行の後ろに飾りの文字で出る。そのバッファでは行を足す・移す・複製することはできず、行を消すと `Remove` になる。`gitstatus` がその例。さらに `backend.LabelGuide` を実装すると、項目ごとに書けるラベルとその意味を言えるようになり、LSP の補完とホバーに出る（[詳しい説明](details.md#lsp-で出す)）。core はラベルの中身を見ない。
+
+ほかに、形式によらない任意の能力が2つある。
+
+- `backend.Ordered`: `InOrder(dir)` が真のディレクトリは、`List` の返した順のまま出す（コミットを新しい順に、など）。ほかはディレクトリを先に名前順に並べる。
+- `backend.Neighbor`: 項目や root が、ほかのバックエンドの root（spec）につながる。`Link(p)` はその項目を開いたとき代わりに開く spec（`<CR>`・`(goda-filer-enter)` で移る）、`Up()` は root の親の spec とそこでの項目の名前（`(goda-filer-parent)` で移り、カーソルをその項目に置く）、`Alternate(p)` はそのディレクトリの別の見え方の spec（`(goda-filer-alternate)` で移る）。無いものは `""` を返す。`gitlog` がその例。
 
 ## Lua のプラグイン
 

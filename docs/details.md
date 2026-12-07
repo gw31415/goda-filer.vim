@@ -136,6 +136,7 @@ nmap <buffer> <C-]> <Plug>(goda-filer-enter)
 | `(goda-filer-refresh)` | 読み直す |
 | `(goda-filer-enter)` | カーソルのディレクトリをルートにする（既定のキーなし） |
 | `(goda-filer-toggle-hidden)` | 隠しファイルの表示を切り替える（既定のキーなし） |
+| `(goda-filer-alternate)` | バックエンドが持つ別の見え方に切り替える（コミットのツリー全体と変更だけ、など。[gitlog](gitlog.md)。既定のキーなし） |
 
 ## ウィンドウと見た目
 

@@ -1152,6 +1152,56 @@ run('the marks of a late marker come after the listing', function()
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
+run('the history of a Git repository: the log, a tree, its changes', function()
+  local dir = tmp .. '/history'
+  vim.fn.mkdir(dir, 'p')
+  local function git(...)
+    local out = vim.fn.system(vim.list_extend({ 'git', '-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t' }, { ... }))
+    assert(vim.v.shell_error == 0, out)
+    return vim.trim(out)
+  end
+  git('init', '-q')
+  write(dir, { 'a.txt', 'sub/b.txt' })
+  git('add', '.')
+  git('commit', '-qm', 'first')
+  vim.fn.writefile({ 'changed' }, dir .. '/a.txt')
+  git('commit', '-qam', 'second')
+  local head = git('rev-parse', '--short', 'HEAD')
+  local buf = filer.open('gitlog:' .. dir)
+  -- The labels, newest first (the names are beside them, not text).
+  local today = os.date('%Y-%m-%d')
+  check('log', shown(buf), { today .. ' second', today .. ' first' })
+  check('log read-only', vim.bo[buf].modifiable, false)
+  -- <CR> on a commit: its tree, in the same buffer.
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  filer.actions.select()
+  local tree = vim.api.nvim_get_current_buf()
+  check('tree name', vim.api.nvim_buf_get_name(tree), 'goda-filer://gittree:' .. dir .. ':' .. head .. ':')
+  check('tree', shown(tree), { 'sub/', 'a.txt' })
+  -- The other view: the changes only, the cursor on the same name.
+  vim.api.nvim_win_set_cursor(0, { find(tree, 'a.txt'), 0 })
+  filer.actions.alternate()
+  local diff = vim.api.nvim_get_current_buf()
+  check('diff name', vim.api.nvim_buf_get_name(diff), 'goda-filer://gitdiff:' .. dir .. ':' .. head .. ':')
+  check('diff', shown(diff), { 'a.txt' })
+  check('diff cursor', vim.api.nvim_win_get_cursor(0)[1], find(diff, 'a.txt'))
+  filer.actions.alternate()
+  check('back to the tree', vim.api.nvim_buf_get_name(0), 'goda-filer://gittree:' .. dir .. ':' .. head .. ':')
+  -- A file reads as it is in the commit, and cannot be written.
+  vim.api.nvim_win_set_cursor(0, { find(vim.api.nvim_get_current_buf(), 'a.txt'), 0 })
+  filer.actions.select()
+  check('file', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'changed' })
+  check('file name', vim.api.nvim_buf_get_name(0), 'goda-filer-file://gittree:' .. dir .. ':' .. head .. ':a.txt')
+  check('file read-only', vim.bo.readonly or not vim.bo.modifiable, true)
+  vim.cmd('bwipeout!')
+  -- The parent of a tree is the log, the cursor on its commit.
+  filer.open('gittree:' .. dir .. ':HEAD~1')
+  filer.actions.parent()
+  local log = vim.api.nvim_get_current_buf()
+  check('parent', vim.api.nvim_buf_get_name(log), 'goda-filer://gitlog:' .. dir .. ':')
+  check('parent cursor', vim.api.nvim_win_get_cursor(0)[1], 2)
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

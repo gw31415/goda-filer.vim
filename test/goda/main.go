@@ -1,5 +1,6 @@
 // The binary of the e2e tests: local files and the rclone memory remote
-// (also as "ro", read-only), and no trash (deletes are for good).
+// (also as "ro", read-only), the history of a Git repository (gitlog:,
+// gittree:, gitdiff:), and no trash (deletes are for good).
 package main
 
 import (
@@ -13,18 +14,23 @@ import (
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/godafiler"
 	"github.com/gw31415/goda-filer.vim/plugins"
+	"github.com/gw31415/goda-filer.vim/plugins/gitlog"
 	"github.com/gw31415/goda-filer.vim/plugins/local"
 	"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 )
 
 func main() {
+	git := gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}
 	host.Main(godafiler.Plugin(godafiler.Options{
 		Backends: map[string]backend.Opener{
-			"local":  local.Opener(),
-			"rclone": rclonefs.Opener(),
-			"ro":     readOnly(rclonefs.Opener()),
+			"local":     local.Opener(),
+			"rclone":    rclonefs.Opener(),
+			"ro":        readOnly(rclonefs.Opener()),
+			git.Log:     git.LogOpener(),
+			git.Tree:    git.TreeOpener(),
+			git.Changes: git.ChangesOpener(),
 		},
-		Markers: []plugins.Marker{lateMarker{}},
+		Markers: []plugins.Marker{lateMarker{}, gitlog.Marker()},
 	}))
 }
 

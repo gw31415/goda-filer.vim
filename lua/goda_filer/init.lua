@@ -947,6 +947,11 @@ local function collapse(buf, lnum, p)
 end
 
 local function open_entry(e)
+  if e.link then
+    -- An entry that leads to the root of another backend (a commit of a
+    -- log, to its tree).
+    return move(e.link)
+  end
   if e.dir then
     return move(e.spec)
   end
@@ -1110,10 +1115,27 @@ function M.actions.parent()
   if not st.root.parent then
     return
   end
-  local from = st.root.spec
+  local name = st.root.parent_name
   local nb = move(st.root.parent)
-  if nb then
-    view.cursor_to_name(nb, vim.fn.fnamemodify(from, ':t'))
+  if nb and name then
+    view.cursor_to_name(nb, name, M.bufs[nb] and M.bufs[nb].meta)
+  end
+end
+
+-- Show the other view of the root that its backend has (the files a commit
+-- changed, for its whole tree, and back), the cursor on the same name when
+-- it is there.
+function M.actions.alternate()
+  local buf, _, p = cursor_entry()
+  local st = M.bufs[buf]
+  if not (st and st.root and st.root.alternate) then
+    return
+  end
+  local meta = p.id and st.meta[p.id]
+  local name = meta and meta.depth == 0 and meta.name
+  local nb = move(st.root.alternate)
+  if nb and name then
+    view.cursor_to_name(nb, name, M.bufs[nb] and M.bufs[nb].meta)
   end
 end
 
@@ -1124,7 +1146,9 @@ function M.actions.enter()
     return
   end
   local e = entry(p.id)
-  if e and e.dir then
+  if e and e.link then
+    move(e.link)
+  elseif e and e.dir then
     move(e.spec)
   end
 end

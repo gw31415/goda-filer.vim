@@ -1,10 +1,10 @@
 // Package backend is the small file system API that goda-filer.vim edits:
 // the greatest common denominator of a local directory, an rclone remote and
-// the virtual trees of Git (a commit, the index, a stash).
+// the virtual trees of Git (the log, a commit, the index).
 //
 // A Backend must implement the seven methods of Backend. Everything else is
 // an optional capability (Mover, Copier, Purger, Linker, Localizer,
-// Labeler) found with a type assertion; the filer falls back to the
+// Labeler, Ordered, Neighbor) found with a type assertion; the filer falls back to the
 // required methods when a backend lacks one. A backend is opened by a plugin (package plugins),
 // and so are the trash and the marks (Git status): they are plugins too,
 // not capabilities of a backend.
@@ -161,6 +161,30 @@ type Labeler interface {
 	// RemoveNote says what Remove (or RemoveAll) of p does, in a few
 	// words, when it is not a plain delete; "" otherwise.
 	RemoveNote(p string) string
+}
+
+// Ordered is a backend whose List gives the entries of some directories in
+// the order they are to be shown (the commits of a log, newest first). The
+// filer sorts the entries of the others: the directories first, then by
+// name.
+type Ordered interface {
+	InOrder(dir string) bool
+}
+
+// Neighbor is a backend whose entries and roots lead to the roots of other
+// backends, given as specs ("domain:path"): the commits of a log to their
+// trees, say. A method gives "" where there is none.
+type Neighbor interface {
+	// Link is the spec the entry p opens in place of itself (a commit of a
+	// log: its tree), as a directory.
+	Link(p string) string
+	// Up is the spec of the parent of the root of the backend (the log
+	// above the tree of a commit), and the name of the entry there that
+	// leads here.
+	Up() (spec, name string)
+	// Alternate is the spec of another view of the directory p (the files
+	// a commit changed, for its whole tree).
+	Alternate(p string) string
 }
 
 // LabelGuide is a Labeler that helps to write its labels: which labels an

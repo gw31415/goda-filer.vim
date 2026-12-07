@@ -588,7 +588,9 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	if err != nil {
 		return err
 	}
-	sortEntries(es)
+	if o, ok := b.(backend.Ordered); !ok || !o.InOrder(p) {
+		sortEntries(es)
+	}
 	if v.hiddenIn == nil {
 		v.hiddenIn = map[int]int{}
 	}
@@ -710,6 +712,8 @@ type EntryInfo struct {
 	LocalPath string `json:"local_path,omitempty"`
 	Dir       bool   `json:"dir"`
 	Name      string `json:"name"`
+	// Link: the spec the entry opens in place of itself (backend.Neighbor).
+	Link string `json:"link,omitempty"`
 }
 
 // Entry describes the entry id.
@@ -721,6 +725,9 @@ func (s *Session) Entry(id int) (EntryInfo, error) {
 		return EntryInfo{}, fmt.Errorf("unknown entry %d", id)
 	}
 	info := EntryInfo{ID: id, Spec: s.display(n.Key, n.Path), Dir: n.isDir(), Name: backend.Base(n.Path)}
+	if nb, ok := s.backends[n.Key].(backend.Neighbor); ok {
+		info.Link = nb.Link(n.Path)
+	}
 	if l, ok := s.backends[n.Key].(backend.Localizer); ok {
 		if p, ok := l.LocalPath(n.Path); ok {
 			info.LocalPath = p
@@ -750,6 +757,18 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	}
 	if n.Path != "" {
 		info["parent"] = s.display(n.Key, backend.Parent(n.Path))
+		// The name of the root in its parent, for the cursor there.
+		info["parent_name"] = backend.Base(n.Path)
+	}
+	if nb, ok := b.(backend.Neighbor); ok {
+		if n.Path == "" {
+			if spec, name := nb.Up(); spec != "" {
+				info["parent"], info["parent_name"] = spec, name
+			}
+		}
+		if alt := nb.Alternate(n.Path); alt != "" {
+			info["alternate"] = alt
+		}
 	}
 	if l, ok := b.(backend.Localizer); ok {
 		if p, ok := l.LocalPath(n.Path); ok {

@@ -72,6 +72,7 @@ let g:goda_filer_diagnostics = 'none'     " 保存できない理由を vim.diag
 
 - [詳しい説明](docs/details.md): undo の細かい動き、キーの変え方、ドメインとバックエンドの選び方
 - [プラグイン](docs/plugins.md): アイコンやバックエンドを足す API、しくみ、テスト
+- [Git の変更の一覧](docs/gitstatus.md)・[Git の履歴](docs/gitlog.md): 組み込みの Git のバックエンド
 
 ## ライセンス
 

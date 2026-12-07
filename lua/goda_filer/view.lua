@@ -28,6 +28,7 @@ local function hl()
   set('GodaFilerGitConflict', 'DiagnosticError')
   set('GodaFilerGitUntracked', 'DiagnosticHint')
   set('GodaFilerGitIgnored', 'Comment')
+  set('GodaFilerGitRefs', 'Comment')
 end
 hl()
 vim.api.nvim_create_autocmd('ColorScheme', { callback = hl })
@@ -258,9 +259,13 @@ function M.window_options(win)
   vim.wo[win].concealcursor = 'nvic'
 end
 
-function M.cursor_to_name(buf, name)
+-- meta (st.meta, optional) gives the names of the lines whose text is a
+-- label.
+function M.cursor_to_name(buf, name, meta)
   for i, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
-    if M.parse(line).name == name then
+    local p = M.parse(line)
+    local m = meta and p.id and meta[p.id]
+    if (m and m.depth == 0 and m.name or p.name) == name then
       for _, win in ipairs(vim.fn.win_findbuf(buf)) do
         vim.api.nvim_win_set_cursor(win, { i, 0 })
       end
