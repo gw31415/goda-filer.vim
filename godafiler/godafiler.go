@@ -15,7 +15,7 @@ import (
 )
 
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
-const ScriptVersion = 2
+const ScriptVersion = 3
 
 // Options of the plugin: the Go plugins, declared by the configuration
 // module (config/main.go).
@@ -128,8 +128,9 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.page(ctx, buf, st)
 		},
-		// expand(buf, id, depth, state) -> lines to insert under the line
-		// of id.
+		// expand(buf, id, depth, state) -> {lines, hidden}: the lines to
+		// insert under the line of id, and how many of its entries are dot
+		// files not shown.
 		"expand": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
 				buf, id, depth int
@@ -138,7 +139,11 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			if err := sdk.DecodeArgs(params, &buf, &id, &depth, sdk.Optional(&st)); err != nil {
 				return nil, err
 			}
-			return p.s.Expand(ctx, buf, id, depth, st)
+			lines, err := p.s.Expand(ctx, buf, id, depth, st)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"lines": lines, "hidden": p.s.HiddenIn(buf, id)}, nil
 		},
 		"close": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var buf int

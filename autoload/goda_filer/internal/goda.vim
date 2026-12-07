@@ -1,7 +1,7 @@
 " Internal: the plugin "filer" of the binary built from the configuration.
 
 " Bump with godafiler.ScriptVersion (Go) when the requests change.
-let s:version = 2
+let s:version = 3
 let s:goda = v:null
 let s:root = expand('<sfile>:p:h:h:h:h')
 

@@ -56,6 +56,9 @@ type View struct {
 	// names. Its directories are shown open when first seen.
 	Labeled bool
 	seen    map[int]bool
+	// hiddenIn: by directory listed last, how many of its entries are dot
+	// files not shown.
+	hiddenIn map[int]int
 }
 
 // State is how a buffer is shown.
@@ -359,17 +362,20 @@ func (s *Session) view(buf int) (*View, error) {
 
 // Line is a rendered line.
 type Line struct {
-	Text     string       `json:"text"`
-	ID       int          `json:"id"`
-	Depth    int          `json:"depth"`
-	Name     string       `json:"name"`
-	Type     string       `json:"type"` // file, dir, link, other
-	LinkDir  bool         `json:"linkdir,omitempty"`
-	Target   string       `json:"target,omitempty"`
-	Expanded bool         `json:"expanded,omitempty"`
-	Exec     bool         `json:"exec,omitempty"`
-	Mark     plugins.Mark `json:"mark"`
-	Label    string       `json:"label,omitempty"`
+	Text     string `json:"text"`
+	ID       int    `json:"id"`
+	Depth    int    `json:"depth"`
+	Name     string `json:"name"`
+	Type     string `json:"type"` // file, dir, link, other
+	LinkDir  bool   `json:"linkdir,omitempty"`
+	Target   string `json:"target,omitempty"`
+	Expanded bool   `json:"expanded,omitempty"`
+	// Hidden: of an open directory, how many of its entries are dot files
+	// not shown (so that one with only those does not look empty).
+	Hidden int          `json:"hidden,omitempty"`
+	Exec   bool         `json:"exec,omitempty"`
+	Mark   plugins.Mark `json:"mark"`
+	Label  string       `json:"label,omitempty"`
 }
 
 // LineText is the text of a line of an entry.
@@ -583,8 +589,14 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		return err
 	}
 	sortEntries(es)
+	if v.hiddenIn == nil {
+		v.hiddenIn = map[int]int{}
+	}
+	hidden := 0
+	defer func() { v.hiddenIn[dir.ID] = hidden }()
 	for _, e := range es {
 		if !v.ShowHidden && strings.HasPrefix(e.Name, ".") {
+			hidden++
 			continue
 		}
 		n := s.node(key, backend.Join(p, e.Name), e.Type, e.LinkDir)
@@ -609,10 +621,13 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		l.Expanded = open
 		*out = append(*out, l)
 		if open {
+			at := len(*out) - 1
 			if err := s.render(ctx, v, n, depth+1, out, deadline); err != nil {
 				// A directory that cannot be read is shown closed.
 				delete(v.Expanded, n.ID)
-				(*out)[len(*out)-1].Expanded = false
+				(*out)[at].Expanded = false
+			} else {
+				(*out)[at].Hidden = v.hiddenIn[n.ID]
 			}
 		}
 	}
@@ -676,6 +691,18 @@ func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State) ([]L
 	return lines, nil
 }
 
+// HiddenIn is how many entries of the directory id, as buf listed it
+// last, are dot files not shown.
+func (s *Session) HiddenIn(buf, id int) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, err := s.view(buf)
+	if err != nil {
+		return 0
+	}
+	return v.hiddenIn[id]
+}
+
 // EntryInfo is what the editor needs to open an entry.
 type EntryInfo struct {
 	ID        int    `json:"id"`
@@ -713,9 +740,11 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	n := s.nodes[v.Root]
 	b := s.backends[v.Key]
 	info := map[string]any{
-		"spec":      s.display(n.Key, n.Path),
-		"name":      s.display(n.Key, n.Path),
-		"backend":   b.Info().Name,
+		"spec":    s.display(n.Key, n.Path),
+		"name":    s.display(n.Key, n.Path),
+		"backend": b.Info().Name,
+		// How many entries of the root are dot files not shown.
+		"hidden":    v.hiddenIn[v.Root],
 		"read_only": b.Info().ReadOnly,
 		"labeled":   v.Labeled,
 	}

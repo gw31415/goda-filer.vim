@@ -719,9 +719,13 @@ local function expand(buf, lnum, p)
   local exp = vim.deepcopy(s.exp)
   exp[p.id] = true
   local state = state_of({ exp = exp, hidden = s.hidden })
-  local ok, lines = pcall(req, 'expand', buf, p.id, math.floor(bp.indent / 2) + 1, state)
+  local ok, res = pcall(req, 'expand', buf, p.id, math.floor(bp.indent / 2) + 1, state)
   if not ok then
-    return notify(errmsg(lines), vim.log.levels.ERROR)
+    return notify(errmsg(res), vim.log.levels.ERROR)
+  end
+  local lines = res.lines
+  if st.meta[p.id] then
+    st.meta[p.id].hidden = res.hidden
   end
   local add = view.texts(lines, st)
   for id in pairs(exp_of(lines)) do

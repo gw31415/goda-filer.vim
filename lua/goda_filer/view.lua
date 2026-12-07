@@ -16,6 +16,7 @@ local function hl()
   set('GodaFilerDirIcon', 'Directory')
   set('GodaFilerLink', 'Constant')
   set('GodaFilerLinkTarget', 'Comment')
+  set('GodaFilerEmpty', 'Comment')
   set('GodaFilerExecutable', 'Function')
   set('GodaFilerNew', 'DiffAdd')
   set('GodaFilerCopy', 'DiffChange')
@@ -86,15 +87,20 @@ function M.decorate(buf, st)
   local icons = plugin.with('icon')
   local labeled = st.root and st.root.labeled
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  -- The root read empty, and nothing typed: say so on its one line.
+  if #lines == 1 and lines[1] == '' and st.base and #st.base.lines == 0 then
+    pcall(vim.api.nvim_buf_set_extmark, buf, ns, 0, 0, {
+      virt_text = { { M.empty_text(st.root and st.root.hidden), 'GodaFilerEmpty' } },
+      virt_text_pos = 'eol',
+    })
+  end
   for i, line in ipairs(lines) do
     if vim.trim(line) ~= '' then
       local p = M.parse(line)
       local meta = p.id and st.meta[p.id]
       local dir = p.dir or (meta and (meta.type == 'dir' or meta.linkdir))
       local next = lines[i + 1]
-      -- Open: lines under it, or open and read empty (st.base.empty).
-      local open = dir and (next and vim.trim(next) ~= '' and M.parse(next).indent > p.indent
-        or p.id and st.base and st.base.empty and st.base.empty[p.id])
+      local open = dir and next and vim.trim(next) ~= '' and M.parse(next).indent > p.indent
       local name = labeled and meta and meta.name or p.name
       local ic, ichl = icon(icons, {
         name = name, dir = dir and true or false, open = open and true or false,
@@ -147,8 +153,25 @@ function M.decorate(buf, st)
           virt_text = eol, virt_text_pos = 'eol', priority = 80,
         })
       end
+      -- An open directory read empty, with no line under it yet (a line
+      -- being typed in it, even blank, is one): a line that says so.
+      if p.id and st.base and st.base.empty and st.base.empty[p.id]
+          and not (next and M.parse(next).indent > p.indent) then
+        pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, 0, {
+          virt_lines = { { { string.rep(' ', p.indent + 2) .. M.empty_text(meta and meta.hidden), 'GodaFilerEmpty' } } },
+        })
+      end
     end
   end
+end
+
+-- What an empty directory shows: "(empty)", or how many dot files it has
+-- that are not shown.
+function M.empty_text(hidden)
+  if hidden and hidden > 0 then
+    return ('(%d hidden)'):format(hidden)
+  end
+  return '(empty)'
 end
 
 local pending = {}

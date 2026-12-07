@@ -357,55 +357,65 @@ local function kinds(plan)
   return plan and vim.tbl_map(function(o) return o.kind end, plan.ops)
 end
 
-run('an empty directory opens, shows so, closes, and takes a line with o', function()
+run('an empty directory opens, says so, closes, and takes a line with o', function()
   local dir = tmp .. '/emptydir'
-  write(dir, { 'p/e/', 'p/g' })
+  write(dir, { 'p/e/', 'p/g', 'p/h/.dot', 'q/' })
   local buf = filer.open('local:' .. dir)
   local ns = vim.api.nvim_create_namespace('goda_filer')
-  local function icon(name)
-    local l = find(buf, name) - 1
-    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, { l, 0 }, { l, -1 }, { details = true })) do
-      if m[4].virt_text_pos == 'inline' then
-        return m[4].virt_text[1][1]
+  -- The lines shown under each line (virt_lines), by the name of the line.
+  local function under()
+    require('goda_filer.view').decorate(buf, filer.bufs[buf])
+    local out = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
+      if m[4].virt_lines then
+        out[vim.trim(shown(buf)[m[2] + 1])] = m[4].virt_lines[1][1][1]
       end
     end
+    return out
   end
   local function at(name)
     vim.api.nvim_win_set_cursor(0, { find(buf, name), 0 })
     vim.api.nvim_exec_autocmds('CursorMoved', { buffer = buf })
   end
+  local tree = { 'p/', '  e/', '  h/', '  g', 'q/' }
   at('p/')
   filer.actions.toggle()
   at('e/')
-  check('closed', icon('e/'), '▸ ')
+  check('closed: nothing under it', under(), {})
   filer.actions.select()
-  check('open: no line under it', shown(buf), { 'p/', '  e/', '  g' })
-  check('open: the icon says so', icon('e/'), '▾ ')
+  check('open: no line under it', shown(buf), tree)
+  check('open: a line says it is empty', under(), { ['e/'] = '    (empty)' })
   check('not modified', changed(buf), false)
+  at('h/')
+  filer.actions.toggle()
+  check('only dot files: says how many', under(), { ['e/'] = '    (empty)', ['h/'] = '    (1 hidden)' })
+  filer.actions.toggle()
+  at('e/')
   filer.actions.expand()
-  check('expand on an open one: nothing', shown(buf), { 'p/', '  e/', '  g' })
+  check('expand on an open one: nothing', shown(buf), tree)
   -- zc on it closes it, not the directory it is in.
   filer.actions.collapse()
-  check('collapse closes it', { shown(buf), icon('e/') }, { { 'p/', '  e/', '  g' }, '▸ ' })
+  check('collapse closes it', { shown(buf), under() }, { tree, {} })
   filer.actions.toggle()
-  check('toggle opens it', icon('e/'), '▾ ')
+  check('toggle opens it', under(), { ['e/'] = '    (empty)' })
   filer.actions.toggle()
-  check('toggle closes it', icon('e/'), '▸ ')
+  check('toggle closes it', under(), {})
   filer.actions.expand()
-  check('expand opens it', icon('e/'), '▾ ')
+  check('expand opens it', under(), { ['e/'] = '    (empty)' })
   -- o on it: a line in it. O on the line after it: beside it.
   check('indentexpr', vim.bo[buf].indentexpr, "v:lua.require'goda_filer'.indent()")
   at('e/')
   sync(buf)
   vim.cmd('normal! onew')
   changed(buf)
-  check('o on an open empty directory: in it', shown(buf), { 'p/', '  e/', '    new', '  g' })
+  check('o on an open empty directory: in it', shown(buf), { 'p/', '  e/', '    new', '  h/', '  g', 'q/' })
+  check('a line in it: no line that says empty', under(), {})
   undo(buf)
-  at('g')
+  at('h/')
   sync(buf)
   vim.cmd('normal! Oside')
   changed(buf)
-  check('O after it: beside it', shown(buf), { 'p/', '  e/', '  side', '  g' })
+  check('O after it: beside it', shown(buf), { 'p/', '  e/', '  side', '  h/', '  g', 'q/' })
   undo(buf)
   at('e/')
   filer.actions.collapse()
@@ -413,7 +423,7 @@ run('an empty directory opens, shows so, closes, and takes a line with o', funct
   sync(buf)
   vim.cmd('normal! oclosed')
   changed(buf)
-  check('o on a closed directory: beside it', shown(buf), { 'p/', '  e/', '  closed', '  g' })
+  check('o on a closed directory: beside it', shown(buf), { 'p/', '  e/', '  closed', '  h/', '  g', 'q/' })
   undo(buf)
   at('e/')
   filer.actions.expand()
@@ -422,20 +432,23 @@ run('an empty directory opens, shows so, closes, and takes a line with o', funct
   vim.cmd('normal! onew')
   changed(buf)
   save()
-  check('made in it', ls(dir), { 'p/', 'p/e/', 'p/e/new', 'p/g' })
-  check('open after the save', shown(buf), { 'p/', '  e/', '    new', '  g' })
-  -- zM closes an open empty directory too.
-  set(buf, find(buf, 'new'), '')
-  vim.api.nvim_buf_set_lines(buf, find(buf, 'e/'), find(buf, 'e/') + 1, false, {})
+  check('made in it', ls(dir), { 'p/', 'p/e/', 'p/e/new', 'p/g', 'p/h/', 'p/h/.dot', 'q/' })
+  check('open after the save', shown(buf), { 'p/', '  e/', '    new', '  h/', '  g', 'q/' })
+  -- Emptied by a save: open and empty again.
+  vim.api.nvim_buf_set_lines(buf, find(buf, 'new') - 1, find(buf, 'new'), false, {})
   save()
-  check('emptied', shown(buf), { 'p/', '  e/', '  g' })
-  check('open and empty after the save', icon('e/'), '▾ ')
+  check('emptied', { shown(buf), under() }, { tree, { ['e/'] = '    (empty)' } })
   filer.actions.collapse_all()
-  check('zM closes all', shown(buf), { 'p/' })
+  check('zM closes all', shown(buf), { 'p/', 'q/' })
   at('p/')
   filer.actions.toggle()
-  check('zM closed it too', { shown(buf), icon('e/') }, { { 'p/', '  e/', '  g' }, '▸ ' })
+  check('zM closed it too', { shown(buf), under() }, { tree, {} })
   vim.api.nvim_buf_delete(buf, { force = true })
+  -- An empty root says so on its one line.
+  local root = filer.open('local:' .. dir .. '/q')
+  local eol = vim.api.nvim_buf_get_extmarks(root, ns, 0, -1, { details = true })
+  check('empty root', { shown(root), eol[1] and eol[1][4].virt_text[1][1] }, { { '' }, '(empty)' })
+  vim.api.nvim_buf_delete(root, { force = true })
 end)
 
 run('an empty directory is not modified', function()
