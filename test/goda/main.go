@@ -5,14 +5,10 @@ import (
 	"github.com/Shougo/goda.vim/host"
 	_ "github.com/rclone/rclone/backend/memory"
 
-	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/backend/local"
-	"github.com/gw31415/goda-filer.vim/backend/rclonefs"
 	"github.com/gw31415/goda-filer.vim/godafiler"
+	_ "github.com/gw31415/goda-filer.vim/plugins/builtin"
 )
 
 func main() {
-	host.Main(godafiler.Plugin(godafiler.Options{
-		Openers: []backend.Opener{local.Opener(), rclonefs.Opener()},
-	}))
+	host.Main(godafiler.Plugin(godafiler.Options{}))
 }

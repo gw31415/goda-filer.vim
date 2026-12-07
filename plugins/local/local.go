@@ -25,6 +25,11 @@ func New() *FS { return &FS{} }
 
 var shared = New()
 
+// The built-in plugin "local", tried first.
+func init() {
+	backend.Register(backend.Plugin{Name: "local", Order: 0, Opener: Opener()})
+}
+
 // Opener opens absolute paths, "~" and "~/...", and "file://" paths.
 func Opener() backend.Opener {
 	return backend.OpenerFunc(func(ctx context.Context, spec string) (backend.Root, bool, error) {

@@ -20,8 +20,7 @@ UI は [fyler.nvim](https://github.com/A7Lavinraj/fyler.nvim) を参考にして
 
 ## 入れ方
 
-goda.vim と一緒に入れる。遅延読み込みにしてよい（`:GodaFiler` や、
-`g:goda_filer_default_explorer` ならディレクトリを開いたときに読む）。
+goda.vim と一緒に入れる。遅延読み込みにしてよい（`:GodaFiler` で読む）。
 ただし、まだ読んでいないプラグインの Go のコードを goda.vim が見つけられない
 プラグインマネージャー（プラグインを別々の場所に置くもの、古い版を残すもの）では、
 goda.vim の `g:goda#workspace` に入っているプラグインの場所を設定する。
@@ -41,7 +40,7 @@ goda.vim の `g:goda#workspace` に入っているプラグインの場所を設
 
 使う rclone のバックエンドを変えたいときは、`config/` を
 `stdpath('config')/goda-filer`（または `g:goda_filer#config_dir`）にコピーして
-`main.go` の import を書き換える。
+`main.go` の import を書き換える。バックエンドのプラグインを足すのも同じ（下の「プラグイン」）。
 コピーした `go.mod` の `replace` は、このプラグインのディレクトリを指すように直す
 （プラグインはまだリリースしていないので、モジュールを取りに行けない）。
 
@@ -110,24 +109,45 @@ undo は編集だけのもの。oil.nvim と同じく、undo は保存をまた�
 
 ## 設定
 
-`setup()` は無い。何もしなくても既定の設定で動き、遅延読み込みもできる。
-変えたいものだけ `g:` 変数で決める。`g:goda_filer_default_explorer` 以外は使うときに読むので、いつ変えてもよい。
+`setup()` は無い。何もしなくても既定の設定で動き、起動時に呼ぶものは無い。
+変えたいものだけ `g:` 変数で決める。どれも使うときに読むので、いつ変えてもよい。
 
 ```vim
 let g:goda_filer_hidden = 0               " 隠しファイルを最初から見せる
 let g:goda_filer_trash = 1                " 削除はゴミ箱へ（ローカル）
 let g:goda_filer_auto_confirm_simple = 1  " 小さなローカルの変更は確認しない
 let g:goda_filer_icons = 1                " mini.icons か nvim-web-devicons があれば使う
-let g:goda_filer_default_explorer = 0     " :edit . などのディレクトリをファイラで開く
 ```
 
-値はどれも既定のもの。`g:goda_filer_default_explorer` はプラグインを読む前に決める（netrw の代わりになるため、`plugin/goda_filer.vim` が読むときに見る）。
+値はどれも既定のもの。netrw の代わりにディレクトリのバッファ（`:edit .`）をファイラで開く機能は入っていない（別のプラグインにする予定）。開くには `require('goda_filer').open(path)` を呼ぶ。
 
 ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor` だけをウィンドウに設定する。`cursorline` や `wrap` などの見た目は `ftplugin/goda_filer.lua` などで自分で決める。
 
+## プラグイン
+
+ローカルのファイルと rclone は、どちらも goda-filer の組み込みプラグインで、core には入っていない。
+外のプラグインも同じ口を使う。
+
+| 名前 | 場所 | 何をするか | 使うには |
+|---|---|---|---|
+| local | `plugins/local` | ローカルのファイル（絶対パス・`~`・`file://`） | `plugins/builtin` を import（既定の `config/` がしている） |
+| rclone | `plugins/rclonefs` | rclone のリモート（`remote:path`・`:backend,opt=val:path`） | 同上。開けるリモートの種類は `config/main.go` が import する rclone のバックエンド |
+
+バックエンドのプラグインは Go のパッケージで、`init()` で `backend.Register` を呼ぶ。
+設定のモジュールの `main.go` で import すると使えるようになる（rclone のバックエンドと同じ形）。
+`Order` の小さいものから順に試し、最初にその root を引き受けたものが開く（local は 0、rclone は 100）。
+
+```go
+func init() {
+	backend.Register(backend.Plugin{Name: "mine", Order: 50, Opener: Opener()})
+}
+```
+
+組み込みのうち一部だけを使うなら、`plugins/builtin` の代わりに `plugins/local` などを 1 つずつ import する。
+
 ## しくみ
 
-- Go 側（`backend`）: ローカル・rclone などに共通の最小の API と、移動・コピー・ゴミ箱などの任意の機能。
+- Go 側（`backend`）: バックエンドに共通の最小の API と、移動・コピー・ゴミ箱などの任意の機能、プラグインの登録。
 - Go 側（`filer`）: バッファの行と前回の表示の差から操作を計画し、上書きしない順で実行する。
 - Lua 側: 表示と編集、保存の流れ、バッファごとの基準（読んだディスクを今の開き方で見たもの）。
 

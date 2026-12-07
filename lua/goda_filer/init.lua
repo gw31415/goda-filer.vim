@@ -707,30 +707,6 @@ function M._write_file(buf)
   vim.bo[buf].modified = false
 end
 
--- Open the directory buffer buf in the filer, in its window (for
--- g:goda_filer_default_explorer, see plugin/goda_filer.vim).
-function M._hijack(buf)
-  local name = vim.api.nvim_buf_get_name(buf)
-  if name == '' or vim.bo[buf].buftype ~= '' or vim.fn.isdirectory(name) == 0 then
-    return
-  end
-  vim.schedule(function()
-    if not vim.api.nvim_buf_is_valid(buf) then
-      return
-    end
-    local win = vim.fn.bufwinid(buf)
-    if win == -1 then
-      return
-    end
-    vim.api.nvim_win_call(win, function()
-      M.open(name)
-    end)
-    if vim.api.nvim_buf_is_valid(buf) and vim.fn.bufwinid(buf) == -1 then
-      pcall(vim.api.nvim_buf_delete, buf, { force = true })
-    end
-  end)
-end
-
 -- Run the action name in the current buffer, when it is a filer buffer
 -- (the <Plug>(goda-filer-...) maps of plugin/goda_filer.vim).
 function M.run(name)

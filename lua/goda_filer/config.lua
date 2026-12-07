@@ -10,8 +10,6 @@
 --   g:goda_filer_icons                icons from mini.icons or
 --                                     nvim-web-devicons when either is
 --                                     there (true)
---
--- g:goda_filer_default_explorer is read by plugin/goda_filer.vim.
 local M = {}
 
 local defaults = {

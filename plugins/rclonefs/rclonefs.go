@@ -33,6 +33,12 @@ var (
 	opened      = map[string]*Remote{}
 )
 
+// The built-in plugin "rclone", tried after "local". The rclone backends
+// that it can open are the ones the configuration module imports.
+func init() {
+	backend.Register(backend.Plugin{Name: "rclone", Order: 100, Opener: Opener()})
+}
+
 // Opener opens rclone specs: "remote:path", ":backend,opt=val:path".
 // A spec with no remote (a local path) is not its own. The config file is
 // the one of the rclone command (RCLONE_CONFIG, or the default place).

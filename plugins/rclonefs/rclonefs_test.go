@@ -12,9 +12,9 @@ import (
 	_ "github.com/rclone/rclone/backend/memory"
 
 	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/backend/local"
-	"github.com/gw31415/goda-filer.vim/backend/rclonefs"
 	"github.com/gw31415/goda-filer.vim/filer"
+	"github.com/gw31415/goda-filer.vim/plugins/local"
+	"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 )
 
 var ctx = context.Background()

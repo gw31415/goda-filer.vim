@@ -10,10 +10,11 @@ package main
 import (
 	"github.com/Shougo/goda.vim/host"
 
-	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/backend/local"
-	"github.com/gw31415/goda-filer.vim/backend/rclonefs"
 	"github.com/gw31415/goda-filer.vim/godafiler"
+
+	// The backend plugins: the built-in ones (local files and rclone). A
+	// plugin of another module is turned on the same way, by importing it.
+	_ "github.com/gw31415/goda-filer.vim/plugins/builtin"
 
 	// rclone backends: "remote:" of the types imported here.
 	_ "github.com/rclone/rclone/backend/alias"
@@ -26,8 +27,5 @@ import (
 )
 
 func main() {
-	host.Main(godafiler.Plugin(godafiler.Options{
-		// Tried in order: the first that takes a root spec opens it.
-		Openers: []backend.Opener{local.Opener(), rclonefs.Opener()},
-	}))
+	host.Main(godafiler.Plugin(godafiler.Options{}))
 }

@@ -16,8 +16,8 @@ const ScriptVersion = 2
 
 // Options of the plugin.
 type Options struct {
-	// Openers open the root specs, the first that takes a spec wins: for
-	// instance local.Opener(), then rclonefs.Opener().
+	// Openers open the root specs, the first that takes a spec wins. Nil
+	// for the openers of the registered plugins (backend.Openers).
 	Openers []backend.Opener
 }
 
@@ -27,7 +27,11 @@ type plugin struct {
 
 // Plugin is the plugin "filer".
 func Plugin(opts Options) sdk.Plugin {
-	return &plugin{s: filer.NewSession(filer.Options{Openers: opts.Openers, Trash: true})}
+	openers := opts.Openers
+	if openers == nil {
+		openers = backend.Openers()
+	}
+	return &plugin{s: filer.NewSession(filer.Options{Openers: openers, Trash: true})}
 }
 
 func (*plugin) Name() string       { return "filer" }
