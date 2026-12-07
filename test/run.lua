@@ -133,7 +133,7 @@ run('a move between two buffers', function()
   local text = line(ba, i)
   vim.api.nvim_buf_set_lines(ba, i - 1, i, false, {})
   vim.api.nvim_buf_set_lines(bb, -1, -1, false, { text })
-  vim.cmd('write') -- in B: saves A too
+  save() -- in B: saves A too
   check('ops', asked and vim.tbl_map(function(o) return o.kind end, asked.ops), { 'move' })
   check('A', ls(a), { 'stay.txt' })
   check('B', ls(b), { 'moved.txt', 'other.txt' })
