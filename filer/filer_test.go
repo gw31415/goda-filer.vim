@@ -83,7 +83,6 @@ type buf struct {
 	visible  []int
 	expanded []int
 	noHidden bool
-	made     map[int]bool
 }
 
 func newSession() *filer.Session {
@@ -106,48 +105,14 @@ func (b *buf) render() {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	b.lines, b.visible, b.expanded, b.made = nil, nil, nil, map[int]bool{}
+	b.lines, b.visible, b.expanded = nil, nil, nil
 	for _, l := range ls {
 		b.lines = append(b.lines, l.Text)
 		b.visible = append(b.visible, l.ID)
-		if l.Made {
-			b.made[l.ID] = true
-		}
 		if l.Expanded {
 			b.expanded = append(b.expanded, l.ID)
 		}
 	}
-}
-
-// snap is what the editor keeps for an undo state: the lines and the
-// directories open.
-type snap struct {
-	lines    []string
-	expanded []int
-	known    []int
-}
-
-func (b *buf) snap() snap {
-	return snap{slices.Clone(b.lines), slices.Clone(b.expanded), slices.Clone(b.visible)}
-}
-
-// undoTo goes back to a state: its base is the disk now, seen with that
-// state's directories open, and its lines are as they were.
-func (b *buf) undoTo(st snap) {
-	b.t.Helper()
-	b.expanded = slices.Clone(st.expanded)
-	b.render()
-	b.expanded = slices.Clone(st.expanded)
-	b.lines = slices.Clone(st.lines)
-	// What the state did not know is not in its base, unless a save made
-	// it (as the editor does).
-	var vis []int
-	for _, id := range b.visible {
-		if slices.Contains(st.known, id) || b.made[id] {
-			vis = append(vis, id)
-		}
-	}
-	b.visible = vis
 }
 
 var idRe = regexp.MustCompile(`/\d+ `)
@@ -490,103 +455,6 @@ func trashSession(t *testing.T) *filer.Session {
 	return filer.NewSession(filer.Options{Openers: []backend.Opener{local.Opener()}, Trash: true})
 }
 
-func TestUndoRename(t *testing.T) {
-	dir := t.TempDir()
-	tree(t, dir, "a", "d/x")
-	s := newSession()
-	b := open(t, s, 1, dir)
-	b.expand("d/")
-	old := b.snap()
-	b.set(b.find("a"), b.id("a")+"b")
-	b.set(b.find("d/"), b.id("d/")+"e/")
-	save(t, s, b)
-	eq(t, list(t, dir), []string{"b", "e/", "e/x"})
-	b.undoTo(old)
-	save(t, s, b)
-	eq(t, list(t, dir), []string{"a", "d/", "d/x"})
-}
-
-func TestUndoTrash(t *testing.T) {
-	dir := t.TempDir()
-	tree(t, dir, "f", "d/x", "d/y/z")
-	s := trashSession(t)
-	b := open(t, s, 1, dir)
-	b.expand("d/")
-	old := b.snap()
-	b.del("f")
-	b.lines = b.lines[:1] // d/ without what is in it: deletes x and y/
-	b.del("d/")
-	b.add("g")
-	r := save(t, s, b)
-	if len(r.Ops) != 3 {
-		t.Fatalf("ops %+v", r.Ops)
-	}
-	eq(t, list(t, dir), []string{"g"})
-	b.undoTo(old)
-	got := plan(t, s, b)
-	eq(t, got, []string{"restore d>d", "restore f>f", "trash g>"})
-	save(t, s, b)
-	eq(t, list(t, dir), []string{"d/", "d/x", "d/y/", "d/y/z", "f"})
-	if c := content(t, filepath.Join(dir, "d/y/z")); c != "content of d/y/z" {
-		t.Fatal(c)
-	}
-	// The IDs came back: the lines of before are what a render shows.
-	b.render()
-	eq(t, b.lines, old.lines)
-}
-
-func TestUndoTrashRenamed(t *testing.T) {
-	dir := t.TempDir()
-	tree(t, dir, "f")
-	s := trashSession(t)
-	b := open(t, s, 1, dir)
-	old := b.snap()
-	b.del("f")
-	save(t, s, b)
-	b.undoTo(old)
-	b.set(0, b.id("f")+"back")
-	save(t, s, b)
-	eq(t, list(t, dir), []string{"back"})
-}
-
-func TestUndoDeleteForGood(t *testing.T) {
-	dir := t.TempDir()
-	tree(t, dir, "f", "g")
-	s := newSession()
-	b := open(t, s, 1, dir)
-	old := b.snap()
-	b.del("f")
-	save(t, s, b)
-	b.undoTo(old)
-	eq(t, plan(t, s, b), []string{"lost f>f"})
-	r := save(t, s, b)
-	if r.Ops[0].Status != "skipped" {
-		t.Fatalf("%+v", r.Ops[0])
-	}
-	eq(t, list(t, dir), []string{"g"})
-}
-
-func TestUndoCreateAndCopy(t *testing.T) {
-	dir := t.TempDir()
-	tree(t, dir, "a")
-	s := trashSession(t)
-	b := open(t, s, 1, dir)
-	old := b.snap()
-	b.add("new/")
-	b.add(b.id("a") + "a2")
-	typed := b.snap()
-	save(t, s, b)
-	eq(t, list(t, dir), []string{"a", "a2", "new/"})
-	// Back to the lines as typed: the same entries, nothing to do.
-	b.undoTo(typed)
-	eq(t, plan(t, s, b), nil)
-	// Back to before: what was made goes.
-	b.undoTo(old)
-	eq(t, plan(t, s, b), []string{"trash a2>", "trash new>"})
-	save(t, s, b)
-	eq(t, list(t, dir), []string{"a"})
-}
-
 func TestTypedAgainIsTheSame(t *testing.T) {
 	dir := t.TempDir()
 	tree(t, dir, "d/x", "f")
@@ -598,25 +466,6 @@ func TestTypedAgainIsTheSame(t *testing.T) {
 	// A directory where a file was is another entry.
 	b.set(b.find("f"), "f/")
 	eq(t, plan(t, s, b), []string{"create >f", "delete f>"})
-}
-
-func TestUndoMoveBetweenBuffers(t *testing.T) {
-	dir := t.TempDir()
-	tree(t, dir, "A/f", "B/")
-	s := newSession()
-	a := open(t, s, 1, filepath.Join(dir, "A"))
-	b := open(t, s, 2, filepath.Join(dir, "B"))
-	oldA := a.snap()
-	line := a.lines[a.find("f")]
-	a.del("f")
-	b.add(line)
-	save(t, s, a, b)
-	eq(t, list(t, dir), []string{"A/", "B/", "B/f"})
-	// An undo in A only: back from B.
-	a.undoTo(oldA)
-	eq(t, plan(t, s, a), []string{"move f>f"})
-	save(t, s, a)
-	eq(t, list(t, dir), []string{"A/", "A/f", "B/"})
 }
 
 func TestExpandGone(t *testing.T) {
@@ -633,43 +482,34 @@ func TestExpandGone(t *testing.T) {
 	}
 }
 
-func TestUndoKeepsWhatCameFromOutside(t *testing.T) {
+// What the buffer did not read is not deleted: a file made by something
+// else after the render is left alone by a save of the lines.
+func TestOutsideIsKept(t *testing.T) {
 	dir := t.TempDir()
-	tree(t, dir, "a")
-	s := trashSession(t)
-	b := open(t, s, 1, dir)
-	old := b.snap()
-	b.set(0, b.id("a")+"c")
-	b.add("new")
-	save(t, s, b)
-	// Made by something else after the save.
-	tree(t, dir, "outside", "outdir/x")
-	b.undoTo(old)
-	eq(t, plan(t, s, b), []string{"move c>a", "trash new>"})
-	save(t, s, b)
-	eq(t, list(t, dir), []string{"a", "outdir/", "outdir/x", "outside"})
-}
-
-func TestMadeBySave(t *testing.T) {
-	dir := t.TempDir()
-	tree(t, dir, "f")
+	tree(t, dir, "a", "b")
 	s := newSession()
 	b := open(t, s, 1, dir)
-	b.add("n/")
-	b.add("p/q/r")
-	b.add(b.id("f") + "g")
+	tree(t, dir, "outside", "outdir/x")
+	b.del("a")
+	eq(t, plan(t, s, b), []string{"delete a>"})
 	save(t, s, b)
-	tree(t, dir, "o")
-	ls, err := s.Render(ctx, 1, filer.State{Hidden: true})
-	if err != nil {
-		t.Fatal(err)
+	eq(t, list(t, dir), []string{"b", "outdir/", "outdir/x", "outside"})
+}
+
+// A line of an entry a save deleted is unknown after it (the editor reads
+// the disk again and starts a new undo history).
+func TestDeletedIDIsUnknown(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "f", "g")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	line := b.lines[b.find("f")]
+	b.del("f")
+	save(t, s, b)
+	b.render()
+	b.add(line)
+	if _, err := trySave(s, b); err == nil {
+		t.Fatal("a deleted entry came back")
 	}
-	var made []string
-	for _, l := range ls {
-		if l.Made {
-			made = append(made, l.Name)
-		}
-	}
-	slices.Sort(made)
-	eq(t, made, []string{"g", "n", "p"})
+	eq(t, list(t, dir), []string{"g"})
 }

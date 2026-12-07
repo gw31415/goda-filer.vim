@@ -168,14 +168,17 @@ function M.replace(buf, texts)
   return true
 end
 
--- Set the lines of a buffer loaded for the first time: no undo history
--- before them.
+-- Set the lines of buf to texts read from the disk, and drop its undo
+-- history: an undo does not go back past a read of the disk.
 function M.reset(buf, texts)
   local modifiable = vim.bo[buf].modifiable
   local ul = vim.bo[buf].undolevels
   vim.bo[buf].modifiable = true
   vim.bo[buf].undolevels = -1
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, texts)
+  -- A change with 'undolevels' -1 is what drops the history.
+  if not M.replace(buf, texts) then
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, vim.api.nvim_buf_get_lines(buf, 0, 1, false))
+  end
   vim.bo[buf].undolevels = ul
   vim.bo[buf].modifiable = modifiable
   vim.bo[buf].modified = false

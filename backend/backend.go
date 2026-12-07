@@ -123,13 +123,9 @@ type Purger interface {
 }
 
 // Trasher moves p to a trash from which the user can get it back. A
-// backend without it can only delete for good, and the filer says so. The
-// token says where p went in the trash, for Restore.
+// backend without it can only delete for good, and the filer says so.
 type Trasher interface {
-	Trash(ctx context.Context, p string) (token string, err error)
-	// Restore moves what Trash put in the trash (token) back to dst, which
-	// does not exist; its parent does.
-	Restore(ctx context.Context, token, dst string) error
+	Trash(ctx context.Context, p string) error
 }
 
 // Linker reads and makes symbolic links.

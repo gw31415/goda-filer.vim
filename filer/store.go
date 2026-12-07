@@ -25,35 +25,21 @@ import (
 	"github.com/gw31415/goda-filer.vim/backend"
 )
 
-// Node is an entry with an ID. Its ID stays while it moves, and after it is
-// deleted: a line with its ID, back by an undo, brings it back from the
-// trash.
+// Node is an entry with an ID. Its ID stays while it moves.
 type Node struct {
 	ID   int
 	Key  string // the backend
-	Path string // where it is, or where it was when it was deleted
+	Path string
 	Type backend.Type
 	// LinkDir: a symbolic link to a directory (expandable).
 	LinkDir bool
-
-	// Gone: deleted (by the filer, or replaced). GoneRoot is the node that
-	// was deleted with what was in it; Trash its token in the trash ("" when
-	// deleted for good).
-	Gone     bool
-	GoneRoot int
-	Trash    string
-
-	// Made: made by a save of the filer (created or copied), not found on
-	// the disk. An undo state that did not show it may delete it; one
-	// that did not show an entry found later must not.
-	Made bool
 }
 
 func (n *Node) isDir() bool { return n.Type == backend.Dir || n.LinkDir }
 
 // View is what a buffer shows. The editor keeps how it is shown (which
-// directories are open, the dot files) for each state of its undo, and sends
-// it with each rendering (State).
+// directories are open, the dot files) for each state of its undo since the
+// buffer last read the disk, and sends it with each rendering (State).
 type View struct {
 	Buf        int
 	Spec       string // as the user gave it
@@ -91,9 +77,7 @@ type Session struct {
 	opts     Options
 	backends map[string]backend.Backend
 	nodes    map[int]*Node
-	byPath   map[string]int // key + "\x00" + path, of the nodes not gone
-	gonePath map[string]int // the same, of the gone nodes (the last one)
-	made     map[string]bool // paths a save made that no node has yet
+	byPath   map[string]int // key + "\x00" + path
 	nextID   int
 	views    map[int]*View
 	plans    map[int]*Plan
@@ -107,8 +91,6 @@ func NewSession(opts Options) *Session {
 		backends: map[string]backend.Backend{},
 		nodes:    map[int]*Node{},
 		byPath:   map[string]int{},
-		gonePath: map[string]int{},
-		made:     map[string]bool{},
 		nextID:   1,
 		views:    map[int]*View{},
 		plans:    map[int]*Plan{},
@@ -125,21 +107,11 @@ func (s *Session) node(key, p string, t backend.Type, linkDir bool) *Node {
 		n.Type, n.LinkDir = t, linkDir
 		return n
 	}
-	n := &Node{ID: s.nextID, Key: key, Path: p, Type: t, LinkDir: linkDir, Made: s.made[pathKey(key, p)]}
-	delete(s.made, pathKey(key, p))
+	n := &Node{ID: s.nextID, Key: key, Path: p, Type: t, LinkDir: linkDir}
 	s.nextID++
 	s.nodes[n.ID] = n
 	s.byPath[pathKey(key, p)] = n.ID
 	return n
-}
-
-// madeAt records that a save made (key, p).
-func (s *Session) madeAt(key, p string) {
-	if n := s.lookup(key, p); n != nil {
-		n.Made = true
-		return
-	}
-	s.made[pathKey(key, p)] = true
 }
 
 func (s *Session) lookup(key, p string) *Node {
@@ -153,7 +125,7 @@ func (s *Session) lookup(key, p string) *Node {
 func (s *Session) moved(key, from, key2, to string) {
 	var ns []*Node
 	for _, n := range s.nodes {
-		if !n.Gone && n.Key == key && backend.Within(n.Path, from) {
+		if n.Key == key && backend.Within(n.Path, from) {
 			ns = append(ns, n)
 		}
 	}
@@ -164,73 +136,29 @@ func (s *Session) moved(key, from, key2, to string) {
 		n.Key = key2
 		n.Path = to + n.Path[len(from):]
 		if old, ok := s.byPath[pathKey(n.Key, n.Path)]; ok && old != n.ID {
-			s.gone(s.nodes[old], old, "") // a stale node of a path that was replaced
+			delete(s.nodes, old) // a stale node of a path that was replaced
 		}
 		s.byPath[pathKey(n.Key, n.Path)] = n.ID
 	}
 }
 
-// removed records that (key, p) and what is in it are deleted: in the trash
-// under token, or for good ("").
-func (s *Session) removed(key, p, token string) {
-	root := s.lookup(key, p)
-	rootID := 0
-	if root != nil {
-		rootID = root.ID
-	}
-	for _, n := range s.nodes {
-		if !n.Gone && n.Key == key && backend.Within(n.Path, p) {
-			s.gone(n, rootID, token)
+// removed forgets (key, p) and what is in it.
+func (s *Session) removed(key, p string) {
+	for id, n := range s.nodes {
+		if n.Key == key && backend.Within(n.Path, p) {
+			delete(s.byPath, pathKey(n.Key, n.Path))
+			delete(s.nodes, id)
 		}
 	}
 }
 
-func (s *Session) gone(n *Node, root int, token string) {
-	delete(s.byPath, pathKey(n.Key, n.Path))
-	n.Gone, n.GoneRoot, n.Trash = true, root, ""
-	if n.ID == root {
-		n.Trash = token
-	}
-	s.gonePath[pathKey(n.Key, n.Path)] = n.ID
-}
-
-// revive records that the gone node root (with what was deleted with it) is
-// back at (key, p).
-func (s *Session) revive(root *Node, key, p string) {
-	from := root.Path
-	var ns []*Node
-	for _, n := range s.nodes {
-		if n.Gone && n.GoneRoot == root.ID && n.Key == root.Key && backend.Within(n.Path, from) {
-			ns = append(ns, n)
-		}
-	}
-	for _, n := range ns {
-		if s.gonePath[pathKey(n.Key, n.Path)] == n.ID {
-			delete(s.gonePath, pathKey(n.Key, n.Path))
-		}
-		n.Key, n.Path = key, p+n.Path[len(from):]
-		n.Gone, n.GoneRoot, n.Trash = false, 0, ""
-		if old, ok := s.byPath[pathKey(n.Key, n.Path)]; ok && old != n.ID {
-			s.gone(s.nodes[old], old, "")
-		}
-		s.byPath[pathKey(n.Key, n.Path)] = n.ID
-	}
-}
-
-// parentID is the ID of the directory that holds n, or 0. For a gone node,
-// the directory it was in (gone with it, or not).
+// parentID is the ID of the directory that holds n, or 0.
 func (s *Session) parentID(n *Node) int {
 	if n.Path == "" {
 		return 0
 	}
-	k := pathKey(n.Key, backend.Parent(n.Path))
-	if n.Gone {
-		if id, ok := s.gonePath[k]; ok && s.nodes[id].GoneRoot == n.GoneRoot {
-			return id
-		}
-	}
-	if id, ok := s.byPath[k]; ok {
-		return id
+	if p := s.lookup(n.Key, backend.Parent(n.Path)); p != nil {
+		return p.ID
 	}
 	return 0
 }
@@ -314,7 +242,6 @@ type Line struct {
 	LinkDir  bool         `json:"linkdir,omitempty"`
 	Target   string       `json:"target,omitempty"`
 	Expanded bool         `json:"expanded,omitempty"`
-	Made     bool         `json:"made,omitempty"`
 	Exec     bool         `json:"exec,omitempty"`
 	Mark     backend.Mark `json:"mark"`
 }
@@ -374,7 +301,6 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 			Text: LineText(depth, n.ID, e.Name, n.isDir()), ID: n.ID, Depth: depth,
 			Name: e.Name, Type: e.Type.String(), LinkDir: e.LinkDir, Target: e.Target,
 			Exec: e.Type == backend.File && e.Mode&0o111 != 0, Mark: marks[e.Name],
-			Made: n.Made,
 		}
 		if e.Type == backend.Symlink {
 			l.Type = "link"
@@ -404,7 +330,7 @@ func (s *Session) Render(ctx context.Context, buf int, st State) ([]Line, error)
 	}
 	v.set(st)
 	root, ok := s.nodes[v.Root]
-	if !ok || root.Gone {
+	if !ok {
 		return nil, fmt.Errorf("%s is gone", v.Spec)
 	}
 	lines := []Line{}
@@ -427,9 +353,6 @@ func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State) ([]L
 	n, ok := s.nodes[id]
 	if !ok || n.Key != v.Key {
 		return nil, fmt.Errorf("unknown entry %d", id)
-	}
-	if n.Gone {
-		return nil, fmt.Errorf("%s is deleted: save to bring it back first", s.display(n.Key, n.Path))
 	}
 	if !n.isDir() {
 		return nil, fmt.Errorf("%s is not a directory", s.display(n.Key, n.Path))
@@ -459,9 +382,6 @@ func (s *Session) Entry(id int) (EntryInfo, error) {
 	n, ok := s.nodes[id]
 	if !ok {
 		return EntryInfo{}, fmt.Errorf("unknown entry %d", id)
-	}
-	if n.Gone {
-		return EntryInfo{}, fmt.Errorf("%s is deleted: save to bring it back first", s.display(n.Key, n.Path))
 	}
 	info := EntryInfo{ID: id, Spec: s.display(n.Key, n.Path), Dir: n.isDir(), Name: backend.Base(n.Path)}
 	if l, ok := s.backends[n.Key].(backend.Localizer); ok {

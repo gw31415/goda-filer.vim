@@ -1,18 +1,21 @@
--- The undo history of a filer buffer.
+-- The undo history of a filer buffer, between two reads of the disk.
 --
--- Every undo state of a buffer has a base: the entries as the disk has
--- them now, shown with the directories that were open in that state, less
--- the entries found since that the state did not show (a save of the filer
--- made none of them, so :write must not delete them). The
--- text of the state against its base is what :write applies, so an undo of
--- what was saved, then :write, puts it back as it was.
+-- Like oil.nvim, a filer buffer drops its undo history whenever it reads
+-- the disk: when it is opened, read again (<C-l>, :edit, dot files shown or
+-- hidden) and after every save. An undo never goes back past a save, so
+-- :write never undoes one. Between two reads, opening and closing
+-- directories are undo steps like edits.
 --
--- A snapshot is kept for each change that is not an edit (a directory
--- opened or closed, a render after a save, a refresh), under the seq of the
--- undo tree it made: {exp (id -> true), hidden, gen, lines (of the base)}.
--- The base of a state is the snapshot nearest to it on its path from the
--- root of the undo tree. gen counts the renders of the disk: a snapshot
--- of an older gen is rendered again before it is used.
+-- Every undo state of a buffer has a base: what the buffer read of the
+-- disk, shown with the directories that were open in that state. The text
+-- of the state against its base is what :write applies; an entry the buffer
+-- did not read (made since by something else) is in no base and is never
+-- deleted.
+--
+-- A snapshot is kept for each change that is not an edit (a read, a
+-- directory opened or closed), under the seq of the undo tree it made:
+-- {exp (id -> true), hidden, lines (of the base)}. The base of a state is
+-- the snapshot nearest to it on its path from the root of the undo tree.
 local M = {}
 
 -- The seqs on the path from the root of the undo tree to target, or nil.

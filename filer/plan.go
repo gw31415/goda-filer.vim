@@ -10,8 +10,9 @@ import (
 )
 
 // Edit is the text of a modified buffer, and the IDs that its base (what
-// the buffer would show of the disk now, as it is shown at this state of its
-// undo) holds: an ID of the base that is on no line is deleted.
+// the buffer read of the disk, as it is shown at this state of its undo)
+// holds: an ID of the base that is on no line is deleted. An entry the
+// buffer did not read (made since, by something else) is never deleted.
 type Edit struct {
 	Buf     int      `json:"buf"`
 	Lines   []string `json:"lines"`
@@ -20,14 +21,11 @@ type Edit struct {
 
 // Op is one change of a plan, for the user to confirm.
 type Op struct {
-	// create, move, copy, trash, delete; restore (from the trash, the line
-	// of a deleted entry back by an undo); lost (the same, of an entry
-	// deleted for good: not run).
-	Kind   string `json:"kind"`
+	Kind   string `json:"kind"` // create, move, copy, trash, delete
 	Src    string `json:"src,omitempty"`
 	Dst    string `json:"dst,omitempty"`
 	Dir    bool   `json:"dir"`
-	Status string `json:"status,omitempty"` // done, failed, not_run, skipped
+	Status string `json:"status,omitempty"` // done, failed, not_run
 	Error  string `json:"error,omitempty"`
 
 	pl   *pline
@@ -72,7 +70,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			return nil, fmt.Errorf("%s: %v", v.Spec, err)
 		}
 		root := s.nodes[v.Root]
-		if root == nil || root.Gone {
+		if root == nil {
 			return nil, fmt.Errorf("%s is gone", v.Spec)
 		}
 		for _, pl := range pls {
@@ -94,24 +92,9 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		return i != nil && i.view.Key == pl.view.Key && i.final == pl.final
 	}
 	for _, pl := range p.lines {
-		n := s.nodes[pl.id]
 		switch {
 		case pl.id == 0:
 			pl.kind = kNew
-		case n.Gone && ident[pl.id] != pl:
-			return nil, fmt.Errorf("line %d: %s is deleted: it can come back on one line only", pl.lnum, s.display(n.Key, n.Path))
-		case n.Gone && n.GoneRoot == n.ID:
-			// Back by an undo: from the trash, where the line is.
-			pl.kind = kMove
-			if n.Trash == "" || n.Key != pl.view.Key {
-				pl.kind = kLost
-			}
-		case n.Gone:
-			// In a deleted directory: it comes back (or not) with it, in it.
-			pl.kind = kLost
-			if s.carried(pl) {
-				pl.kind = kStay
-			}
 		case real(pl):
 			if ident[pl.id] == pl && !s.carried(pl) {
 				pl.kind = kMove
@@ -130,7 +113,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	for _, vis := range visible {
 		for id := range vis {
 			if ident[id] == nil {
-				if n, ok := s.nodes[id]; ok && !n.Gone {
+				if n, ok := s.nodes[id]; ok {
 					gone[id] = n
 				}
 			}
@@ -138,7 +121,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	}
 	// A new line, or a copy with nothing under it, that names such an entry
 	// (the same place, a directory or not alike) is that entry: a line typed
-	// again, or one of before a save that made it, back by an undo.
+	// again, not a delete and a create.
 	for _, pl := range p.lines {
 		if pl.kind != kNew && pl.kind != kCopy {
 			continue
@@ -194,13 +177,8 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			op.Kind = "create"
 		case kMove:
 			op.Kind = "move"
-			if s.nodes[pl.id].Gone {
-				op.Kind = "restore"
-			}
 		case kCopy:
 			op.Kind = "copy"
-		case kLost:
-			op.Kind = "lost"
 		default:
 			continue
 		}
@@ -213,16 +191,8 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 				}
 			}
 		}
-		if op.Kind == "lost" {
-			simple = false
-			p.Ops = append(p.Ops, op)
-			continue
-		}
 		if err := s.writable(pl.view.Key, op.Dst); err != nil {
 			return nil, err
-		}
-		if op.Kind == "restore" {
-			simple = false
 		}
 		if !s.backends[pl.view.Key].Info().Local || (op.node != nil && !s.backends[op.node.Key].Info().Local) {
 			simple = false
@@ -348,7 +318,7 @@ func (s *Session) checkViews(lines []*pline, visible map[int]map[int]bool) error
 	}
 	for id := range ids {
 		n, ok := s.nodes[id]
-		if !ok || n.Gone {
+		if !ok {
 			continue
 		}
 		var seen []bool

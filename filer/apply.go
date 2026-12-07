@@ -127,19 +127,16 @@ func (r *run) do(p *Plan) error {
 	// 3. Deletes.
 	for _, op := range p.deletes {
 		n := op.node
-		var (
-			token string
-			err   error
-		)
+		var err error
 		if op.Kind == "trash" {
-			token, err = s.backends[n.Key].(backend.Trasher).Trash(r.ctx, n.Path)
+			err = s.backends[n.Key].(backend.Trasher).Trash(r.ctx, n.Path)
 		} else {
 			err = r.removeTree(n.Key, n.Path)
 		}
 		if err != nil {
 			return fail(op, err)
 		}
-		s.removed(n.Key, n.Path, token)
+		s.removed(n.Key, n.Path)
 		op.Status = "done"
 	}
 
@@ -163,27 +160,6 @@ func (r *run) do(p *Plan) error {
 			}
 		}
 		switch pl.kind {
-		case kLost:
-			op.Status = "skipped"
-			continue
-		case kMove:
-			if n := s.nodes[pl.id]; n != nil && n.Gone {
-				t, ok := b.(backend.Trasher)
-				if !ok {
-					return fail(op, fmt.Errorf("%s: %w", op.Dst, backend.ErrNotSupported))
-				}
-				if err := r.ensureFree(key, pl.final, nil); err != nil {
-					return fail(op, err)
-				}
-				if err := t.Restore(r.ctx, n.Trash, pl.final); err != nil {
-					return fail(op, err)
-				}
-				s.revive(n, key, pl.final)
-				op.Status = "done"
-				continue
-			}
-		}
-		switch pl.kind {
 		case kNew:
 			if err := r.ensureFree(key, pl.final, nil); err != nil {
 				return fail(op, err)
@@ -197,7 +173,6 @@ func (r *run) do(p *Plan) error {
 			if err != nil {
 				return fail(op, err)
 			}
-			s.madeAt(key, pl.final)
 		case kMove:
 			n := s.nodes[pl.id]
 			if n == nil {
@@ -232,7 +207,6 @@ func (r *run) do(p *Plan) error {
 					return fail(op, err)
 				}
 			}
-			s.madeAt(key, pl.final)
 		}
 		op.Status = "done"
 	}
@@ -317,11 +291,7 @@ func (r *run) mkdirAll(key, dir string) error {
 	if err := r.mkdirAll(key, backend.Parent(dir)); err != nil {
 		return err
 	}
-	if err := b.Mkdir(r.ctx, dir); err != nil {
-		return err
-	}
-	r.s.madeAt(key, dir)
-	return nil
+	return b.Mkdir(r.ctx, dir)
 }
 
 // move moves (k1, p1) to (k2, p2): within a backend by its Mover, else by
