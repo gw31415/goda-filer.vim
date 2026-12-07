@@ -89,7 +89,7 @@ wait('a.txt', ' M')
 for _, d in ipairs({ 'sub', 'u', 'ign', 'nested' }) do
   open(d)
 end
-open('sub/deep')
+open('deep') -- sub/deep
 wait('sub/c.txt', 'M ')
 
 check('signs', signs(), {
