@@ -28,8 +28,13 @@ augroup END
 " "nvim dir") in the filer, in place of netrw. Set it before this file is
 " sourced. The other options are read when used (lua/goda_filer/config.lua).
 if get(g:, 'goda_filer_default_explorer', 0)
-  let g:loaded_netrw = 1
-  let g:loaded_netrwPlugin = 1
+  if exists('g:loaded_netrwPlugin')
+    " netrw is loaded (or turned off): stop it opening directories.
+    silent! autocmd! FileExplorer
+  else
+    let g:loaded_netrw = 1
+    let g:loaded_netrwPlugin = 1
+  endif
   augroup goda_filer_explorer
     autocmd!
     autocmd BufEnter * if isdirectory(expand('<afile>')) && &buftype ==# ''
