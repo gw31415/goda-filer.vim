@@ -90,7 +90,7 @@ undo は編集だけのもの。oil.nvim と同じく、undo は保存をまた�
 - 消した行を打ち直しただけ（同じ場所・同じ名前・同じ種類）なら、元のものとして扱い、何もしない。
 - 編集を含むディレクトリは閉じられない。`zM` は編集のないディレクトリだけを閉じ、残したものを知らせる。
 - 編集のあるバッファからも `-` や別のディレクトリへ移れる。バッファはディレクトリ（開いた根）ごとに1つで、移っても元のバッファは隠れて残る。各バッファが自分の履歴を持ち、戻れば編集も履歴もそのまま。編集のないバッファは、戻ったときにディスクを読み直す（履歴は消える）。
-- oil.nvim と同じく、ファイラのバッファがどれも見えておらず、どれにも編集が無いとき、隠れたファイラのバッファは最後に隠れてから 2 秒後に消える（2 秒以内にまた見せれば残る）。編集のあるバッファが1つでもあれば、どれも消さない（切り取った行が別のバッファにあるかもしれないため）。どれかのウィンドウの alternate バッファ（`#`）は消さず、`<C-^>` や `:b#` で戻れる。`#` でなくなれば（別のバッファに移る、そのウィンドウを閉じる）2 秒後に消える。
+- 編集の無いバッファから `-` や別のディレクトリへ移るときは、設定が対応していれば（下の `reuse`）同じバッファにそのディレクトリを読み直し、バッファを増やさない。編集のあるバッファ、ほかのウィンドウにも出ているバッファ、行き先のディレクトリが別のバッファで開いているときは使い回さない。隠れたバッファを時間で消すことはしないので、`#`（`<C-^>`）は消えない。
 - 読み直し（`<C-l>`）と隠しファイルの切り替えは、編集を保存するか取り消してから行う。
 - 履歴はファイルに残さない（`undofile` は使わない）。
 
@@ -148,8 +148,11 @@ goda-filer はバッファの名前を決めない。ファイラで選んだフ
 | `spec` | 正規化した spec |
 | `dir` | ディレクトリなら真 |
 | `new` | `open(spec, {new = true})` で、開いていても新しいバッファが欲しいとき真 |
+| `reuse` | ディレクトリで、今のファイラのバッファを使い回してよいとき、そのバッファ（編集が無く、ほかのウィンドウに出ておらず、行き先がまだどのバッファでも開いていない）。無視すれば別のバッファに開く |
 | `local_path` | ファイルにローカルのパスがあればそれ（選んだファイルのときだけ） |
 | `name` | 項目の名前（選んだファイルのときだけ） |
+
+`reuse` に応えるには、`open(spec, {buf = reuse})` でそのバッファに読み（読めなければ元のまま `nil` が返る）、`:keepalt file` で名前を変える。`:file` は古い名前の読まれていないバッファを残すので、それは消す。
 
 設定は今のウィンドウに開く。ディレクトリは `open(spec, {buf = …})`、ローカルのパスの無いファイルは `open_file(spec, {buf = …})` でバッファに読む。たとえば `goda-filer://spec` と `goda-filer-file://spec` の名前で開き、その名前の `BufReadCmd` で読む形にすれば、`:edit goda-filer://local:~/src` で開けて、セッションや `:restart` でも戻る。autocmd の中で `:edit` するので `nested = true` が要る。
 
@@ -166,6 +169,18 @@ vim.api.nvim_create_autocmd('User', {
       while d.new and vim.fn.bufexists(name) == 1 do
         n = n + 1
         name = ('goda-filer://%s (%d)'):format(d.spec, n)
+      end
+      if d.reuse and vim.fn.bufexists(name) == 0 then
+        local old = vim.api.nvim_buf_get_name(d.reuse)
+        if require('goda_filer').open(d.spec, { buf = d.reuse }) == d.reuse then
+          vim.cmd('keepalt file ' .. vim.fn.fnameescape(name))
+          for _, b in ipairs(vim.api.nvim_list_bufs()) do
+            if b ~= d.reuse and vim.api.nvim_buf_get_name(b) == old and not vim.api.nvim_buf_is_loaded(b) then
+              vim.api.nvim_buf_delete(b, { force = true })
+            end
+          end
+        end
+        return
       end
     elseif d.local_path then
       name = vim.fn.fnamemodify(d.local_path, ':~:.') -- 作業ディレクトリからの相対パス

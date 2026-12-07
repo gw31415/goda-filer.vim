@@ -97,74 +97,6 @@ local function update_modified(buf)
   end
 end
 
--- Like oil.nvim, hidden filer buffers are wiped 2 seconds after the last
--- one is hidden, but only while no filer buffer is shown and none has
--- edits: an edit may have moved a line from one buffer to another, so none
--- goes while one waits to be saved. A buffer shown again within the 2
--- seconds stays. So does the alternate buffer (#) of any window, so that
--- <C-^> and :b# still go back to it: it goes once it is no longer one.
-local CLEANUP_MS = 2000
-
--- The buffers that a window shows, and the alternate buffers of the
--- windows.
-local function in_windows()
-  local shown, alt = {}, {}
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
-    shown[vim.api.nvim_win_get_buf(win)] = true
-    local a = vim.api.nvim_win_call(win, function() return vim.fn.bufnr('#') end)
-    if a > 0 then
-      alt[a] = true
-    end
-  end
-  return shown, alt
-end
-
--- The filer buffers to wipe, or nil when one is shown or has edits.
-local function hidden_filers()
-  local shown, alt = in_windows()
-  local hidden = {}
-  for buf in pairs(M.bufs) do
-    if is_filer(buf) then
-      update_modified(buf)
-      if shown[buf] or vim.bo[buf].modified then
-        return nil
-      end
-      if not alt[buf] then
-        table.insert(hidden, buf)
-      end
-    end
-  end
-  return hidden
-end
-
-local function cleanup()
-  if vim.fn.getcmdwintype() ~= '' then
-    return
-  end
-  for _, buf in ipairs(hidden_filers() or {}) do
-    pcall(vim.api.nvim_buf_delete, buf, { force = true })
-  end
-end
-
--- Wipe the hidden filer buffers CLEANUP_MS from now (from the last call).
-local cleanup_timer
-local function cleanup_later()
-  cleanup_timer = cleanup_timer or vim.uv.new_timer()
-  cleanup_timer:stop()
-  cleanup_timer:start(CLEANUP_MS, 0, vim.schedule_wrap(cleanup))
-end
-
--- A buffer entered, or a window closed, may have made a filer buffer no
--- longer the alternate of a window: look again.
-vim.api.nvim_create_autocmd({ 'BufEnter', 'WinClosed' }, {
-  group = vim.api.nvim_create_augroup('goda_filer_cleanup', { clear = true }),
-  callback = function()
-    if next(M.bufs) then
-      cleanup_later()
-    end
-  end,
-})
-
 -- Note the text of buf as it is now, so that the next change can be told
 -- apart (lines put in, see paste.lua), with its cursor line.
 local function settle(buf)
@@ -458,7 +390,6 @@ local function setup_buffer(buf)
     group = group, buffer = buf,
     callback = function()
       update_modified(buf)
-      cleanup_later()
     end,
   })
   vim.api.nvim_create_autocmd('BufUnload', {
@@ -531,9 +462,9 @@ end
 
 -- Which buffer shows a spec, and by what name, is not the plugin's: it asks
 -- your config with the User event GodaFilerOpen, data {spec, dir, new,
--- local_path, name}, and that opens it in the current window (an :edit of a
--- name that a BufReadCmd of yours reads with opts.buf, say). False when no
--- config answers.
+-- reuse, local_path, name}, and that opens it in the current window (an
+-- :edit of a name that a BufReadCmd of yours reads with opts.buf, say).
+-- False when no config answers.
 local function route(data)
   if #vim.api.nvim_get_autocmds({ event = 'User', pattern = 'GodaFilerOpen' }) == 0 then
     notify('nothing opens ' .. data.spec .. ': no User GodaFilerOpen autocmd', vim.log.levels.WARN)
@@ -543,17 +474,59 @@ local function route(data)
   return true
 end
 
+-- The filer buffer of the current window, when going to spec may show spec
+-- in it instead of in another buffer (reuse of GodaFilerOpen): it has no
+-- edits, no other window shows it, and no buffer shows spec yet. A buffer
+-- with edits stays, so that a line cut from it can be put in the next one.
+local function reusable(spec)
+  local buf = vim.api.nvim_get_current_buf()
+  if not live(buf) or M.bufs[buf].spec == spec or #vim.fn.win_findbuf(buf) ~= 1 then
+    return nil
+  end
+  for b, st in pairs(M.bufs) do
+    if st.spec == spec and is_filer(b) then
+      return nil
+    end
+  end
+  update_modified(buf)
+  if vim.bo[buf].modified then
+    return nil
+  end
+  return buf
+end
+
 -- Open the directory spec ("local:/home/me", "rclone:drive:photos": the
 -- backends are the ones the configuration module registers) in the current
 -- window, through your config (User GodaFilerOpen, above). opts: new (a new
 -- buffer even when spec is open, told to your config); buf (load into this
--- buffer and leave the windows alone, for a BufReadCmd of your own: a
--- buffer that is already a filer is left as it is, as it reads itself).
+-- buffer and leave the windows alone, for a BufReadCmd of your own: a filer
+-- buffer of the same spec is left as it is, as it reads itself; one of
+-- another spec, with no edits, reads spec in place of its own).
 -- Returns the filer buffer shown, or nil.
 function M.open(spec, opts)
   opts = opts or {}
   if opts.buf and is_filer(opts.buf) then
-    return opts.buf
+    local st = M.bufs[opts.buf]
+    spec = resolve(spec)
+    if not spec or st.spec == spec or not live(opts.buf) then
+      return opts.buf
+    end
+    update_modified(opts.buf)
+    if vim.bo[opts.buf].modified then
+      notify('save or undo the changes before reading another directory in this buffer', vim.log.levels.WARN)
+      return nil
+    end
+    -- Read again what it showed when spec cannot be read.
+    local was = st.spec
+    pcall(req, 'close', opts.buf)
+    vim.bo[opts.buf].modifiable = true
+    local buf = load(opts.buf, spec)
+    if not buf then
+      if load(opts.buf, was) then
+        M.bufs[opts.buf].fresh = nil
+      end
+    end
+    return buf
   end
   spec = resolve(spec)
   if not spec then
@@ -562,7 +535,8 @@ function M.open(spec, opts)
   if opts.buf then
     return load(opts.buf, spec)
   end
-  if not route({ spec = spec, dir = true, new = opts.new and true or false }) then
+  local reuse = not opts.new and reusable(spec) or nil
+  if not route({ spec = spec, dir = true, new = opts.new and true or false, reuse = reuse }) then
     return nil
   end
   local buf = vim.api.nvim_get_current_buf()
@@ -573,6 +547,9 @@ function M.open(spec, opts)
   -- Shown again (not read just now): read the disk, unless it has edits.
   if st.fresh then
     st.fresh = nil
+    if buf == reuse then
+      vim.api.nvim_win_set_cursor(0, { 1, 0 })
+    end
   elseif live(buf) then
     update_modified(buf)
     if not vim.bo[buf].modified then
