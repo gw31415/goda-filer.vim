@@ -1,7 +1,10 @@
 // Package lsp is the built-in plugin "lsp" of goda-filer.vim, with the
 // capability Reporter: the edits that cannot be saved are shown by a
-// language server that only sends diagnostics (textDocument/publishDiagnostics)
-// to every LSP client that has the filer buffer open. It runs in the host
+// language server that sends diagnostics (textDocument/publishDiagnostics)
+// to every LSP client that has the filer buffer open. In the buffers of a
+// backend.LabelGuide (the Git status of git:) it also completes the labels
+// (textDocument/completion) and says what the label under the cursor means
+// (textDocument/hover). It runs in the host
 // process and listens on a Unix socket or TCP (Listen); a client that only
 // starts a command reaches the socket through one that copies stdin and
 // stdout to it (nc -U PATH). It has no editor side: the client is the
@@ -23,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // Position, Range, Location, Diagnostic: as LSP has them. The columns given
@@ -66,6 +71,15 @@ type Server struct {
 	diags     map[string][]Diagnostic // key(uri) ->
 	conns     map[*conn]bool
 	listeners []net.Listener
+	labels    plugins.Labels
+}
+
+// UseLabels: the labels of the lines are completed and described by l
+// (plugins.LabelsUser). Without it there is nothing to complete.
+func (s *Server) UseLabels(l plugins.Labels) {
+	s.mu.Lock()
+	s.labels = l
+	s.mu.Unlock()
 }
 
 // New makes a server: name is its name to the clients (serverInfo).
@@ -313,8 +327,10 @@ func (c *conn) handle(m *message) bool {
 		c.mu.Unlock()
 		c.reply(m.ID, map[string]any{
 			"capabilities": map[string]any{
-				"positionEncoding": enc,
-				"textDocumentSync": map[string]any{"openClose": true, "change": 1},
+				"positionEncoding":   enc,
+				"textDocumentSync":   map[string]any{"openClose": true, "change": 1},
+				"completionProvider": map[string]any{},
+				"hoverProvider":      true,
 			},
 			"serverInfo": map[string]any{"name": c.s.name},
 		})
@@ -374,6 +390,10 @@ func (c *conn) handle(m *message) bool {
 			delete(c.open, key(p.TextDocument.URI))
 			c.mu.Unlock()
 		}
+	case "textDocument/completion":
+		c.reply(m.ID, c.complete(m.Params))
+	case "textDocument/hover":
+		c.reply(m.ID, c.hover(m.Params))
 	default:
 		if request {
 			c.fail(m.ID, -32601, c.s.name+": no "+m.Method)
@@ -437,4 +457,120 @@ func utf16Pos(lines []string, p Position) Position {
 	}
 	p.Character = n
 	return p
+}
+
+// at is the line of a request on a position (completion, hover), the
+// column of the position in bytes, and the labels to ask.
+func (c *conn) at(params json.RawMessage) (lines []string, line string, col int, labels plugins.Labels, ok bool) {
+	var p struct {
+		TextDocument struct {
+			URI string `json:"uri"`
+		} `json:"textDocument"`
+		Position Position `json:"position"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return nil, "", 0, nil, false
+	}
+	c.s.mu.Lock()
+	labels = c.s.labels
+	c.s.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	d := c.open[key(p.TextDocument.URI)]
+	if labels == nil || d == nil || p.Position.Line < 0 || p.Position.Line >= len(d.lines) {
+		return nil, "", 0, nil, false
+	}
+	line = strings.TrimSuffix(d.lines[p.Position.Line], "\r")
+	col = p.Position.Character
+	if !c.utf8 {
+		col = byteCol(line, col)
+	}
+	return d.lines, line, min(col, len(line)), labels, true
+}
+
+// rangeIn is the bytes [col, end) of the line lnum, in the encoding of
+// the client.
+func (c *conn) rangeIn(lines []string, lnum, col, end int) Range {
+	r := rangeOf(lnum, col, end)
+	if !c.utf8 {
+		r = utf16Range(lines, r)
+	}
+	return r
+}
+
+func lineOf(params json.RawMessage) int {
+	var p struct {
+		Position Position `json:"position"`
+	}
+	json.Unmarshal(params, &p)
+	return p.Position.Line
+}
+
+// complete: the labels the entry of the line can be given, each replacing
+// the whole label (from its start to the cursor or the end of the line).
+func (c *conn) complete(params json.RawMessage) any {
+	empty := map[string]any{"isIncomplete": false, "items": []any{}}
+	lines, line, cur, labels, ok := c.at(params)
+	if !ok {
+		return empty
+	}
+	choices, col, end, ok := labels.LabelChoices(line)
+	if !ok || len(choices) == 0 || cur < col {
+		return empty
+	}
+	c.mu.Lock()
+	r := c.rangeIn(lines, lineOf(params), col, max(end, cur))
+	c.mu.Unlock()
+	items := make([]any, 0, len(choices))
+	for i, ch := range choices {
+		item := map[string]any{
+			"label":      ch.Label,
+			"kind":       20, // EnumMember
+			"detail":     ch.Action,
+			"sortText":   fmt.Sprintf("%04d", i),
+			"filterText": ch.Label,
+			"textEdit":   map[string]any{"range": r, "newText": ch.Label},
+		}
+		if ch.Meaning != "" {
+			item["labelDetails"] = map[string]any{"description": ch.Action}
+			item["documentation"] = map[string]any{"kind": "markdown", "value": "`" + ch.Label + "` " + ch.Meaning}
+		}
+		items = append(items, item)
+	}
+	return map[string]any{"isIncomplete": false, "items": items}
+}
+
+// hover: what the label of the line says.
+func (c *conn) hover(params json.RawMessage) any {
+	lines, line, _, labels, ok := c.at(params)
+	if !ok {
+		return nil
+	}
+	meaning, col, end, ok := labels.LabelMeaning(line)
+	if !ok || meaning == "" {
+		return nil
+	}
+	c.mu.Lock()
+	r := c.rangeIn(lines, lineOf(params), col, end)
+	c.mu.Unlock()
+	return map[string]any{
+		"contents": map[string]any{"kind": "markdown", "value": "`" + line[col:end] + "` " + meaning},
+		"range":    r,
+	}
+}
+
+// byteCol: the byte of the column n (UTF-16 code units) of s.
+func byteCol(s string, n int) int {
+	u := 0
+	for i, r := range s {
+		if u >= n {
+			return i
+		}
+		if r >= 0x10000 && r != utf8.RuneError {
+			u += 2
+		} else {
+			u++
+		}
+	}
+	return len(s)
 }

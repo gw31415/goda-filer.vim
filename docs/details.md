@@ -48,6 +48,8 @@ goda-filer は LSP のコードを持たない。Go の側の `godafiler.Options
 
 組み込みのプラグイン `plugins/lsp` が、それを出す言語サーバー（診断だけ）を host のプロセスの中で立てる。`lsp.Reporter(addr)` を `Reporters` に並べる。`addr` は `unix:PATH`（ディレクトリは本人だけが入れる形で作り、止まったプロセスが残したソケットは引き継ぐ）か `tcp:HOST:PORT`。標準入出力しか使えないクライアント（vim-lsp など）は、ソケットに標準入出力をつなぐコマンドを起動する（`nc -U PATH`）。Lua のコードは無く、クライアントはエディタのものを自分の設定でつなぐ。位置は `positionEncoding` に utf-8 を挙げたクライアント（Neovim）にはバイトで、ほかには開いたときの本文から UTF-16 に直して送る。LSP で出すなら `g:goda_filer_diagnostics` は `'none'` にする（二重に出ないように）。
 
+同じ言語サーバーは、ラベルの補完（`textDocument/completion`）とホバー（`textDocument/hover`）にも答える。バックエンドが `backend.LabelGuide`（[プラグイン](plugins.md)）のバッファ（`git:` など）で、項目の行のラベルに、書ける候補とそれぞれで何が起きるか（`detail`）、候補の意味（`documentation`）を返す。候補はラベル全体を置き換える（`textEdit`。ラベルの先頭からカーソルか行末まで）。ホバーはカーソルの行のラベルの意味を返す。ほかのバッファや行には何も返さない。キーは割り当てないので、組み込みの補完（`vim.lsp.completion`、`<C-x><C-o>`）や ddc・nvim-cmp の LSP のソース、`K` など、クライアントのもので使う。
+
 ```go
 // main.go: Neovim ごとのソケットを $GODA_FILER_LSP で受け取る
 if addr := os.Getenv("GODA_FILER_LSP"); addr != "" {

@@ -4,7 +4,9 @@ import "github.com/gw31415/goda-filer.vim/plugins"
 
 // Reporter listens on addr (as Listen) and returns the Reporter that sends
 // the problems of each filer buffer as diagnostics: list it in
-// godafiler.Options.Reporters. The server lives as long as the process.
+// godafiler.Options.Reporters. It is also a plugins.LabelsUser, so its
+// server completes and describes the labels. The server lives as long as
+// the process.
 func Reporter(addr string) (plugins.Reporter, error) {
 	l, err := Listen(addr)
 	if err != nil {
@@ -16,6 +18,9 @@ func Reporter(addr string) (plugins.Reporter, error) {
 }
 
 type reporter struct{ s *Server }
+
+// UseLabels: plugins.LabelsUser (the server completes the labels).
+func (r reporter) UseLabels(l plugins.Labels) { r.s.UseLabels(l) }
 
 // Report sends the problems of each buffer to the document of its name
 // (URIFromName: the URI the client makes of it).

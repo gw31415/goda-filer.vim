@@ -7,9 +7,11 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
@@ -136,8 +138,8 @@ func TestUnixUTF16(t *testing.T) {
 	if got := chars(t, c.read()); fmt.Sprint(got) != "[4 5]" {
 		t.Fatalf("got %v", got)
 	}
-	if r := c.request("textDocument/hover", map[string]any{}); r["error"] == nil {
-		t.Fatalf("hover answered: %v", r)
+	if r := c.request("textDocument/definition", map[string]any{}); r["error"] == nil {
+		t.Fatalf("definition answered: %v", r)
 	}
 	if r := c.request("shutdown", nil); r["error"] != nil {
 		t.Fatalf("shutdown: %v", r)
@@ -200,5 +202,88 @@ func TestReporter(t *testing.T) {
 	rel := d["relatedInformation"].([]any)[0].(map[string]any)["location"].(map[string]any)
 	if d["code"] != "duplicate" || d["source"] != "goda-filer" || rel["uri"] != uri || fmt.Sprint(chars(t, m)) != "[3 4]" {
 		t.Fatalf("got %v", m)
+	}
+}
+
+// fakeLabels: the lines "/N label", the label after "/N ".
+type fakeLabels struct{}
+
+func (fakeLabels) split(line string) (string, int, int, bool) {
+	rest := strings.TrimLeft(line, " ")
+	sp := strings.IndexByte(rest, ' ')
+	if !strings.HasPrefix(rest, "/") || sp < 0 {
+		return "", 0, 0, false
+	}
+	col := len(line) - len(rest) + sp + 1
+	return line[col:], col, len(line), true
+}
+
+func (f fakeLabels) LabelChoices(line string) ([]backend.LabelChoice, int, int, bool) {
+	_, col, end, ok := f.split(line)
+	if !ok {
+		return nil, 0, 0, false
+	}
+	return []backend.LabelChoice{{Label: "M.", Action: "stage", Meaning: "staged"}, {Label: "日.", Action: "odd"}}, col, end, true
+}
+
+func (f fakeLabels) LabelMeaning(line string) (string, int, int, bool) {
+	l, col, end, ok := f.split(line)
+	if !ok {
+		return "", 0, 0, false
+	}
+	return "means " + l, col, end, true
+}
+
+func TestLabels(t *testing.T) {
+	s := New("test")
+	l, err := Listen("tcp:127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Serve(l)
+	defer s.Close()
+	uri := "goda-filer://git:/r:"
+	pos := func(line, char int) map[string]any {
+		return map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]any{"line": line, "character": char}}
+	}
+	c := dial(t, "tcp", l.Addr().String())
+	caps := c.request("initialize", map[string]any{"capabilities": map[string]any{}})["result"].(map[string]any)["capabilities"].(map[string]any)
+	if caps["hoverProvider"] != true || caps["completionProvider"] == nil {
+		t.Fatalf("capabilities %v", caps)
+	}
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "text": "sub/\n  /12 日M\n"}})
+	// Without Labels: nothing.
+	if items := c.request("textDocument/completion", pos(1, 6))["result"].(map[string]any)["items"].([]any); len(items) != 0 {
+		t.Fatalf("items without labels: %v", items)
+	}
+	s.UseLabels(fakeLabels{})
+	// Before the label (in the ID): nothing; on a line of no entry: nothing.
+	for _, p := range []map[string]any{pos(1, 3), pos(0, 2)} {
+		if items := c.request("textDocument/completion", p)["result"].(map[string]any)["items"].([]any); len(items) != 0 {
+			t.Fatalf("items at %v: %v", p, items)
+		}
+	}
+	// At the start of the label: each replaces the whole label (UTF-16: 日 is one).
+	items := c.request("textDocument/completion", pos(1, 6))["result"].(map[string]any)["items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("items %v", items)
+	}
+	it := items[0].(map[string]any)
+	te := it["textEdit"].(map[string]any)
+	r := te["range"].(map[string]any)
+	if it["label"] != "M." || it["detail"] != "stage" || te["newText"] != "M." ||
+		fmt.Sprint(r["start"].(map[string]any)["character"], r["end"].(map[string]any)["character"]) != "6 8" ||
+		it["documentation"].(map[string]any)["value"] != "`M.` staged" {
+		t.Fatalf("item %v", it)
+	}
+	if items[1].(map[string]any)["documentation"] != nil {
+		t.Fatalf("documentation without a meaning: %v", items[1])
+	}
+	h := c.request("textDocument/hover", pos(1, 7))["result"].(map[string]any)
+	if h["contents"].(map[string]any)["value"] != "`日M` means 日M" {
+		t.Fatalf("hover %v", h)
+	}
+	if h := c.request("textDocument/hover", pos(0, 1)); h["result"] != nil {
+		t.Fatalf("hover on no entry %v", h)
 	}
 }
