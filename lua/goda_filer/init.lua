@@ -895,7 +895,10 @@ function M.entry(buf, lnum)
     return nil
   end
   if lnum == nil then
-    lnum = vim.api.nvim_win_get_cursor(vim.fn.bufwinid(buf) ~= -1 and vim.fn.bufwinid(buf) or 0)[1]
+    -- The cursor of the current window when it shows buf (the same buffer
+    -- can be in more windows, such as a float), else of a window with it.
+    local win = vim.api.nvim_win_get_buf(0) == buf and 0 or vim.fn.bufwinid(buf)
+    lnum = vim.api.nvim_win_get_cursor(win ~= -1 and win or 0)[1]
   end
   local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1] or ''
   local p = view.parse(line)
