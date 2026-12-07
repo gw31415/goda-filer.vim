@@ -30,23 +30,30 @@ README に書いていない細かい動きと、設定の仕方。UI は [fyler
 
 同じ場所に 2 行（同じディレクトリの同じ名前）、ファイルの下の行、使えない名前（`/` を含む、`.`・`..`）、ディレクトリをその中へ移す、などがあると保存しない。どれも一度に全部見つけ、編集している間からその行に出す。`:write` はどの出し方でも断り、最初の 1 つと残りの数を知らせる。見えていない場所にもう同じ名前がある（`exists`）、書き込めない（`read-only`）は保存のときにだけ分かり、そのバッファを変えるまで出たままになる。
 
-見つけるのは Go の側で、LSP の Diagnostic と同じ形（0 始まりの行、名前の部分のバイトの桁、severity、code、message、同じ場所のもう一方の行 = relatedInformation）の一覧を返す。Lua はそれを描くだけなので、出し方は `g:goda_filer_diagnostics` で選ぶ。
+見つけるのは Go の側で、LSP の Diagnostic と同じ形（0 始まりの行、名前の部分のバイトの桁、severity、code、message、同じ場所のもう一方の行 = related）の一覧を返す。エディタの側はそれを描くだけ。
 
-| 値 | 出し方 |
+| `g:goda_filer_diagnostics` | 出し方 |
 |---|---|
 | `'diagnostic'`（Neovim の既定） | `vim.diagnostic` の namespace `goda_filer` に置く。`]d`・`[d`、サイン、virtual text、float、`setloclist`、Trouble は `vim.diagnostic.config()` のとおり |
-| `'lsp'` | プラグインの中で動く言語サーバー `goda-filer`（`vim.lsp.start` の `cmd` に関数を渡す。プロセスは作らない）がファイラのバッファに attach し、`textDocument/publishDiagnostics` で送る。LSP の UI（`LspAttach` の設定や、LSP の diagnostic を見るプラグイン）がそのまま効く |
 | `'none'` | 何も出さない。`:write` のメッセージだけ |
 
-`require('goda_filer').diagnostic_namespace()` は今の出し方の namespace を返す（`'none'` では nil）。`vim.diagnostic.config(opts, ns)` で goda-filer の分だけ見た目を変えるときに使う。
+`require('goda_filer').diagnostic_namespace()` は `'diagnostic'` での namespace を返す（`'none'` では nil）。`vim.diagnostic.config(opts, ns)` で goda-filer の分だけ見た目を変えるときに使う。
 
-Vim で使えるようにするときは、既定を `'none'` にし、同じ一覧を次で出す予定（まだ無い）。Vim 9 には `vim.diagnostic` も組み込みの LSP クライアントも無いので、プロセスの中の言語サーバーは作れない。
+自分で出すときは、`goda_filer#problems(buf)`（`require('goda_filer').problems(buf)`）が今の一覧を返し、変わるたびに `User GodaFilerProblems` が出る。引数なしでは全部のバッファの分（バッファ番号 → 一覧）。
+
+### LSP で出す
+
+goda-filer は LSP のコードを持たない。Go の側の `godafiler.Options` の `Reporters`（`plugins.Reporter`）が、確かめるたびにバッファごとの一覧をバッファ名つきで受け取る（消えたら空の一覧）。保存のときにだけ分かる `exists`・`read-only` も、そのバッファが変わるまで含む。これを言語サーバーに渡せば、どの LSP クライアントからも見える。
+
+[goda-lsp](https://github.com/gw31415/goda-lsp) は、設定モジュールの中で立てる、診断だけを出す言語サーバー（Unix ソケット・TCP。標準入出力しか使えないクライアントは `nc -U` でソケットにつなぐ）。設定モジュールで `Reporters` に、一覧を `godalsp.Diagnostic` に直して `Publish` するものを渡す。クライアントは Neovim なら `vim.lsp.config` に `cmd = vim.lsp.rpc.connect(ソケット)` を書く。LSP で出すなら `g:goda_filer_diagnostics` は `'none'` にする（二重に出ないように）。
+
+Vim で使えるようにするときは、既定を `'none'` にし、同じ一覧を次で出す予定（まだ無い）。Vim 9 には `vim.diagnostic` も組み込みの LSP クライアントも無い。
 
 - ロケーションリスト（`setloclist()`）: `:lopen`・`:lnext` で巡る。Vim で一番素直な形。
 - サイン（`sign_place()`）と、行末の virtual text（`prop_add()` の `text`、Vim 9.0 以降）。
 - カーソルの行の説明は `CursorHold` で `popup_atcursor()`。
 - ALE を使っている人向けに `ale#other_source#ShowResults()` へ渡す出し方も足せる。
-- LSP で出したいなら、Go のバイナリを stdio の言語サーバーとしても動かせば、vim-lsp や coc.nvim からも同じ一覧が見える（将来の案）。
+- LSP なら上の言語サーバーに、vim-lsp や yegappan/lsp から標準入出力（`nc -U`）でつなぐ。
 
 ## undo
 

@@ -2,7 +2,9 @@ package filer
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -16,6 +18,7 @@ import (
 // buffer did not read (made since, by something else) is never deleted.
 type Edit struct {
 	Buf     int      `json:"buf"`
+	Name    string   `json:"name"` // the buffer's name, for the Reporters
 	Lines   []string `json:"lines"`
 	Visible []int    `json:"visible"`
 }
@@ -50,7 +53,24 @@ type Plan struct {
 func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.plan(ctx, edits)
+	p, err := s.plan(ctx, edits)
+	var pe *ProblemsError
+	if errors.As(err, &pe) {
+		// What only a plan finds stays shown while the buffer is as it is.
+		by := map[int][]Problem{}
+		for _, pr := range pe.Problems {
+			if pr.Code == "exists" || pr.Code == "read-only" {
+				by[pr.Buf] = append(by[pr.Buf], pr)
+			}
+		}
+		for _, e := range edits {
+			if len(by[e.Buf]) > 0 {
+				s.found[e.Buf] = found{lines: slices.Clone(e.Lines), problems: by[e.Buf]}
+			}
+		}
+		s.check(edits)
+	}
+	return p, err
 }
 
 // analysis is what the lines of the edits are: each line's kind, the
@@ -580,12 +600,78 @@ type Check struct {
 func (s *Session) Check(edits []Edit) Check {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.check(edits)
+}
+
+// check is Check: the problems of the edits, with those a plan found while
+// their buffer is as it was (s.found), told the Reporters.
+func (s *Session) check(edits []Edit) Check {
 	a, ps := s.analyze(edits)
 	if ps == nil {
 		ps = problems{}
 	}
+	names := map[int]string{}
+	for _, e := range edits {
+		names[e.Buf] = e.Name
+		if f, ok := s.found[e.Buf]; ok {
+			if slices.Equal(f.lines, e.Lines) {
+				ps = append(ps, f.problems...)
+			} else {
+				delete(s.found, e.Buf)
+			}
+		}
+	}
+	for buf := range s.found {
+		if _, ok := names[buf]; !ok {
+			delete(s.found, buf)
+		}
+	}
+	for i := range ps {
+		for j := range ps[i].Related {
+			ps[i].Related[j].Name = names[ps[i].Related[j].Buf]
+		}
+	}
 	ps.sort()
+	s.report(edits, ps)
 	return Check{States: states(edits, a), Problems: ps}
+}
+
+// report tells the Reporters the problems of each buffer with edits, and
+// that a buffer told before has none any more.
+func (s *Session) report(edits []Edit, ps problems) {
+	if len(s.opts.Reporters) == 0 {
+		return
+	}
+	by := map[int][]Problem{}
+	for _, p := range ps {
+		by[p.Buf] = append(by[p.Buf], p)
+	}
+	var out []plugins.BufferProblems
+	told := map[int]string{}
+	for _, e := range edits {
+		if len(by[e.Buf]) == 0 && s.told[e.Buf] == "" {
+			continue
+		}
+		out = append(out, plugins.BufferProblems{Buf: e.Buf, Name: e.Name, Problems: append([]Problem{}, by[e.Buf]...)})
+		if len(by[e.Buf]) > 0 {
+			told[e.Buf] = e.Name
+		}
+	}
+	for buf, name := range s.told {
+		if _, ok := told[buf]; ok {
+			continue
+		}
+		if !slices.ContainsFunc(out, func(b plugins.BufferProblems) bool { return b.Buf == buf }) {
+			out = append(out, plugins.BufferProblems{Buf: buf, Name: name, Problems: []Problem{}})
+		}
+	}
+	s.told = told
+	if len(out) == 0 {
+		return
+	}
+	for _, r := range s.opts.Reporters {
+		r.Report(out)
+	}
 }
 
 // States is Check's states, nothing when the edits cannot be saved.

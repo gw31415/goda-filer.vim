@@ -4,37 +4,20 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
-// Problem is a reason the edits cannot be saved as they are, at a line of a
-// buffer. It has the shape of an LSP Diagnostic (0-based lines, byte
-// columns), so that an editor's own display and an LSP server show the same
-// list, and the editor side only draws it.
-type Problem struct {
-	Buf      int       `json:"buf"`
-	Line     int       `json:"line"`    // 0-based
-	Col      int       `json:"col"`     // the name: bytes [col, end_col)
-	EndCol   int       `json:"end_col"` //
-	Severity int       `json:"severity"`
-	Code     string    `json:"code"`
-	Message  string    `json:"message"`
-	Related  []Related `json:"related,omitempty"`
-}
-
-// Related is another line the problem is about (the other line of a
-// duplicate).
-type Related struct {
-	Buf     int    `json:"buf"`
-	Line    int    `json:"line"` // 0-based
-	Col     int    `json:"col"`
-	EndCol  int    `json:"end_col"`
-	Message string `json:"message"`
-}
+// Problem and Related are those of plugins (the Reporters get them).
+type (
+	Problem = plugins.Problem
+	Related = plugins.Related
+)
 
 // The severities, as LSP numbers them.
 const (
-	SeverityError   = 1
-	SeverityWarning = 2
+	SeverityError   = plugins.SeverityError
+	SeverityWarning = plugins.SeverityWarning
 )
 
 // The codes of the problems:

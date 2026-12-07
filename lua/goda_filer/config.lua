@@ -8,12 +8,14 @@
 --   g:goda_filer_diagnostics          how the problems that keep the edits
 --                                     from being saved (two lines of one
 --                                     path, ...) are shown while you edit:
---                                     'diagnostic' (vim.diagnostic),
---                                     'lsp' (a language server of the
---                                     plugin's own, in Neovim) or 'none'.
+--                                     'diagnostic' (vim.diagnostic) or
+--                                     'none' (show them yourself:
+--                                     goda_filer#problems() and User
+--                                     GodaFilerProblems, or a Reporter of
+--                                     the Go side, an LSP server).
 --                                     'diagnostic' in Neovim; Vim will
 --                                     have 'none'. :write refuses them in
---                                     every mode.
+--                                     both.
 --
 -- The icons, the trash and the Git status are not options but plugins
 -- (lua/goda_filer/plugin.lua, and the Go package plugins).
@@ -27,7 +29,7 @@ local defaults = {
 
 -- The choices of the options that are not true or false.
 local choices = {
-  diagnostics = { diagnostic = true, lsp = true, none = true },
+  diagnostics = { diagnostic = true, none = true },
 }
 
 -- The option name: v:false and 0 are false, any other value set is true.

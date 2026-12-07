@@ -821,8 +821,8 @@ run('lines put take the depth of where they land', function()
 end)
 
 -- The problems that keep the edits from being saved, in the three modes of
--- g:goda_filer_diagnostics.
-run('problems, in the three display modes', function()
+-- g:goda_filer_diagnostics, and the list for a display of your own.
+run('problems, shown or not, and the list', function()
   local dir = tmp .. '/diag'
   write(dir, { 'a', 'b' })
   local function dup(buf)
@@ -856,19 +856,22 @@ run('problems, in the three display modes', function()
   vim.wait(200, function() return false end)
   check('cleared', #vim.diagnostic.get(buf, { namespace = ns }), 0)
   vim.api.nvim_buf_delete(buf, { force = true })
-  -- 'lsp': a language server of the plugin's own.
-  vim.g.goda_filer_diagnostics = 'lsp'
+  -- The list and the event, for a display of your own.
+  local events = 0
+  local au = vim.api.nvim_create_autocmd('User', { pattern = 'GodaFilerProblems', callback = function() events = events + 1 end })
   buf = filer.open('local:' .. dir)
   dup(buf)
-  local client = vim.lsp.get_clients({ bufnr = buf, name = 'goda-filer' })[1]
-  check('lsp attached', client ~= nil, true)
-  local got = {}
-  vim.wait(1000, function()
-    got = vim.diagnostic.get(buf, { namespace = filer.diagnostic_namespace() })
-    return #got == 2
-  end)
-  check('lsp', lnums(got), { '0 duplicate', '1 duplicate' })
-  check('lsp not in the plugin ns', #vim.diagnostic.get(buf, { namespace = require('goda_filer.diagnostic').ns }), 0)
+  check('event', events, 1)
+  check('problems', vim.tbl_map(function(p) return p.line .. ' ' .. p.code end, vim.fn['goda_filer#problems'](buf)), { '0 duplicate', '1 duplicate' })
+  check('problems of all', vim.tbl_keys(vim.fn['goda_filer#problems']()), { tostring(buf) })
+  check('related', vim.fn['goda_filer#problems'](buf)[1].related[1].line, 1)
+  set(buf, 2, (line(buf, 2):gsub('a$', 'b')))
+  changed(buf)
+  vim.wait(200, function() return false end)
+  check('event gone', events, 2)
+  check('problems gone', vim.fn['goda_filer#problems'](buf), {})
+  check('none of all', vim.fn['goda_filer#problems'](), vim.empty_dict())
+  vim.api.nvim_del_autocmd(au)
   vim.api.nvim_buf_delete(buf, { force = true })
   -- 'none': nothing shown, :write still refuses.
   vim.g.goda_filer_diagnostics = 'none'

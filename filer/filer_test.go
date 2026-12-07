@@ -741,3 +741,56 @@ func TestPlanExists(t *testing.T) {
 	save(t, s, b)
 	eq(t, list(t, dir), []string{"d/", "d/x", "e/", "e/d/", "e/d/x"})
 }
+
+type reporter struct{ got [][]string }
+
+func (r *reporter) Report(bufs []plugins.BufferProblems) {
+	var out []string
+	for _, b := range bufs {
+		for _, p := range b.Problems {
+			out = append(out, fmt.Sprintf("%s %s:%d", p.Code, b.Name, p.Line+1))
+		}
+		if len(b.Problems) == 0 {
+			out = append(out, "none "+b.Name)
+		}
+	}
+	r.got = append(r.got, out)
+}
+
+// The Reporters are told the problems by buffer name, and that they are
+// gone; what only a plan finds stays while the buffer is as it is.
+func TestReporters(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a", "b", ".h")
+	r := &reporter{}
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{"local": local.Opener()}, Reporters: []plugins.Reporter{r}})
+	b := open(t, s, 1, dir)
+	b.noHidden = true
+	b.render()
+	edit := func() []filer.Edit {
+		return []filer.Edit{{Buf: 1, Name: "x://1", Lines: b.lines, Visible: b.visible}}
+	}
+	s.Check(edit()) // nothing to tell
+	if len(r.got) != 0 {
+		t.Fatalf("told %v", r.got)
+	}
+	b.add("a")
+	s.Check(edit())
+	eq(t, r.got[0], []string{"duplicate x://1:1", "duplicate x://1:3"})
+	b.lines = b.lines[:2]
+	s.Check(edit())
+	eq(t, r.got[1], []string{"none x://1"})
+	s.Check(edit())
+	if len(r.got) != 2 {
+		t.Fatalf("told again %v", r.got[2:])
+	}
+	// .h is not shown: only the plan finds it, and it stays.
+	b.add(".h")
+	if _, err := s.Plan(ctx, edit()); err == nil {
+		t.Fatal("not refused")
+	}
+	eq(t, r.got[len(r.got)-1], []string{"exists x://1:3"})
+	eq(t, check(s, b), []string{"exists 1:3"})
+	b.add("c")
+	eq(t, check(s, b), nil)
+}

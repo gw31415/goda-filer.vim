@@ -74,6 +74,8 @@ type Options struct {
 	Trashes []plugins.Trash
 	// Markers mark the entries; for an entry two mark, the first wins.
 	Markers []plugins.Marker
+	// Reporters are told the problems that keep the edits from being saved.
+	Reporters []plugins.Reporter
 }
 
 var domainRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
@@ -112,6 +114,16 @@ type Session struct {
 	views    map[int]*View
 	plans    map[int]*Plan
 	nextPlan int
+	found    map[int]found  // buf -> the problems only a plan finds
+	told     map[int]string // buf -> name: told the reporters, with problems
+}
+
+// found are the problems only a plan finds (something not shown is
+// already there, a backend is read-only), of the lines of a buffer: they
+// stay while its lines are these.
+type found struct {
+	lines    []string
+	problems []Problem
 }
 
 // NewSession makes a session.
@@ -125,6 +137,8 @@ func NewSession(opts Options) *Session {
 		nextID:   1,
 		views:    map[int]*View{},
 		plans:    map[int]*Plan{},
+		found:    map[int]found{},
+		told:     map[int]string{},
 		nextPlan: 1,
 	}
 }

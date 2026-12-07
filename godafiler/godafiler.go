@@ -25,6 +25,9 @@ type Options struct {
 	Trashes []plugins.Trash
 	// Markers mark the entries; for an entry two mark, the first wins.
 	Markers []plugins.Marker
+	// Reporters are told the problems that keep the edits from being
+	// saved, by buffer (an LSP server, say).
+	Reporters []plugins.Reporter
 }
 
 type plugin struct {
@@ -34,9 +37,10 @@ type plugin struct {
 // Plugin is the plugin "filer".
 func Plugin(opts Options) sdk.Plugin {
 	return &plugin{s: filer.NewSession(filer.Options{
-		Backends: opts.Backends,
-		Trashes:  opts.Trashes,
-		Markers:  opts.Markers,
+		Backends:  opts.Backends,
+		Trashes:   opts.Trashes,
+		Markers:   opts.Markers,
+		Reporters: opts.Reporters,
 	})}
 }
 

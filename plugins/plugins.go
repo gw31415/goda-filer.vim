@@ -6,6 +6,7 @@
 //	Backends  backend.Opener by domain: opens the specs "domain:path" (plugins/local, plugins/rclonefs)
 //	Trashes   Trash: takes a delete to a trash (plugins/trash)
 //	Markers   Marker: marks the entries of a directory (plugins/git: Git status)
+//	Reporters Reporter: is told the problems that keep the edits from being saved
 //
 // The core of the filer has none of these capabilities itself. A spec always
 // names its backend ("local:/home/me", "rclone:drive:photos"): there is no
@@ -66,4 +67,53 @@ func LocalPath(b backend.Backend, p string) (string, bool) {
 		return "", false
 	}
 	return l.LocalPath(p)
+}
+
+// Problem is a reason the edits cannot be saved as they are, at a line of a
+// buffer. It has the shape of an LSP Diagnostic (0-based lines, byte
+// columns of UTF-8), so that the editor's own display and an LSP server
+// show the same list.
+type Problem struct {
+	Buf      int       `json:"buf"`
+	Line     int       `json:"line"`    // 0-based
+	Col      int       `json:"col"`     // the name: bytes [col, end_col)
+	EndCol   int       `json:"end_col"` //
+	Severity int       `json:"severity"`
+	Code     string    `json:"code"`
+	Message  string    `json:"message"`
+	Related  []Related `json:"related,omitempty"`
+}
+
+// Related is another line the problem is about (the other line of a
+// duplicate). Name is the name of its buffer.
+type Related struct {
+	Buf     int    `json:"buf"`
+	Name    string `json:"name"`
+	Line    int    `json:"line"` // 0-based
+	Col     int    `json:"col"`
+	EndCol  int    `json:"end_col"`
+	Message string `json:"message"`
+}
+
+// The severities, as LSP numbers them.
+const (
+	SeverityError   = 1
+	SeverityWarning = 2
+)
+
+// BufferProblems are the problems of one buffer, by its name (the name the
+// editor gives it, as its LSP client makes the URI of: a name with a
+// scheme, "goda-filer://local:/tmp", is the URI itself).
+type BufferProblems struct {
+	Buf      int
+	Name     string
+	Problems []Problem
+}
+
+// Reporter is told the problems each time the edits are checked (as they
+// are typed, and on a save): every buffer with edits or told before, the
+// empty list for a buffer without problems any more. It must not block:
+// Report runs in the request of the editor.
+type Reporter interface {
+	Report(bufs []BufferProblems)
 }

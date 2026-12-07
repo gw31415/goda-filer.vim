@@ -199,30 +199,39 @@ local function edits()
   local out = {}
   for buf, st in pairs(M.bufs) do
     if live(buf) and st.base and not vim.deep_equal(lines_of(buf), st.base.lines) then
-      table.insert(out, { buf = buf, lines = lines_of(buf), visible = ids_of(st.base.lines) })
+      table.insert(out, {
+        buf = buf,
+        name = vim.api.nvim_buf_get_name(buf),
+        lines = lines_of(buf),
+        visible = ids_of(st.base.lines),
+      })
     end
   end
   return out
 end
 
+-- The problems of each filer buffer, as the last check found them: buf ->
+-- list (M.problems()).
+local problems = {}
+
 -- Colour the lines of every filer buffer by what saving does (new, a copy,
 -- moved or renamed): st.states, line text -> state, and show the problems
 -- that keep the edits from being saved (diagnostic.lua). What a line is
 -- can hang on the edits of another buffer (a line cut there and put here is
--- a move), so all of them are read again. A problem that only a save finds
--- (something not shown is already there: st.save_problems) stays until the
--- buffer changes.
+-- a move), so all of them are read again. The Go side is asked even when
+-- no buffer has edits: its Reporters are told that the problems are gone.
+-- A change of the problems is a User GodaFilerProblems.
 local function recolor()
   local es = edits()
   local ok, res = true, { states = {}, problems = {} }
-  if #es > 0 then
+  if #es > 0 or next(problems) then
     ok, res = pcall(req, 'check', es)
   end
   local by = {}
   for _, e in ipairs(es) do
     by[e.buf] = e.lines
   end
-  for buf, st in pairs(M.bufs) do
+  for _, st in pairs(M.bufs) do
     st.states = nil
   end
   for _, r in ipairs(ok and res.states or {}) do
@@ -241,16 +250,6 @@ local function recolor()
     if live(buf) then
       view.decorate(buf, st)
       probs[buf] = {}
-      local sp = st.save_problems
-      if sp and sp.tick == vim.b[buf].changedtick then
-        for _, p in ipairs(sp.list) do
-          if p.code == 'exists' or p.code == 'read-only' then
-            table.insert(probs[buf], p)
-          end
-        end
-      else
-        st.save_problems = nil
-      end
     end
   end
   for _, p in ipairs(ok and res.problems or {}) do
@@ -259,6 +258,16 @@ local function recolor()
     end
   end
   diagnostic.show(probs)
+  local now = {}
+  for buf, list in pairs(probs) do
+    if #list > 0 then
+      now[buf] = list
+    end
+  end
+  if not vim.deep_equal(now, problems) then
+    problems = now
+    vim.api.nvim_exec_autocmds('User', { pattern = 'GodaFilerProblems', modeline = false })
+  end
 end
 
 local recolor_pending = false
@@ -1057,17 +1066,8 @@ function M.save()
     return
   end
   if plan.problems then
-    -- Not saved: shown on their lines, in every mode but 'none'.
-    local by = {}
-    for _, p in ipairs(plan.problems) do
-      by[p.buf] = by[p.buf] or {}
-      table.insert(by[p.buf], p)
-    end
-    for buf, st in pairs(M.bufs) do
-      if live(buf) then
-        st.save_problems = { tick = vim.b[buf].changedtick, list = by[buf] or {} }
-      end
-    end
+    -- Not saved: shown on their lines (the Go side keeps what only a plan
+    -- finds while the buffer is as it is).
     recolor()
     notify('not saved: ' .. plan.message, vim.log.levels.ERROR)
     return
@@ -1204,6 +1204,21 @@ end
 -- 'none'.
 function M.diagnostic_namespace()
   return diagnostic.namespace()
+end
+
+-- The problems that keep the edits of buf from being saved, as the last
+-- check found them (a list in the shape of LSP diagnostics: line, col,
+-- end_col (0-based, bytes), severity, code, message, related); without buf,
+-- those of every filer buffer, buf -> list. User GodaFilerProblems says
+-- they changed. Same as goda_filer#problems().
+function M.problems(buf)
+  if buf == nil or buf == vim.NIL then
+    return vim.deepcopy(problems)
+  end
+  if buf == 0 then
+    buf = vim.api.nvim_get_current_buf()
+  end
+  return vim.deepcopy(problems[buf] or {})
 end
 
 -- What saving does to each line of buf, for a test: line -> state.
