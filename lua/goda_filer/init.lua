@@ -105,9 +105,11 @@ local function update_modified(buf)
 end
 
 -- Keep a snapshot of the state buf is in: exp, hidden and the lines of the
--- base.
-local function snapshot(buf, exp, hidden, lines)
-  M.bufs[buf].snaps[history.seq(buf)] = { exp = exp, hidden = hidden, lines = lines }
+-- base. A read of the disk is kept under 0, the root of the undo tree (Vim
+-- goes on counting changes after the history is dropped, and an undo to the
+-- start of it is at seq 0, not at the seq of the read).
+local function snapshot(buf, exp, hidden, lines, read)
+  M.bufs[buf].snaps[read and 0 or history.seq(buf)] = { exp = exp, hidden = hidden, lines = lines }
 end
 
 local function exp_of(lines)
@@ -139,7 +141,7 @@ local function reload(buf, flip_hidden)
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
   st.snaps = {}
-  snapshot(buf, exp_of(page.lines), state.hidden, texts)
+  snapshot(buf, exp_of(page.lines), state.hidden, texts, true)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
   return true
@@ -227,7 +229,7 @@ local function load(buf, spec)
   setup_buffer(buf)
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
-  snapshot(buf, {}, M.config.hidden, texts)
+  snapshot(buf, {}, M.config.hidden, texts, true)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
   return buf
