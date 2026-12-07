@@ -97,18 +97,31 @@ local function update_modified(buf)
   end
 end
 
--- Like oil.nvim, hidden filer buffers are wiped 2 seconds after one is
--- hidden, but only while no filer buffer is shown and none has edits: an
--- edit may have moved a line from one buffer to another, so none goes while
--- one waits to be saved. A buffer shown again within the 2 seconds stays.
+-- Like oil.nvim, hidden filer buffers are wiped 2 seconds after the last
+-- one is hidden, but only while no filer buffer is shown and none has
+-- edits: an edit may have moved a line from one buffer to another, so none
+-- goes while one waits to be saved. A buffer shown again within the 2
+-- seconds stays. So does the alternate buffer (#) of any window, so that
+-- <C-^> and :b# still go back to it: it goes once it is no longer one.
 local CLEANUP_MS = 2000
+
+-- The buffers that a window shows, and the alternate buffers of the
+-- windows.
+local function in_windows()
+  local shown, alt = {}, {}
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    shown[vim.api.nvim_win_get_buf(win)] = true
+    local a = vim.api.nvim_win_call(win, function() return vim.fn.bufnr('#') end)
+    if a > 0 then
+      alt[a] = true
+    end
+  end
+  return shown, alt
+end
 
 -- The filer buffers to wipe, or nil when one is shown or has edits.
 local function hidden_filers()
-  local shown = {}
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
-    shown[vim.api.nvim_win_get_buf(win)] = true
-  end
+  local shown, alt = in_windows()
   local hidden = {}
   for buf in pairs(M.bufs) do
     if is_filer(buf) then
@@ -116,7 +129,9 @@ local function hidden_filers()
       if shown[buf] or vim.bo[buf].modified then
         return nil
       end
-      table.insert(hidden, buf)
+      if not alt[buf] then
+        table.insert(hidden, buf)
+      end
     end
   end
   return hidden
@@ -130,6 +145,25 @@ local function cleanup()
     pcall(vim.api.nvim_buf_delete, buf, { force = true })
   end
 end
+
+-- Wipe the hidden filer buffers CLEANUP_MS from now (from the last call).
+local cleanup_timer
+local function cleanup_later()
+  cleanup_timer = cleanup_timer or vim.uv.new_timer()
+  cleanup_timer:stop()
+  cleanup_timer:start(CLEANUP_MS, 0, vim.schedule_wrap(cleanup))
+end
+
+-- A buffer entered, or a window closed, may have made a filer buffer no
+-- longer the alternate of a window: look again.
+vim.api.nvim_create_autocmd({ 'BufEnter', 'WinClosed' }, {
+  group = vim.api.nvim_create_augroup('goda_filer_cleanup', { clear = true }),
+  callback = function()
+    if next(M.bufs) then
+      cleanup_later()
+    end
+  end,
+})
 
 -- Note the text of buf as it is now, so that the next change can be told
 -- apart (lines put in, see paste.lua), with its cursor line.
@@ -424,7 +458,7 @@ local function setup_buffer(buf)
     group = group, buffer = buf,
     callback = function()
       update_modified(buf)
-      vim.defer_fn(cleanup, CLEANUP_MS)
+      cleanup_later()
     end,
   })
   vim.api.nvim_create_autocmd('BufUnload', {

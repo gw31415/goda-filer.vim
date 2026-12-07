@@ -763,30 +763,71 @@ run('hidden buffers go 2 seconds after the last one is hidden, unless edited', f
   local function gone(buf)
     return not vim.api.nvim_buf_is_valid(buf)
   end
+  -- Leave the filer for other buffers, so that # is not a filer either
+  -- (:enew from an empty buffer takes that buffer again).
+  local k = 0
+  local function away()
+    for _ = 1, 2 do
+      k = k + 1
+      vim.cmd('edit ' .. tmp .. '/away' .. k)
+    end
+  end
+  local function pause(ms)
+    vim.wait(ms, function() return false end)
+  end
   -- Another filer buffer shown keeps the hidden one.
   local ba = filer.open('local:' .. a)
   local bb = filer.open('local:' .. b)
   vim.wait(2300, function() return gone(ba) end)
   check('kept while one is shown', gone(ba), false)
-  -- None shown: both go.
+  -- None shown: the hidden ones go, but the alternate (#) stays.
   vim.cmd('enew')
-  vim.wait(1000, function() return false end)
+  check('B is #', vim.fn.bufnr('#'), bb)
+  pause(1000)
   check('not yet', gone(ba) or gone(bb), false)
-  vim.wait(2000, function() return gone(ba) and gone(bb) end)
-  check('both gone', gone(ba) and gone(bb), true)
-  -- Shown again within the 2 seconds: kept.
+  vim.wait(2000, function() return gone(ba) end)
+  check('A gone', gone(ba), true)
+  check('# kept', gone(bb), false)
+  -- <C-^> goes back to it.
+  vim.cmd('buffer #')
+  check('back to #', vim.api.nvim_get_current_buf(), bb)
+  check('shown', shown(bb), { 'y.txt' })
+  -- No longer # of any window: it goes.
+  away()
+  vim.wait(2300, function() return gone(bb) end)
+  check('B gone when not #', gone(bb), true)
+  -- # of another window keeps it, until that window closes.
   ba = filer.open('local:' .. a)
   vim.cmd('enew')
-  vim.wait(500, function() return false end)
+  vim.cmd('split')
+  away()
+  check('# here is not A', vim.fn.bufnr('#') ~= ba, true)
+  pause(2300)
+  check('kept as # of the other window', gone(ba), false)
+  vim.cmd('only')
+  vim.wait(2300, function() return gone(ba) end)
+  check('gone with that window', gone(ba), true)
+  -- Shown again within the 2 seconds: kept.
+  ba = filer.open('local:' .. a)
+  away()
+  pause(500)
   check('reopened', filer.open('local:' .. a), ba)
   vim.wait(2300, function() return gone(ba) end)
   check('kept when shown again', gone(ba), false)
+  -- The 2 seconds count from the last time one was hidden.
+  away()
+  pause(1500)
+  check('reopened again', filer.open('local:' .. a), ba)
+  away()
+  pause(1000)
+  check('2 seconds from the last hide', gone(ba), false)
   -- One has edits: none goes, so a line moved between them stays.
+  ba = filer.open('local:' .. a)
   bb = filer.open('local:' .. b)
   local i = find(ba, 'x.txt')
   set(ba, i, (line(ba, i):gsub('x%.txt$', 'z.txt')))
   check('A edited', changed(ba), true)
-  vim.cmd('enew')
+  away()
   vim.wait(2300, function() return gone(bb) end)
   check('kept with edits', gone(ba) or gone(bb), false)
   vim.api.nvim_buf_delete(ba, { force = true })
