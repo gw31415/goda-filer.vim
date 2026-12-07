@@ -962,6 +962,34 @@ run('shown again after :bdelete, the IDs stay hidden', function()
   vim.cmd('syntax off')
 end)
 
+run('the IDs are hidden with no syntax too', function()
+  local dir = tmp .. '/NS'
+  write(dir, { 'a.txt', 'd/b.txt' })
+  local buf = filer.open('local:' .. dir)
+  filer.run('toggle')
+  local ns = vim.api.nvim_create_namespace('goda_filer')
+  local function hidden(lnum)
+    local l = line(buf, lnum)
+    local from, to = l:find('/%d+ ')
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, { lnum - 1, 0 }, { lnum - 1, -1 }, { details = true })) do
+      local d = m[4]
+      if d.conceal == '' and m[3] == from - 1 and d.end_col == to then
+        return true
+      end
+    end
+    return false
+  end
+  for i = 1, vim.api.nvim_buf_line_count(buf) do
+    check('line ' .. i .. ' hidden: ' .. line(buf, i), hidden(i), true)
+  end
+  -- A line put in keeps its ID hidden.
+  vim.api.nvim_buf_set_lines(buf, 0, 0, false, { line(buf, 1) })
+  vim.api.nvim_exec_autocmds('TextChanged', { buffer = buf })
+  vim.wait(300, function() return hidden(1) end)
+  check('put line hidden', hidden(1), true)
+  vim.cmd('edit!')
+end)
+
 -- p or P of lines: they take the depth of where they land.
 local function put(buf, lnum, cmd, lines)
   changed(buf)

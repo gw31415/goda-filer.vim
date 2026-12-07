@@ -97,6 +97,13 @@ function M.decorate(buf, st)
   for i, line in ipairs(lines) do
     if vim.trim(line) ~= '' then
       local p = M.parse(line)
+      -- The ID, hidden here too (not only by syntax/goda_filer.vim): with
+      -- no syntax (:syntax off, a syntax file that could not be read, a
+      -- FileType that never came) it would show.
+      if p.id then
+        local from = #line:match('^[ \t]*')
+        pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, from, { end_col = p.col, conceal = '' })
+      end
       local meta = p.id and st.meta[p.id]
       local dir = p.dir or (meta and (meta.type == 'dir' or meta.linkdir))
       local next = lines[i + 1]
@@ -244,7 +251,7 @@ function M.reset(buf, texts)
   vim.bo[buf].modified = false
 end
 
--- The IDs ("/12 ") are hidden by conceal. The rest of the look of the
+-- The IDs ("/12 ") are hidden by conceal (syntax and extmarks). The rest of the look of the
 -- window is the user's (ftplugin/goda_filer).
 function M.window_options(win)
   vim.wo[win].conceallevel = 2
