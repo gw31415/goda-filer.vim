@@ -7,20 +7,20 @@
 //	the changes   the files a commit changed: "gitdiff:/path/to/repo:a1b2c3d"
 //
 // Register them as domains in godafiler.Options.Backends with Domains, which
-// tells each the names of the others:
+// tells the log and the commits the names of each other:
 //
-//	git := gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}
+//	git := gitlog.Domains{Log: "gitlog", Tree: "gittree"}
 //	Backends: map[string]backend.Opener{
-//		git.Log: git.LogOpener(), git.Tree: git.TreeOpener(), git.Changes: git.ChangesOpener(),
+//		git.Log: git.LogOpener(), git.Tree: git.TreeOpener(), "gitdiff": git.ChangesOpener(),
 //	}
 //
 // A line of the log is a commit: its label (the text of the line) is its
 // date and subject, and its name, the short hash, is shown beside it (the
 // log is a backend.Labeler). Opening it opens its tree (backend.Neighbor),
-// whose parent is the log again. The tree and the changes are the two views
-// of a commit (backend.Neighbor's Alternate: <Plug>(goda-filer-alternate)
-// shows the other one). Both show a file the commit deleted too, as it was
-// in the parent; a file reads as it is in the commit.
+// whose parent is the log again (so is the parent of the changes). Going
+// between the tree and the changes of a commit is the user's: their specs
+// differ only in the domain. Both show a file the commit deleted too, as it
+// was in the parent; a file reads as it is in the commit.
 //
 // The revision of the tree or the changes may be any that names a commit
 // ("main", "v1.0", "HEAD~2"): it is read as the commit it names when opened.
@@ -56,12 +56,12 @@ const DefaultMax = 1000
 // once. What a commit has never changes, and is kept.
 const ttl = 500 * time.Millisecond
 
-// Domains are the domains the three backends are registered with, so that
-// each leads to the others. A domain left "" is not led to.
+// Domains are the domains the log and the tree are registered with, so that
+// a commit of the log opens its tree, and the parent of a commit is the
+// log. A domain left "" is not led to.
 type Domains struct {
-	Log     string // the log of HEAD
-	Tree    string // the whole tree of a commit
-	Changes string // the files a commit changed
+	Log  string // the log of HEAD
+	Tree string // the whole tree of a commit
 	// Max is how many commits the log lists: DefaultMax when 0, all of
 	// them when negative.
 	Max int
@@ -527,8 +527,6 @@ func (b *Log) Link(p string) string {
 
 func (b *Log) Up() (string, string) { return "", "" }
 
-func (b *Log) Alternate(p string) string { return "" }
-
 // The labels are not edited: the log is read-only (the filer refuses
 // before it asks).
 
@@ -670,25 +668,6 @@ func (b *Tree) Stat(ctx context.Context, p string) (backend.Entry, error) {
 
 func (b *Tree) Open(ctx context.Context, p string) (io.ReadCloser, error) { return b.open(ctx, p) }
 
-// Alternate: the changes of the commit, at p or the nearest directory above
-// it that has changes.
-func (b *Tree) Alternate(p string) string {
-	if b.d.Changes == "" {
-		return ""
-	}
-	_, t, err := b.change(context.Background(), p)
-	if err != nil {
-		return ""
-	}
-	for {
-		if _, ok := t.dirs[p]; ok || p == "" {
-			break
-		}
-		p = backend.Parent(p)
-	}
-	return spec(b.d.Changes, b.r.top, b.c.short, p)
-}
-
 // Changes is the files a commit changed, as a tree.
 type Changes struct {
 	commitView
@@ -743,9 +722,6 @@ func (b *Changes) List(ctx context.Context, dir string) ([]backend.Entry, error)
 }
 
 func (b *Changes) Open(ctx context.Context, p string) (io.ReadCloser, error) { return b.open(ctx, p) }
-
-// Alternate: the whole tree of the commit, at p.
-func (b *Changes) Alternate(p string) string { return spec(b.d.Tree, b.r.top, b.c.short, p) }
 
 // Marker marks the files a commit changed with the letter of the change, in
 // its tree and its changes (a rename with its source), and a commit of the

@@ -50,7 +50,7 @@ func main() {
 ほかに、形式によらない任意の能力が2つある。
 
 - `backend.Ordered`: `InOrder(dir)` が真のディレクトリは、`List` の返した順のまま出す（コミットを新しい順に、など）。ほかはディレクトリを先に名前順に並べる。
-- `backend.Neighbor`: 項目や root が、ほかのバックエンドの root（spec）につながる。`Link(p)` はその項目を開いたとき代わりに開く spec（`<CR>`・`(goda-filer-enter)` で移る）、`Up()` は root の親の spec とそこでの項目の名前（`(goda-filer-parent)` で移り、カーソルをその項目に置く）、`Alternate(p)` はそのディレクトリの別の見え方の spec（`(goda-filer-alternate)` で移る）。無いものは `""` を返す。`gitlog` がその例。
+- `backend.Neighbor`: 項目や root が、ほかのバックエンドの root（spec）につながる。`Link(p)` はその項目を開いたとき代わりに開く spec（`<CR>`・`(goda-filer-enter)` で移る）、`Up()` は root の親の spec とそこでの項目の名前（`(goda-filer-parent)` で移り、カーソルをその項目に置く）。無いものは `""` を返す。`gitlog` がその例。同じ場所の別の見え方（コミットのツリー全体と変わったファイルだけ、など）はバックエンドが決めず、ユーザーの設定が spec を書き換えて行き来する。
 
 ## Lua のプラグイン
 

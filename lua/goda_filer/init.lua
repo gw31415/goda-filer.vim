@@ -1122,23 +1122,6 @@ function M.actions.parent()
   end
 end
 
--- Show the other view of the root that its backend has (the files a commit
--- changed, for its whole tree, and back), the cursor on the same name when
--- it is there.
-function M.actions.alternate()
-  local buf, _, p = cursor_entry()
-  local st = M.bufs[buf]
-  if not (st and st.root and st.root.alternate) then
-    return
-  end
-  local meta = p.id and st.meta[p.id]
-  local name = meta and meta.depth == 0 and meta.name
-  local nb = move(st.root.alternate)
-  if nb and name then
-    view.cursor_to_name(nb, name, M.bufs[nb] and M.bufs[nb].meta)
-  end
-end
-
 -- Make the directory of the cursor line the root.
 function M.actions.enter()
   local _, _, p = cursor_entry()

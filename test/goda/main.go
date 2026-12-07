@@ -20,15 +20,15 @@ import (
 )
 
 func main() {
-	git := gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}
+	git := gitlog.Domains{Log: "gitlog", Tree: "gittree"}
 	host.Main(godafiler.Plugin(godafiler.Options{
 		Backends: map[string]backend.Opener{
-			"local":     local.Opener(),
-			"rclone":    rclonefs.Opener(),
-			"ro":        readOnly(rclonefs.Opener()),
-			git.Log:     git.LogOpener(),
-			git.Tree:    git.TreeOpener(),
-			git.Changes: git.ChangesOpener(),
+			"local":   local.Opener(),
+			"rclone":  rclonefs.Opener(),
+			"ro":      readOnly(rclonefs.Opener()),
+			git.Log:   git.LogOpener(),
+			git.Tree:  git.TreeOpener(),
+			"gitdiff": git.ChangesOpener(),
 		},
 		Markers: []plugins.Marker{lateMarker{}, gitlog.Marker()},
 	}))

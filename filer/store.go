@@ -767,9 +767,6 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 				info["parent"], info["parent_name"] = spec, name
 			}
 		}
-		if alt := nb.Alternate(n.Path); alt != "" {
-			info["alternate"] = alt
-		}
 	}
 	if l, ok := b.(backend.Localizer); ok {
 		if p, ok := l.LocalPath(n.Path); ok {

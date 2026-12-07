@@ -1189,15 +1189,10 @@ run('the history of a Git repository: the log, a tree, its changes', function()
   local tree = vim.api.nvim_get_current_buf()
   check('tree name', vim.api.nvim_buf_get_name(tree), 'goda-filer://gittree:' .. dir .. ':' .. head .. ':')
   check('tree', shown(tree), { 'sub/', 'a.txt', 'Makefile' })
-  -- The other view: the changes only, the cursor on the same name.
-  vim.api.nvim_win_set_cursor(0, { find(tree, 'a.txt'), 0 })
-  filer.actions.alternate()
-  local diff = vim.api.nvim_get_current_buf()
-  check('diff name', vim.api.nvim_buf_get_name(diff), 'goda-filer://gitdiff:' .. dir .. ':' .. head .. ':')
+  -- The changes only, of the same commit: the domain differs.
+  local diff = filer.open('gitdiff:' .. dir .. ':' .. head)
   check('diff', shown(diff), { 'a.txt' })
-  check('diff cursor', vim.api.nvim_win_get_cursor(0)[1], find(diff, 'a.txt'))
-  filer.actions.alternate()
-  check('back to the tree', vim.api.nvim_buf_get_name(0), 'goda-filer://gittree:' .. dir .. ':' .. head .. ':')
+  vim.cmd('buffer ' .. tree)
   -- A file reads as it is in the commit, and cannot be written.
   vim.api.nvim_win_set_cursor(0, { find(vim.api.nvim_get_current_buf(), 'a.txt'), 0 })
   filer.actions.select()

@@ -10,16 +10,16 @@
 
 ## 入れ方
 
-設定のモジュールの `main.go` で、`gitlog.Domains` に3つのドメインの名前を書いて並べる。それぞれがほかの2つへ移るのに、この名前を使う。印（`gitlog.Marker()`）も並べると、変わったファイルに文字が付き、コミットにブランチやタグの名前が付く。
+設定のモジュールの `main.go` で、`gitlog.Domains` に一覧とツリーのドメインの名前を書いて並べる。コミットの行からツリーへ、ツリーと変更だけの一覧の親から一覧へ移るのに、この名前を使う。印（`gitlog.Marker()`）も並べると、変わったファイルに文字が付き、コミットにブランチやタグの名前が付く。
 
 ```go
-gl := gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}
+gl := gitlog.Domains{Log: "gitlog", Tree: "gittree"}
 host.Main(godafiler.Plugin(godafiler.Options{
 	Backends: map[string]backend.Opener{
 		"local":    local.Opener(),
 		gl.Log:     gl.LogOpener(),
 		gl.Tree:    gl.TreeOpener(),
-		gl.Changes: gl.ChangesOpener(),
+		"gitdiff":  gl.ChangesOpener(),
 	},
 	Markers: []plugins.Marker{gitlog.Marker(), git.New()},
 }))
@@ -38,7 +38,7 @@ host.Main(godafiler.Plugin(godafiler.Options{
 2026-12-06 Fix the indent   9f8e7d6
 ```
 
-コミットの行で `<CR>`（`(goda-filer-select)`）を押すと、そのコミットのツリー全体を開く。ツリーとそのコミットで変わったファイルだけの一覧は、同じコミットの2つの見え方で、`(goda-filer-alternate)` で行き来する（カーソルのある名前が向こうにもあれば、そこへ）。どちらも `(goda-filer-parent)` でルートより上に行くとコミットの一覧に戻り、カーソルはそのコミットに来る。
+コミットの行で `<CR>`（`(goda-filer-select)`）を押すと、そのコミットのツリー全体を開く。ツリーとそのコミットで変わったファイルだけの一覧は、同じコミットの2つの見え方で、spec はドメインだけが違う（`gittree:/repo:a1b2c3d:sub` と `gitdiff:/repo:a1b2c3d:sub`）。どちらをどう行き来するかはプラグインが決めず、自分の設定でドメインを書き換えて `goda_filer#open()` する。どちらも `(goda-filer-parent)` でルートより上に行くとコミットの一覧に戻り、カーソルはそのコミットに来る。
 
 ```
 old/

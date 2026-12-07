@@ -33,7 +33,7 @@ import (
 func main() {
 	// The history of a repository: the log, the tree of a commit and the
 	// files it changed. Each leads to the others by these names.
-	gl := gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}
+	gl := gitlog.Domains{Log: "gitlog", Tree: "gittree"}
 	host.Main(godafiler.Plugin(godafiler.Options{
 		// Backends: the specs "domain:path". Every spec names its backend.
 		Backends: map[string]backend.Opener{
@@ -42,7 +42,7 @@ func main() {
 			"gitstatus": gitstatus.Opener(), // gitstatus:~/src/proj (the changes, as git status)
 			gl.Log:      gl.LogOpener(),     // gitlog:~/src/proj (the commits of HEAD)
 			gl.Tree:     gl.TreeOpener(),    // gittree:~/src/proj:main (the tree of a commit)
-			gl.Changes:  gl.ChangesOpener(), // gitdiff:~/src/proj:main (the files it changed)
+			"gitdiff":   gl.ChangesOpener(), // gitdiff:~/src/proj:main (the files it changed)
 		},
 		// A delete of a local file goes to the trash (leave it out for
 		// deletes for good).

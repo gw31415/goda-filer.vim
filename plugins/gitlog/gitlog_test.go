@@ -64,12 +64,12 @@ func repo(t *testing.T) (dir, first, second string) {
 	return dir, run(t, dir, "rev-parse", "--short", "HEAD~1"), run(t, dir, "rev-parse", "--short", "HEAD")
 }
 
-var git = gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}
+var git = gitlog.Domains{Log: "gitlog", Tree: "gittree"}
 
 func newSession() *filer.Session {
 	return filer.NewSession(filer.Options{
 		Backends: map[string]backend.Opener{
-			git.Log: git.LogOpener(), git.Tree: git.TreeOpener(), git.Changes: git.ChangesOpener(),
+			git.Log: git.LogOpener(), git.Tree: git.TreeOpener(), "gitdiff": git.ChangesOpener(),
 		},
 		Markers: []plugins.Marker{gitlog.Marker()},
 	})
@@ -161,7 +161,7 @@ func TestLog(t *testing.T) {
 		"2026-12-01 init | " + first,
 	})
 	info, err := s.RootInfo(1)
-	if err != nil || info["labeled"] != true || info["read_only"] != true || info["parent"] != nil || info["alternate"] != nil {
+	if err != nil || info["labeled"] != true || info["read_only"] != true || info["parent"] != nil {
 		t.Fatalf("root info %v %v", info, err)
 	}
 	// A commit opens its tree.
@@ -193,7 +193,7 @@ func TestTreeAndChanges(t *testing.T) {
 	})
 	info, err := s.RootInfo(1)
 	if err != nil || info["spec"] != "gittree:"+top+":"+second+":" || info["parent"] != "gitlog:"+top || info["parent_name"] != second ||
-		info["alternate"] != "gitdiff:"+top+":"+second+":" || info["read_only"] != true {
+		info["read_only"] != true || info["alternate"] != nil {
 		t.Fatalf("root info %v %v", info, err)
 	}
 	dv := open(t, s, 2, "gitdiff:"+dir+":"+second)
@@ -206,21 +206,17 @@ func TestTreeAndChanges(t *testing.T) {
 		"new.txt A",
 	})
 	info, err = s.RootInfo(2)
-	if err != nil || info["alternate"] != "gittree:"+top+":"+second+":" || info["parent"] != "gitlog:"+top {
+	if err != nil || info["parent"] != "gitlog:"+top || info["parent_name"] != second {
 		t.Fatalf("root info %v %v", info, err)
 	}
-	// The directories go to the same place in the other view, or above it
-	// when it has no changes there.
+	// A directory in it: its parent is the directory above.
 	open(t, s, 3, "gittree:"+dir+":"+second+":sub")
-	if info, _ := s.RootInfo(3); info["alternate"] != "gitdiff:"+top+":"+second+":sub" || info["parent"] != "gittree:"+top+":"+second+":" {
+	if info, _ := s.RootInfo(3); info["parent"] != "gittree:"+top+":"+second+":" {
 		t.Fatalf("root info %v", info)
 	}
 	// The first commit: everything added.
 	fv := open(t, s, 4, "gitdiff:"+dir+":HEAD~1")
 	eq(t, fv.shown(), []string{"old/", "  d.txt A", "sub/", "  c.txt A", "a.txt A", "b.txt A"})
-	if info, _ := s.RootInfo(4); !strings.HasSuffix(info["alternate"].(string), ":") {
-		t.Fatalf("root info %v", info)
-	}
 }
 
 func TestRead(t *testing.T) {

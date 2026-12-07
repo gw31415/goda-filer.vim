@@ -171,9 +171,12 @@ type Ordered interface {
 	InOrder(dir string) bool
 }
 
-// Neighbor is a backend whose entries and roots lead to the roots of other
+// Neighbor is a backend whose entries and root lead to the roots of other
 // backends, given as specs ("domain:path"): the commits of a log to their
-// trees, say. A method gives "" where there is none.
+// trees, and a tree back to the log, say. A method gives "" where there is
+// none. Other ways to show the same place (the whole tree of a commit, or
+// the files it changed) are not the backend's to say: the user's
+// configuration goes between them.
 type Neighbor interface {
 	// Link is the spec the entry p opens in place of itself (a commit of a
 	// log: its tree), as a directory.
@@ -182,9 +185,6 @@ type Neighbor interface {
 	// above the tree of a commit), and the name of the entry there that
 	// leads here.
 	Up() (spec, name string)
-	// Alternate is the spec of another view of the directory p (the files
-	// a commit changed, for its whole tree).
-	Alternate(p string) string
 }
 
 // LabelGuide is a Labeler that helps to write its labels: which labels an
