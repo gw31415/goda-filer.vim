@@ -530,3 +530,72 @@ func TestMarker(t *testing.T) {
 		t.Fatalf("marks of another backend %+v", got)
 	}
 }
+
+// The choices of each file (the Session's plugins.Labels), and that each is
+// saved without a problem.
+func TestLabelChoices(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "added.txt", "x\n")
+	run(t, dir, "add", "added.txt")
+	s := newSession()
+	b := open(t, s, 1, "git:"+dir)
+	choices := func(p string) string {
+		t.Helper()
+		cs, col, end, ok := s.LabelChoices(b.lines[b.at(p)])
+		if !ok || b.lines[b.at(p)][col:end] != idRe.ReplaceAllString(b.lines[b.at(p)], "") {
+			t.Fatalf("%s: ok %v [%d, %d)", p, ok, col, end)
+		}
+		var out []string
+		for _, c := range cs {
+			if c.Action == "" || (c.Meaning == "" && c.Label != "??") {
+				t.Errorf("%s: %+v", p, c)
+			}
+			out = append(out, c.Label)
+		}
+		return strings.Join(out, " ")
+	}
+	for p, want := range map[string]string{
+		"a.txt":     ".M M.",       // unstage, as it is
+		"b.txt":     "M. .. .M",    // stage, discard
+		"sub/c.txt": "M. .M .. MM", // stage the rest, unstage, both
+		"sub/d.txt": "D. .. .D",
+		"new.txt":   "A. ??",
+		"added.txt": "?? A.",
+	} {
+		if got := choices(p); got != want {
+			t.Errorf("%s: %q, want %q", p, got, want)
+		}
+	}
+	// No choices for a directory; no line of an entry: not ok.
+	if cs, _, _, ok := s.LabelChoices(b.lines[b.at("sub")]); !ok || len(cs) != 0 {
+		t.Errorf("sub: %v %v", cs, ok)
+	}
+	if _, _, _, ok := s.LabelChoices("  new"); ok {
+		t.Error("a line with no ID")
+	}
+	// Each choice is taken.
+	for _, p := range []string{"a.txt", "b.txt", "sub/c.txt", "sub/d.txt", "new.txt", "added.txt"} {
+		cs, _, _, _ := s.LabelChoices(b.lines[b.at(p)])
+		for _, c := range cs {
+			saved := slices.Clone(b.lines)
+			b.relabel(p, c.Label)
+			if c := s.Check(edits([]*buf{b})); len(c.Problems) > 0 {
+				t.Errorf("%s → %s: %v", p, b.lines[b.at(p)], c.Problems)
+			}
+			b.lines = saved
+		}
+	}
+	// The meaning of the label as written now.
+	b.relabel("b.txt", "M.")
+	for line, want := range map[string]string{
+		b.lines[b.at("b.txt")]:   "ステージ済み: 変更、作業ツリー: なし",
+		b.lines[b.at("new.txt")]: "未追跡",
+	} {
+		if got, _, _, ok := s.LabelMeaning(line); !ok || got != want {
+			t.Errorf("%q: %q %v", line, got, ok)
+		}
+	}
+	if _, _, _, ok := s.LabelMeaning(b.lines[b.at("sub")]); ok {
+		t.Error("meaning of a directory")
+	}
+}
