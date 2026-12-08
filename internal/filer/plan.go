@@ -278,6 +278,7 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	})
 
 	s.checkInside(a.lines, &ps)
+	s.checkRoots(views, a, &ps)
 
 	// The lines of the Editors are checked by their backends; here they
 	// only get their kinds, for their colours.
@@ -1002,4 +1003,49 @@ func states(edits []Edit, a *analysis) []BufStates {
 func editorOf(b backend.Backend) backend.Editor {
 	e, _ := backend.As[backend.Editor](b)
 	return e
+}
+
+// checkRoots: a buffer with changes whose directory (or one it is in) is
+// moved or deleted by another buffer in the same save. Its paths are of
+// where the directory is now: refused, to be saved after the other.
+func (s *Session) checkRoots(views map[int]*View, a *analysis, ps *problems) {
+	changed := map[int]bool{}
+	for _, pl := range a.lines {
+		if !pl.edited && pl.kind != kStay {
+			changed[pl.buf] = true
+		}
+	}
+	for buf, v := range views {
+		root := s.nodes[v.Root]
+		if root == nil || v.Edited {
+			continue
+		}
+		has := changed[buf]
+		for _, n := range a.gone {
+			if n.Key == v.Key && n.Path != root.Path && backend.Within(n.Path, root.Path) {
+				has = true
+			}
+		}
+		if !has {
+			continue
+		}
+		moved := false
+		for _, pl := range a.lines {
+			n := s.nodes[pl.id]
+			if pl.id == 0 || pl.buf == buf || n == nil || n.Key != v.Key || !n.isDir() {
+				continue
+			}
+			if a.ident[pl.id] == pl && pl.final != n.Path && backend.Within(root.Path, n.Path) {
+				moved = true
+			}
+		}
+		for _, n := range a.deletes {
+			if n.Key == v.Key && backend.Within(root.Path, n.Path) {
+				moved = true
+			}
+		}
+		if moved {
+			ps.atBuf(buf, "root-moved", v.Spec+" is moved or deleted in another buffer: save that one first, then this one")
+		}
+	}
 }

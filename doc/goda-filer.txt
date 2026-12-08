@@ -540,7 +540,10 @@ User GodaFilerRead
 User GodaFilerSaved
 	A save is done. data: {ok, ops, left}: whether every step was done,
 	the steps (as in |g:goda_filer_confirm|, with "status" done, failed
-	or not_run, and "error"), and the edits left in the buffers.
+	or not_run, and "error"), and left: the hidden ".goda-filer-..."
+	entries that a failed step left on the disk, to look at. The
+	buffers are read again after a save: the lines of the steps not
+	done are dropped.
 
 						*GodaFilerMount*
 						*GodaFilerUnmount*

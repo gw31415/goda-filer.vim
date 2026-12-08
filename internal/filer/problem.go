@@ -56,6 +56,8 @@ const (
 //	id-in-name     a name holding the hidden ID of an entry (lines joined)
 //	into-itself    a directory moved into itself
 //	views-differ   an entry changed in one buffer but not in another
+//	root-moved     a buffer changed whose directory another buffer moves
+//	               or deletes in the same save
 //	read-only      a change to a read-only backend
 //	gone           the buffer's directory is gone
 //	bad-edit       a backend.Editor refuses the lines

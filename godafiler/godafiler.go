@@ -25,7 +25,7 @@ import (
 )
 
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
-const ScriptVersion = 5
+const ScriptVersion = 6
 
 // Options of the plugin: the Go plugins, declared by the configuration
 // module (config/main.go).
@@ -223,6 +223,15 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 		},
 		// render(buf, state) -> {root, lines}: the view again, as state
 		// shows it (the directories open, the dot files).
+		// root(buf) -> info: the root of buf as it is now (a save may have
+		// moved it), without listing it.
+		"root": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var buf int
+			if err := sdk.DecodeArgs(params, &buf); err != nil {
+				return nil, err
+			}
+			return p.s.RootInfo(buf)
+		},
 		"render": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
 				buf int

@@ -794,3 +794,29 @@ func TestDiagnostics(t *testing.T) {
 	b.add("c")
 	eq(t, check(s, b), nil)
 }
+
+// A buffer changed whose directory another buffer renames in the same save:
+// refused (its paths are of the old place), saved after the other.
+func TestRootMoved(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "sub/x")
+	s := newSession()
+	top := open(t, s, 1, dir)
+	child := open(t, s, 2, dir+"/sub")
+	i := top.find("sub/")
+	top.set(i, strings.Replace(top.lines[i], "sub/", "sub2/", 1))
+	child.add("new")
+	eq(t, check(s, top, child), []string{"root-moved 2:1"})
+	// The rename alone; then the create in the moved directory.
+	save(t, s, top)
+	child.render()
+	child.add("new")
+	save(t, s, child)
+	eq(t, list(t, dir), []string{"sub2/", "sub2/new", "sub2/x"})
+	// Unchanged, it is no problem.
+	top.render()
+	child.render()
+	i = top.find("sub2/")
+	top.set(i, strings.Replace(top.lines[i], "sub2/", "sub3/", 1))
+	eq(t, check(s, top, child), nil)
+}

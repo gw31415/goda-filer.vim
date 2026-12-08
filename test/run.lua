@@ -2202,6 +2202,36 @@ run('round 12: several directories moved in one save; a swap', function()
   end
 end)
 
+run('round 13: a buffer inside a directory renamed in the same save; # kept', function()
+  local dir = tmp .. '/r13'
+  write(dir, { 'sub/x', 'other' })
+  local top = filer.open('local:' .. dir)
+  local child = filer.open('local:' .. dir .. '/sub')
+  vim.api.nvim_set_current_buf(top)
+  local i = find(top, 'sub/')
+  set(top, i, (line(top, i):gsub('sub/$', 'sub2/')))
+  vim.api.nvim_buf_set_lines(child, -1, -1, false, { 'new' })
+  changed(child)
+  save()
+  check('refused', save_err ~= nil and save_err:find('save that one first', 1, true) ~= nil, true)
+  check('nothing done', vim.fn.isdirectory(dir .. '/sub'), 1)
+  -- The rename alone (the child's edit undone), from the child's window:
+  -- the # of the window stays.
+  vim.api.nvim_buf_set_lines(child, -2, -1, false, {})
+  vim.bo[child].modified = false
+  vim.api.nvim_set_current_buf(top)
+  vim.api.nvim_set_current_buf(child)
+  save()
+  check('renamed', vim.fn.isdirectory(dir .. '/sub2'), 1)
+  check('child named', vim.api.nvim_buf_get_name(child), 'goda-filer://local:' .. dir .. '/sub2')
+  check('# kept', vim.fn.bufnr('#'), top)
+  vim.wait(100, function() return false end)
+  vim.cmd('enew')
+  for _, x in ipairs({ top, child }) do
+    pcall(vim.api.nvim_buf_delete, x, { force = true })
+  end
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

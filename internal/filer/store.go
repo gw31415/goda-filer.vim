@@ -22,6 +22,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -256,6 +257,12 @@ func (s *Session) moved(key, from, key2, to string) {
 			delete(s.nodes, old) // a stale node of a path that was replaced
 		}
 		s.byPath[pathKey(n.Key, n.Path)] = n.ID
+	}
+	// The views of a directory moved show it where it is now.
+	for _, v := range s.views {
+		if n, ok := s.nodes[v.Root]; ok && slices.Contains(ns, n) {
+			v.Spec = s.display(n.Key, n.Path)
+		}
 	}
 }
 
