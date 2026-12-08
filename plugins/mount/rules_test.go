@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -152,9 +153,16 @@ func TestReadOnlyFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mp, "ro.txt"), []byte("X"), 0o644); !errors.Is(err, os.ErrPermission) {
 		t.Errorf("write: %v", err)
 	}
+	// FUSE refuses the open; NFS has no open (its ACCESS of go-nfs grants
+	// all), and refuses the write, by the close at the latest.
 	if f, err := os.OpenFile(filepath.Join(mp, "ro.txt"), os.O_RDWR, 0); err == nil {
-		f.Close()
-		t.Error("opened for writing")
+		if runtime.GOOS == "linux" {
+			t.Error("opened for writing")
+		}
+		_, werr := f.WriteAt([]byte("Y"), 0)
+		if cerr := f.Close(); werr == nil && cerr == nil {
+			t.Error("written")
+		}
 	}
 	if err := os.Truncate(filepath.Join(mp, "ro.txt"), 0); !errors.Is(err, os.ErrPermission) {
 		t.Errorf("truncate: %v", err)
