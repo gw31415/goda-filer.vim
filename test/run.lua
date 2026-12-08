@@ -1288,6 +1288,63 @@ run('rewriting the history in the log', function()
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
+run('mount: the local path of a spec, through a mount', function()
+  local fuse = (vim.fn.executable('fusermount3') == 1 or vim.fn.executable('fusermount') == 1)
+    and vim.uv.fs_access('/dev/fuse', 'RW') and vim.fn.has('linux') == 1
+  local mount = require('goda_filer_mount')
+  local dir = tmp .. '/mount'
+  write(dir, { 'a.txt', 'sub/b.txt' })
+  local root = 'local:' .. dir
+  -- root(): the root of a filer buffer.
+  local buf = filer.open(root)
+  check('root', filer.root(buf), root)
+  check('root of a file buffer', filer.root(vim.api.nvim_create_buf(false, true)), nil)
+  local function path(target, opts)
+    local got, err, done = nil, nil, false
+    mount.path(target, opts, function(p, e)
+      got, err, done = p, e, true
+    end)
+    vim.wait(20000, function() return done end)
+    return got, err
+  end
+  -- The root and the keep are the caller's: no default.
+  check('no root', select(2, path(root .. '/a.txt', { keep = 'nvim' })) ~= nil, true)
+  check('no keep', select(2, path(root .. '/a.txt', { root = root })) ~= nil, true)
+  check('bad keep', select(2, path(root .. '/a.txt', { root = root, keep = '10' })) ~= nil, true)
+  check('not under', select(2, path(root .. '/a.txt', { root = root .. '/sub', keep = 'nvim' })) ~= nil, true)
+  -- An entry with a local path is that path.
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'a.txt'), 0 })
+  check('local path', path(filer.entry(), { root = root, keep = 'nvim' }), dir .. '/a.txt')
+  vim.api.nvim_buf_delete(buf, { force = true })
+  if not fuse then
+    print('SKIP mount (no FUSE)')
+    return
+  end
+  local events = {}
+  vim.api.nvim_create_autocmd('User', { pattern = { 'GodaFilerMount', 'GodaFilerUnmount' }, callback = function(a)
+    table.insert(events, a.match .. ' ' .. a.data.root)
+  end })
+  local p, err = path(root .. '/sub/b.txt', { root = root, keep = 'unmount' })
+  check('mounted', err, nil)
+  check('read through', p and vim.fn.readfile(p), { 'content of sub/b.txt' })
+  -- The same root again, with another keep: one mount, both holds.
+  local p2 = path(root .. '/a.txt', { root = root, keep = 'nvim' })
+  check('same mount', p2 and vim.fs.dirname(p2), p and vim.fs.dirname(vim.fs.dirname(p)))
+  local l = mount.list()
+  check('list', #l == 1 and { l[1].root, l[1].holds }, { root, { 'nvim-' .. vim.fn.getpid(), 'unmount' } })
+  -- A file as the root: only it is seen.
+  local pf = path(root .. '/a.txt', { root = root .. '/a.txt', keep = 'unmount' })
+  check('file root', pf and ls(vim.fs.dirname(pf)), { 'a.txt' })
+  mount.unmount()
+  vim.wait(20000, function() return #mount.list() == 0 and #events == 5 end)
+  check('unmounted', mount.list(), {})
+  table.sort(events)
+  check('events', events, {
+    'GodaFilerMount ' .. root, 'GodaFilerMount ' .. root, 'GodaFilerMount ' .. root .. '/a.txt',
+    'GodaFilerUnmount ' .. root, 'GodaFilerUnmount ' .. root .. '/a.txt',
+  })
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

@@ -1048,6 +1048,14 @@ function M.entry(buf, lnum)
   return ok and e or nil
 end
 
+-- The spec of the root that buf shows (the current buffer by default), or
+-- nil when buf is not a filer buffer.
+function M.root(buf)
+  buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
+  local st = is_filer(buf) and M.bufs[buf]
+  return st and st.root and st.root.spec or nil
+end
+
 M.actions = {}
 
 function M.actions.select()

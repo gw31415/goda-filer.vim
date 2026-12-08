@@ -40,6 +40,7 @@ func main() {
 | `git.New()` | `plugins/git` | ローカルの Git の作業ツリーで、名前の後ろに状態（M・A・?・! など）を出す。git を待たない印（`plugins.Late`） |
 | `gitstatus.Opener()` | `plugins/gitstatus` | Git の変更の一覧を開く。行の文字は状態の2文字（`M.`・`.M`・`??` など）で、書き換えるとステージする・外す・変更を捨てる（[詳しい説明](gitstatus.md)） |
 | `gitlog.Domains{…}` の `LogOpener()`・`TreeOpener()`・`ChangesOpener()` | `plugins/gitlog` | Git の履歴を開く。コミットの一覧（編集すると履歴の書き換え）、コミットのツリー全体、コミットで変わったファイルだけの3つのドメイン（[詳しい説明](gitlog.md)） |
+| `mount.Run(backends)` | `plugins/mount` | バックエンドではなく、`main.go` の最初で呼ぶ。バイナリをマウント役にもし、ローカルのパスの無い項目を OS のアプリで開けるようにする（[詳しい説明](mount.md)） |
 
 バックエンドを書くときは `backend.Opener` を実装する。`OpenRoot(ctx, path)` はドメインより後ろのパスを受け取り、`backend.Root{B, Key, Dir}` を返す。`Key` は spec のうち `Dir` より前の部分（local なら `/`、rclone なら `gdrive:`）で、バッファの名前は `ドメイン:` + `Key` + `Dir` になる。開けないパスにはエラーを返す。
 
@@ -90,6 +91,7 @@ return {
 - `require('goda_filer').open(spec, opts)`: spec（`local:/home/me` や `rclone:gdrive:docs`）をファイラで開く（今のウィンドウに。バッファは設定が `User GodaFilerOpen` で決める）。`opts.new` で新しいバッファを頼み、`opts.buf` でそのバッファに読む（別のディレクトリを読んでいる編集の無いファイラのバッファなら、それに代えて読む）
 - `require('goda_filer').open_file(spec, opts)`: ローカルのパスの無いファイル（`rclone:gdrive:docs/a.txt` などのリモートのファイル）を `opts.buf` のバッファに読む。`:edit` で読み直し、`:write` で書き戻す。`opts.buf` が無ければ `User GodaFilerOpen` で設定に頼む
 - `require('goda_filer').entry([buf, lnum])`: その行の項目（`{spec, name, dir, local_path}`）。保存前の新しい行なら nil
+- `require('goda_filer').root([buf])`: そのファイラのバッファの root の spec。ファイラのバッファでなければ nil
 
 Vim からは `goda_filer#open()` と `goda_filer#open_file()` で同じものを呼べる。
 

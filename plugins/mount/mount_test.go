@@ -1,0 +1,225 @@
+//go:build unix
+
+package mount
+
+import (
+	"bufio"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/plugins/local"
+)
+
+// The test binary is the mount binary too.
+func TestMain(m *testing.M) {
+	if Run(map[string]backend.Opener{"local": local.Opener()}) {
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// canMount: FUSE is there (Linux), else the test is skipped.
+func canMount(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("the test mounts with FUSE (Linux)")
+	}
+	if _, err := exec.LookPath("fusermount3"); err != nil {
+		if _, err := exec.LookPath("fusermount"); err != nil {
+			t.Skip("no fusermount")
+		}
+	}
+	if f, err := os.OpenFile("/dev/fuse", os.O_RDWR, 0); err != nil {
+		t.Skip("no /dev/fuse")
+	} else {
+		f.Close()
+	}
+}
+
+// start mounts spec with hold, as the Lua side does, and waits for it.
+func start(t *testing.T, state, spec, hold string) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], Command, state, spec, hold)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go cmd.Wait()
+	line, _ := bufio.NewReader(out).ReadString('\n')
+	if line != "ready\n" {
+		t.Fatalf("not ready: %q %s", line, stderr.String())
+	}
+	t.Cleanup(func() { stop(t, state) })
+}
+
+// stop unmounts (SIGTERM) and waits for the state to go.
+func stop(t *testing.T, state string) {
+	if pid, ok := readPid(state); ok {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+	}
+	gone(t, state, 20*time.Second)
+}
+
+func gone(t *testing.T, state string, d time.Duration) {
+	t.Helper()
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		if _, err := os.Stat(state); os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("%s is still there", state)
+}
+
+func names(t *testing.T, dir string) []string {
+	t.Helper()
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ns []string
+	for _, e := range es {
+		ns = append(ns, e.Name())
+	}
+	return ns
+}
+
+func write(t *testing.T, p, s string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMountDir(t *testing.T) {
+	canMount(t)
+	src := t.TempDir()
+	write(t, filepath.Join(src, "a.txt"), "A")
+	write(t, filepath.Join(src, "sub", "b.txt"), "B")
+	state := filepath.Join(t.TempDir(), "s")
+	start(t, state, "local:"+src, "unmount")
+	mp := filepath.Join(state, mountDir)
+
+	if b, err := os.ReadFile(filepath.Join(mp, "sub", "b.txt")); err != nil || string(b) != "B" {
+		t.Fatalf("read: %q %v", b, err)
+	}
+	// Written through the mount, and renamed over (a save of an application).
+	write(t, filepath.Join(mp, ".a.txt.tmp"), "A2")
+	if err := os.Rename(filepath.Join(mp, ".a.txt.tmp"), filepath.Join(mp, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	stop(t, state)
+	if b, _ := os.ReadFile(filepath.Join(src, "a.txt")); string(b) != "A2" {
+		t.Fatalf("saved: %q", b)
+	}
+	if ns := names(t, src); !slices.Equal(ns, []string{"a.txt", "sub"}) {
+		t.Fatalf("left: %v", ns)
+	}
+}
+
+func TestMountFile(t *testing.T) {
+	canMount(t)
+	src := t.TempDir()
+	write(t, filepath.Join(src, "a.txt"), "A")
+	write(t, filepath.Join(src, "secret.txt"), "S")
+	state := filepath.Join(t.TempDir(), "s")
+	start(t, state, "local:"+filepath.Join(src, "a.txt"), "unmount")
+	mp := filepath.Join(state, mountDir)
+
+	if b, _ := os.ReadFile(filepath.Join(state, topFile)); string(b) != "a.txt" {
+		t.Fatalf("top: %q", b)
+	}
+	if ns := names(t, mp); !slices.Equal(ns, []string{"a.txt"}) {
+		t.Fatalf("seen: %v", ns)
+	}
+	if _, err := os.ReadFile(filepath.Join(mp, "secret.txt")); err == nil {
+		t.Fatal("a hidden file is read")
+	}
+	if err := os.WriteFile(filepath.Join(mp, "secret.txt"), []byte("X"), 0o644); err == nil {
+		stop(t, state)
+		if b, _ := os.ReadFile(filepath.Join(src, "secret.txt")); string(b) != "S" {
+			t.Fatalf("a hidden file is written over: %q", b)
+		}
+	}
+	// A file made beside it is seen.
+	write(t, filepath.Join(mp, "new.txt"), "N")
+	if ns := names(t, mp); !slices.Equal(ns, []string{"a.txt", "new.txt"}) {
+		t.Fatalf("seen: %v", ns)
+	}
+}
+
+func TestIdle(t *testing.T) {
+	canMount(t)
+	src := t.TempDir()
+	write(t, filepath.Join(src, "a.txt"), "A")
+	state := filepath.Join(t.TempDir(), "s")
+	start(t, state, "local:"+src, "idle-2")
+	mp := filepath.Join(state, mountDir)
+	f, err := os.Open(filepath.Join(mp, "a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Open (and read: the VFS opens a file it reads at the first read): held.
+	if _, err := f.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(4 * time.Second)
+	if _, err := os.Stat(state); err != nil {
+		t.Fatal("unmounted while a file is open")
+	}
+	f.Close()
+	gone(t, state, 10*time.Second)
+}
+
+func TestNvimHold(t *testing.T) {
+	canMount(t)
+	src := t.TempDir()
+	state := filepath.Join(t.TempDir(), "s")
+	nvim := exec.Command("sleep", "60")
+	if err := nvim.Start(); err != nil {
+		t.Fatal(err)
+	}
+	start(t, state, "local:"+src, "nvim-"+strconv.Itoa(nvim.Process.Pid))
+	time.Sleep(2 * time.Second)
+	if _, err := os.Stat(state); err != nil {
+		t.Fatal("unmounted while the Neovim lives")
+	}
+	nvim.Process.Kill()
+	nvim.Wait()
+	gone(t, state, 10*time.Second)
+}
+
+// A second start of the same root joins the mount, with its own hold.
+func TestJoin(t *testing.T) {
+	canMount(t)
+	src := t.TempDir()
+	state := filepath.Join(t.TempDir(), "s")
+	start(t, state, "local:"+src, "idle-1")
+	start(t, state, "local:"+src, "unmount")
+	time.Sleep(3 * time.Second)
+	if _, err := os.Stat(state); err != nil {
+		t.Fatal("unmounted with a hold left")
+	}
+	if ns := names(t, filepath.Join(state, holdsDir)); !slices.Equal(ns, []string{"unmount"}) {
+		t.Fatalf("holds: %v", ns)
+	}
+}

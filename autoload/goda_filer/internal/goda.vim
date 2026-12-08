@@ -29,6 +29,12 @@ function! goda_filer#internal#goda#build() abort
   call s:goda().register()
 endfunction
 
+" The binary built from the configuration (for a plugin that starts it for
+" something else, as lua/goda_filer_mount.lua does).
+function! goda_filer#internal#goda#binary() abort
+  return s:goda().binary()
+endfunction
+
 function! goda_filer#internal#goda#request(method, args) abort
   call s:goda()
   return call('goda#request', ['filer', a:method] + a:args)

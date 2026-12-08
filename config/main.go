@@ -17,6 +17,7 @@ import (
 	"github.com/gw31415/goda-filer.vim/plugins/gitlog"
 	"github.com/gw31415/goda-filer.vim/plugins/gitstatus"
 	"github.com/gw31415/goda-filer.vim/plugins/local"
+	"github.com/gw31415/goda-filer.vim/plugins/mount"
 	"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 	"github.com/gw31415/goda-filer.vim/plugins/trash"
 
@@ -34,7 +35,7 @@ func main() {
 	// The history of a repository: the log, the tree of a commit and the
 	// files it changed. Each leads to the others by these names.
 	gl := gitlog.Domains{Log: "gitlog", Tree: "gittree"}
-	host.Main(godafiler.Plugin(godafiler.Options{
+	opts := godafiler.Options{
 		// Backends: the specs "domain:path". Every spec names its backend.
 		Backends: map[string]backend.Opener{
 			"local":     local.Opener(),     // local:/home/me, local:~/src
@@ -50,5 +51,11 @@ func main() {
 		// The entries in a Git work tree show their status (gitstatus: and
 		// the log mark their own entries themselves).
 		Markers: []plugins.Marker{git.New()},
-	}))
+	}
+	// The binary serves the mounts of lua/goda_filer_mount.lua too (leave
+	// it out if you do not mount).
+	if mount.Run(opts.Backends) {
+		return
+	}
+	host.Main(godafiler.Plugin(opts))
 }

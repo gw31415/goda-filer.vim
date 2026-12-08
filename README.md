@@ -56,7 +56,7 @@ nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 | `-` | 親のフォルダへ |
 | `za` / `zo` / `zc` / `zM` | 開閉 / 開く / 閉じる / 全部閉じる |
 | `zO` / `zR` | 下も全部開く / 全部開く |
-| `gx` | OS のアプリで開く |
+| `gx` | OS のアプリで開く（ローカルのファイルだけ。ほかは[マウントして開く](docs/mount.md)） |
 | `<C-l>` | 読み直す |
 
 ## 設定
@@ -72,6 +72,7 @@ let g:goda_filer_auto_confirm_simple = 0  " 小さな変更でも確認を出す
 
 - [詳しい説明](docs/details.md): undo の細かい動き、キーの変え方、ドメインとバックエンドの選び方
 - [プラグイン](docs/plugins.md): アイコンやバックエンドを足す API、しくみ、テスト
+- [マウントして開く](docs/mount.md): リモートやアーカイブの項目を OS のアプリで開く
 - [Git の変更の一覧](docs/gitstatus.md)・[Git の履歴](docs/gitlog.md): 組み込みの Git のバックエンド
 
 ## ライセンス
