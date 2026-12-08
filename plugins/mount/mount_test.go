@@ -179,6 +179,9 @@ func TestIdle(t *testing.T) {
 	canMount(t)
 	src := t.TempDir()
 	write(t, filepath.Join(src, "a.txt"), "A")
+	for i := range 4 {
+		write(t, filepath.Join(src, "b"+strconv.Itoa(i)+".txt"), "B")
+	}
 	state := filepath.Join(t.TempDir(), "s")
 	start(t, state, "local:"+src, "idle-2")
 	mp := filepath.Join(state, mountDir)
@@ -187,20 +190,21 @@ func TestIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Open (and read: the VFS opens a file it reads at the first read):
-	// held. NFS (macOS) has no open: a file is in use while it is read.
-	for range 4 {
-		if _, err := f.ReadAt(make([]byte, 1), 0); err != nil {
-			t.Fatal(err)
+	// held. NFS (macOS) has no open: the mount is in use while files are
+	// read from the server, and the client keeps what it read in its own
+	// cache, so a fresh file is read each second.
+	if _, err := f.ReadAt(make([]byte, 1), 0); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" {
+		time.Sleep(4 * time.Second)
+	} else {
+		for i := range 4 {
+			if _, err := os.ReadFile(filepath.Join(mp, "b"+strconv.Itoa(i)+".txt")); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Second)
 		}
-		if runtime.GOOS == "linux" {
-			time.Sleep(4 * time.Second)
-			break
-		}
-		f.Close()
-		if f, err = os.Open(filepath.Join(mp, "a.txt")); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(time.Second)
 	}
 	if _, err := os.Stat(state); err != nil {
 		t.Fatal("unmounted while a file is open")
