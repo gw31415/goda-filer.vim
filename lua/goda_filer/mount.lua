@@ -52,13 +52,23 @@ local function exists(p)
   return uv.fs_stat(p) ~= nil
 end
 
-local ffi = require('ffi')
-pcall(ffi.cdef, 'int flock(int fd, int operation);')
+-- flock(2), through the FFI of LuaJIT (nil in a Neovim built without it).
+local has_ffi, ffi = pcall(require, 'ffi')
+if has_ffi then
+  pcall(ffi.cdef, 'int flock(int fd, int operation);')
+end
 local LOCK_EX, LOCK_NB, LOCK_UN = 2, 4, 8
 
+local pid_of
+
 -- The mount process of state lives: it holds the lock of state for its
--- life (a pid alone may be another process's after it died).
+-- life (a pid alone may be another process's after it died). Without
+-- flock(2), whether its pid lives.
 local function serving(state)
+  if not has_ffi then
+    local pid = pid_of(state)
+    return pid ~= nil and (uv.kill(pid, 0) == 0)
+  end
   local fd = uv.fs_open(vim.fs.joinpath(state, 'lock'), 'r', 0)
   if not fd then
     return false
@@ -71,7 +81,7 @@ local function serving(state)
   return not free
 end
 
-local function pid_of(state)
+pid_of = function(state)
   return tonumber(vim.trim(read(vim.fs.joinpath(state, 'pid')) or ''))
 end
 

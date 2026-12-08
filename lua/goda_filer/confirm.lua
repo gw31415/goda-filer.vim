@@ -122,7 +122,7 @@ local function keys_of(buf, plug)
   local out = {}
   for _, m in ipairs(vim.api.nvim_buf_get_keymap(buf, 'n')) do
     if m.rhs == plug then
-      table.insert(out, vim.fn.keytrans(m.lhs))
+      table.insert(out, m.lhs)
     end
   end
   return table.concat(out, '/')

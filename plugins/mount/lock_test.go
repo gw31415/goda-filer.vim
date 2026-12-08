@@ -35,3 +35,24 @@ func TestServing(t *testing.T) {
 		t.Fatal("released, yet serving")
 	}
 }
+
+// A state cleaned after its mount ends is gone, so the root mounts again.
+func TestCleanRemovesLock(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "s")
+	for i := 0; i < 2; i++ {
+		if err := os.Mkdir(state, 0o700); err != nil {
+			t.Fatalf("mount %d: %v", i+1, err)
+		}
+		f, err := takeLock(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		if err := Clean(state); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(state); !os.IsNotExist(err) {
+			t.Fatalf("state left after Clean: %v", err)
+		}
+	}
+}

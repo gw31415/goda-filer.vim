@@ -9,7 +9,9 @@ if exists('b:did_ftplugin')
 endif
 let b:did_ftplugin = 1
 
-let b:undo_ftplugin = ''
+" A line is one entry: it is not broken as it is typed.
+setlocal textwidth=0 wrapmargin=0
+let b:undo_ftplugin = 'setlocal textwidth< wrapmargin<'
 
 if exists('g:no_plugin_maps') || exists('g:no_goda_filer_maps')
   finish
@@ -26,7 +28,7 @@ nmap <buffer> <nowait> zC <Plug>(goda-filer-collapse-recursive)
 nmap <buffer> <nowait> zM <Plug>(goda-filer-collapse-all)
 nmap <buffer> <nowait> gx <Plug>(goda-filer-system-open)
 
-let b:undo_ftplugin = 'silent! nunmap <buffer> <CR>'
+let b:undo_ftplugin .= '| silent! nunmap <buffer> <CR>'
       \ . '| silent! nunmap <buffer> -'
       \ . '| silent! nunmap <buffer> za'
       \ . '| silent! nunmap <buffer> zo'

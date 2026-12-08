@@ -176,8 +176,9 @@ spaces a level), its text is the name. A hidden ID at the start of the line
 says which entry it is; it is concealed ('conceallevel' 2 in the filer's
 windows) and kept by yank and put. Insert starts after it (|I|, |gI|), and
 when a change rewrites it (|cc|, |S|, ":s/^/new_/", a ":s" on digits,
-<BS> into it) while no line comes or goes, the line gets its ID back: a
-name typed again is a rename.
+<BS> into it), the line gets its ID back, also among lines that come and
+go: a name typed again is a rename. A line deleted whole (|dd|) loses its
+ID: put back, it is the same entry; typed again, a new one.
 
 	rename		edit the name, |:write|
 	create		add a line; a name ending in "/" is a directory;

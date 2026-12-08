@@ -356,7 +356,7 @@ func Clean(state string) error {
 	if err := os.RemoveAll(filepath.Join(state, holdsDir)); err != nil {
 		return err
 	}
-	for _, f := range []string{pidFile, rootFile, topFile, readyFile, closingFile, statusFile, logFile, failedFile} {
+	for _, f := range []string{lockFile, pidFile, rootFile, topFile, readyFile, closingFile, statusFile, logFile, failedFile} {
 		_ = os.Remove(filepath.Join(state, f))
 	}
 	if err := os.Remove(state); err != nil && !errors.Is(err, os.ErrNotExist) {

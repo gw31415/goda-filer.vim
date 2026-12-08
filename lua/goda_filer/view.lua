@@ -306,10 +306,12 @@ end
 -- The IDs ("/12 ") are hidden by conceal (syntax and extmarks), set as
 -- :setlocal does: for this buffer in win, not for the next buffer the
 -- window shows. The rest of the look of the window is the user's
--- (ftplugin/goda_filer).
+-- (ftplugin/goda_filer). Folds are off: the directories open and close
+-- as lines (zo, zc), and a fold of 'foldmethod' would hide them.
 function M.window_options(win)
   vim.wo[win][0].conceallevel = 2
   vim.wo[win][0].concealcursor = 'nvic'
+  vim.wo[win][0].foldenable = false
 end
 
 -- meta (st.meta, optional) gives the names of the lines whose text is a

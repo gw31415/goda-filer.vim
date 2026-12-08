@@ -28,25 +28,43 @@ local M = {}
 -- buffers cannot be changed.
 local saving
 
+-- A Go side has answered since the filer buffers were last read: when it
+-- is no longer running (goda_filer#build() stops it, or it ended), the
+-- next one knows none of them.
+local hosted = false
+local rehosting = false
+
+-- The Go side was stopped: read the filer buffers again on a new one, end
+-- the save it was doing, and say so. true when it was.
+local function host_gone()
+  if rehosting or not hosted or vim.fn['goda#is_running']('filer') == 1 then
+    return false
+  end
+  hosted = false
+  rehosting = true
+  local ok, err = pcall(M._rehost)
+  rehosting = false
+  if not ok then
+    vim.notify('goda-filer: ' .. tostring(err), vim.log.levels.ERROR)
+  end
+  return true
+end
+M._host_gone = host_gone
+
 -- A request to the Go side. wait: with no time limit (it reads or writes a
 -- backend, which may be a slow remote); else g:goda#request_timeout.
-local rehosting = false
+local restarted = 'goda-filer: the Go side was started again (goda_filer#build()): the filer buffers were read again; do it again'
 local function call(wait, method, args)
+  if host_gone() and method ~= 'cancel' then
+    error(restarted, 0)
+  end
   if saving and method ~= 'cancel' then
     error('goda-filer: saving, wait for it or cancel it (require("goda_filer").cancel())', 0)
   end
   local ok, res = pcall(vim.fn['goda_filer#internal#goda#request'], method, args, wait)
   if ok then
+    hosted = true
     return res
-  end
-  -- A new Go side (goda_filer#build() stops the running one) knows none
-  -- of the buffers: read them all again on it.
-  if not rehosting and tostring(res):find('is not a filer buffer', 1, true) then
-    rehosting = true
-    local rok, rerr = pcall(M._rehost)
-    rehosting = false
-    error('goda-filer: the Go side was started again (goda_filer#build()): the filer buffers were read again'
-      .. (rok and '' or ' (' .. tostring(rerr) .. ')'), 0)
   end
   error(res, 0)
 end
@@ -64,6 +82,8 @@ end
 local collected
 
 local function notify(msg, level)
+  -- An error thrown by a public function names the plugin already.
+  msg = tostring(msg):gsub('^goda%-filer: ', '')
   if collected and (level or 0) >= vim.log.levels.WARN then
     table.insert(collected, msg)
     return
@@ -102,7 +122,8 @@ local function errmsg(e)
   e = e:gsub('^Vim:', ''):gsub('^vim/_editor%.lua:%d+: ', ''):gsub('^Vim%(%a+%):', '')
   -- Where in Vim script it was thrown.
   e = e:gsub('^command line%.%..-, line %d+: ', ''):gsub('^function .-, line %d+: ', '')
-  return vim.trim(e)
+  e = vim.trim(e):gsub('^goda%-filer: ', '')
+  return e
 end
 
 -- The state of the filer buffers: buf -> {spec, root, meta (id -> line),
@@ -888,6 +909,8 @@ end
 -- was started again), and the language server joined again. Edits are
 -- dropped, and told.
 function M._rehost()
+  local cut = saving
+  saving = nil
   lsp_addr = nil
   for _, c in ipairs(vim.lsp.get_clients({ name = 'goda-filer' })) do
     c:stop(true)
@@ -905,6 +928,10 @@ function M._rehost()
   end
   if #lost > 0 then
     notify('the edits of ' .. table.concat(lost, ', ') .. ' are dropped: make them again', vim.log.levels.WARN)
+  end
+  if cut then
+    saving = cut
+    M._applied(cut.id, nil, 'the save was cut (the Go side stopped): what was done stays done')
   end
 end
 
@@ -1678,8 +1705,8 @@ end
 
 -- What the filer buffer buf (the current buffer by default) shows: {spec,
 -- domain, key, path, backend, read_only, labeled, parent, parent_name,
--- local_path, hidden}, as it was last read; nil when buf is not a filer
--- buffer. spec is "domain:" .. key .. path.
+-- local_path, show_hidden, hidden_count, bad_names}, as it was last read;
+-- nil when buf is not a filer buffer. spec is "domain:" .. key .. path.
 function M.info(buf)
   buf = bufnr(buf)
   local st = is_filer(buf) and bufs[buf]
@@ -1791,7 +1818,8 @@ function actions.expand_recursive()
     for i = last, lnum + 1, -1 do
       local q = view.parse(text[i])
       local m = q.id and bufs[buf].meta[q.id]
-      if m and (m.type == 'dir' or m.linkdir) and not is_open(buf, i, q) then
+      -- A link to a directory is not followed (it may lead up).
+      if m and m.type == 'dir' and not is_open(buf, i, q) then
         expand(buf, i, q, true)
       end
     end
@@ -1808,7 +1836,7 @@ function actions.expand_all()
   for i = #text, 1, -1 do
     local q = view.parse(text[i])
     local m = q.id and bufs[buf].meta[q.id]
-    if m and (m.type == 'dir' or m.linkdir) and not is_open(buf, i, q) then
+    if m and m.type == 'dir' and not is_open(buf, i, q) then
       expand(buf, i, q, true)
     end
   end
@@ -2100,6 +2128,9 @@ save = function()
   if pending or this_tick then
     return
   end
+  if host_gone() then
+    error(restarted, 0)
+  end
   if saving then
     error('goda-filer: a save is being done: wait for it, or cancel it (require("goda_filer").cancel())', 0)
   end
@@ -2168,6 +2199,10 @@ end
 -- Stop the save being done, before its next change (what is done stays
 -- done). false when there is none.
 function M.cancel()
+  local had = saving ~= nil
+  if host_gone() then
+    return had
+  end
   if not saving then
     return false
   end
@@ -2177,6 +2212,7 @@ end
 
 -- Whether a save is being done in the background.
 function M.saving()
+  host_gone()
   return saving ~= nil
 end
 

@@ -1997,6 +1997,63 @@ run('round 7: the Go side started again; a name ending with a space; a deep expa
   vim.api.nvim_buf_delete(b, { force = true })
 end)
 
+run('round 8: a stopped Go side, seen by any request; a save it cut; one prefix', function()
+  local dir = tmp .. '/r8'
+  write(dir, { 'a', 'b' })
+  local b = filer.open('local:' .. dir)
+  -- :write with edits on a stopped Go side: read again, the edits dropped.
+  local i = find(b, 'a')
+  set(b, i, (line(b, i):gsub('a$', 'a2')))
+  vim.fn['goda#stop']('filer')
+  save()
+  check('write: told', save_err ~= nil and save_err:find('started again', 1, true) ~= nil, true)
+  check('write: no doubled prefix', save_err and save_err:find('goda%-filer: goda%-filer') == nil, true)
+  check('write: read again', vim.tbl_contains(shown(b), 'a'), true)
+  check('write: not modified', vim.bo[b].modified, false)
+  check('write: nothing moved', vim.fn.filereadable(dir .. '/a'), 1)
+  -- open() on a stopped Go side.
+  vim.fn['goda#stop']('filer')
+  local ok, b2 = pcall(filer.open, 'local:' .. dir .. '/sub')
+  vim.fn.mkdir(dir .. '/sub', 'p')
+  ok, b2 = pcall(filer.open, 'local:' .. dir .. '/sub')
+  check('open: works after', ok and b2 ~= nil, true)
+  -- A save cut by a stop ends, and the buffers can be changed again.
+  vim.api.nvim_set_current_buf(b)
+  local j = find(b, 'b')
+  set(b, j, (line(b, j):gsub('b$', 'b2')))
+  local was = confirm.ask
+  confirm.ask = function(plan, cb)
+    asked = plan
+    cb(true)
+    vim.fn['goda#stop']('filer')
+  end
+  pcall(vim.cmd, 'write')
+  confirm.ask = was
+  vim.wait(100, function() return false end)
+  vim.wait(5000, function() return not filer.saving() end, 10)
+  check('cut: not saving', filer.saving(), false)
+  check('cut: modifiable', vim.bo[b].modifiable, true)
+  local disk = vim.fn.filereadable(dir .. '/b2') == 1 and 'b2' or 'b'
+  check('cut: shows the disk', vim.tbl_contains(shown(b), disk), true)
+  vim.cmd('enew')
+  pcall(vim.api.nvim_buf_delete, b, { force = true })
+end)
+
+run('round 8: zO does not follow links; no folds; no textwidth', function()
+  local dir = tmp .. '/r8b'
+  write(dir, { 'sub/x' })
+  vim.fn.mkdir(dir .. '/sub/deeper', 'p')
+  vim.uv.fs_symlink('..', dir .. '/sub/up')
+  local b = filer.open('local:' .. dir)
+  vim.api.nvim_win_set_cursor(0, { find(b, 'sub/'), 0 })
+  act.expand_recursive()
+  check('zO: no link followed', #vim.api.nvim_buf_get_lines(b, 0, -1, false) < 8, true)
+  check('textwidth', vim.bo[b].textwidth, 0)
+  check('no folds', vim.wo.foldenable, false)
+  vim.cmd('enew')
+  vim.api.nvim_buf_delete(b, { force = true })
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')
