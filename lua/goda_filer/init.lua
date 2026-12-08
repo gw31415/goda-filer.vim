@@ -1100,7 +1100,18 @@ end
 -- names (a swap).
 -- :file name in buf, keeping the # of its windows (quiet: no autocommand,
 -- for a name only held for a moment). false when it cannot.
+local function detach_lsp(b)
+  for _, c in ipairs(vim.lsp.get_clients({ bufnr = b, name = 'goda-filer' })) do
+    pcall(vim.lsp.buf_detach_client, b, c.id)
+  end
+end
+
 local function set_name(b, name, quiet)
+  -- The language server knows a buffer by its name, given when it is
+  -- attached (didOpen): detached here, attached again after (attach_lsp).
+  if bufs[b] then
+    detach_lsp(b)
+  end
   return pcall(vim.api.nvim_buf_call, b, function()
     vim.cmd((quiet and 'noautocmd ' or '') .. 'silent keepalt file ' .. vim.fn.fnameescape(name))
   end)
@@ -1152,6 +1163,7 @@ rename_moved = function(list)
       set_name(b, old)
     end
     st.name = vim.api.nvim_buf_get_name(b)
+    attach_lsp(b)
   end
   wipe(gone)
 end
@@ -1244,8 +1256,10 @@ local function read_in(buf, spec, name)
     return nil
   end
   if old ~= name then
+    detach_lsp(buf)
     vim.api.nvim_buf_call(buf, function() vim.cmd('keepalt file ' .. vim.fn.fnameescape(name)) end)
     bufs[buf].name = vim.api.nvim_buf_get_name(buf)
+    attach_lsp(buf)
     for _, b in ipairs(vim.api.nvim_list_bufs()) do
       if b ~= buf and vim.api.nvim_buf_get_name(b) == old and not vim.api.nvim_buf_is_loaded(b) then
         vim.api.nvim_buf_delete(b, { force = true })

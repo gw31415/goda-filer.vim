@@ -2238,6 +2238,42 @@ run('round 13: a buffer inside a directory renamed in the same save; # kept', fu
   end
 end)
 
+run('round 15: the language server follows a buffer renamed by <CR> and by a save', function()
+  local dir = tmp .. '/r15'
+  write(dir, { 'd/a', 'd/b', 'e/x' })
+  local buf = filer.open('local:' .. dir)
+  vim.api.nvim_set_current_buf(buf)
+  vim.wait(3000, function()
+    local c = vim.lsp.get_clients({ name = 'goda-filer', bufnr = buf })[1]
+    return c and c.initialized
+  end)
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
+  act.open()
+  local b = vim.api.nvim_get_current_buf()
+  check('<CR>: same buffer', b, buf)
+  set(b, find(b, 'b'), (line(b, find(b, 'b')):gsub('b$', 'a')))
+  changed(b)
+  check('<CR>: diagnostics', vim.wait(3000, function() return #vim.diagnostic.get(b) == 2 end), true)
+  vim.cmd('silent! undo')
+  vim.bo[b].modified = false
+  -- Renamed by a save: the buffer of e, after e/ -> e2/ in the parent.
+  local top = filer.open('local:' .. dir, { new = true })
+  local e = filer.open('local:' .. dir .. '/e')
+  vim.api.nvim_set_current_buf(top)
+  local i = find(top, 'e/')
+  set(top, i, (line(top, i):gsub('e/$', 'e2/')))
+  save()
+  check('save: renamed', vim.api.nvim_buf_get_name(e), 'goda-filer://local:' .. dir .. '/e2')
+  vim.api.nvim_buf_set_lines(e, -1, -1, false, { 'x' })
+  changed(e)
+  check('save: diagnostics', vim.wait(3000, function() return #vim.diagnostic.get(e) == 2 end), true)
+  vim.wait(100, function() return false end)
+  vim.cmd('enew')
+  for _, x in ipairs({ buf, top, e }) do
+    pcall(vim.api.nvim_buf_delete, x, { force = true })
+  end
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')
