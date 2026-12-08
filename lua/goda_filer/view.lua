@@ -7,6 +7,8 @@ local plugin = require('goda_filer.plugin')
 
 local ns = vim.api.nvim_create_namespace('goda_filer')
 
+-- The highlight groups of the core, and those that the plugins give
+-- (the capability highlights: name -> group to link to), as defaults.
 local function hl()
   local set = function(name, link)
     vim.api.nvim_set_hl(0, name, { default = true, link = link })
@@ -21,22 +23,31 @@ local function hl()
   set('GodaFilerNew', 'DiffAdd')
   set('GodaFilerCopy', 'DiffChange')
   set('GodaFilerMoved', 'DiffText')
-  set('GodaFilerGitModified', 'DiagnosticWarn')
-  set('GodaFilerGitAdded', 'DiagnosticOk')
-  set('GodaFilerGitStaged', 'DiagnosticOk')
-  set('GodaFilerGitDeleted', 'DiagnosticError')
-  set('GodaFilerGitConflict', 'DiagnosticError')
-  set('GodaFilerGitUntracked', 'DiagnosticHint')
-  set('GodaFilerGitIgnored', 'Comment')
-  set('GodaFilerGitRefs', 'Special')
-  set('GodaFilerGitDate', 'Number')
-  set('GodaFilerGitHash', 'Identifier')
-  set('GodaFilerGitScope', 'Type')
-  set('GodaFilerGitCommit', 'Identifier')
   set('GodaFilerLabelName', 'Normal')
+  for _, p in ipairs(plugin.list()) do
+    if type(p.highlights) == 'table' then
+      for name, link in pairs(p.highlights) do
+        set(name, link)
+      end
+    end
+  end
 end
-hl()
-vim.api.nvim_create_autocmd('ColorScheme', { callback = hl })
+local hl_rtp
+-- Define the highlight groups once, again after :colorscheme or when a
+-- plugin came ('runtimepath').
+function M.highlights()
+  if hl_rtp ~= vim.o.runtimepath then
+    hl_rtp = vim.o.runtimepath
+    hl()
+  end
+end
+vim.api.nvim_create_autocmd('ColorScheme', {
+  group = vim.api.nvim_create_augroup('goda_filer_highlights', {}),
+  callback = function()
+    hl_rtp = nil
+    M.highlights()
+  end,
+})
 
 -- parse(line) -> {indent, id (or nil), name, dir, col (byte column of the
 -- name)}
@@ -61,13 +72,21 @@ function M.parse(line)
   return { indent = indent, id = id, name = name, dir = dir, col = col }
 end
 
+-- The plugins whose icon failed, told once.
+local failed = {}
+
 -- The icon of an entry: from the first plugin with the capability icon
 -- (lua/goda_filer/plugin.lua) that gives one, else a triangle for a
 -- directory and a space for a file.
 local function icon(plugins, e)
   for _, p in ipairs(plugins) do
     local ok, text, group = pcall(p.icon, e)
-    if ok and type(text) == 'string' and text ~= '' then
+    if not ok then
+      if not failed[p.name] then
+        failed[p.name] = true
+        vim.notify('goda-filer: the icon of the plugin ' .. p.name .. ' failed: ' .. tostring(text), vim.log.levels.WARN)
+      end
+    elseif type(text) == 'string' and text ~= '' then
       return text, type(group) == 'string' and group or 'GodaFilerIcon'
     end
   end
@@ -92,6 +111,7 @@ function M.decorate(buf, st)
   if not vim.api.nvim_buf_is_valid(buf) then
     return
   end
+  M.highlights()
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   local icons = plugin.with('icon')
   local labeled = st.root and st.root.labeled
@@ -120,16 +140,15 @@ function M.decorate(buf, st)
       local open = dir and (next and vim.trim(next) ~= '' and M.parse(next).indent > p.indent
         or p.id and st.base and st.base.empty and st.base.empty[p.id])
       local name = labeled and meta and meta.name or p.name
-      local ic, ichl
-      if meta and meta.mark and (meta.mark.icon or '') ~= '' then
-        -- The icon the marker gives (a commit), not the icon plugins'.
-        ic, ichl = meta.mark.icon, (meta.mark.icon_group or '') ~= '' and meta.mark.icon_group or 'GodaFilerIcon'
-      else
-        ic, ichl = icon(icons, {
-          name = name, dir = dir and true or false, open = open and true or false,
-          type = meta and meta.type or (p.dir and 'dir' or nil),
-        })
-      end
+      local ic, ichl = icon(icons, {
+        name = name, dir = dir and true or false, open = open and true or false,
+        type = meta and meta.type or (p.dir and 'dir' or nil),
+        kind = meta and meta.mark and meta.mark.kind or nil,
+        link = meta and meta.target or nil,
+        exec = meta and meta.exec or nil,
+        label = labeled and p.name or nil,
+        root = st.root and st.root.spec or nil,
+      })
       local eol = {}
       if labeled then
         if meta then
@@ -167,7 +186,7 @@ function M.decorate(buf, st)
       elseif labeled and meta and ((line:sub(p.col + 1):gsub('%s+$', '')) ~= (meta.label or ''):match('^[^\n]*')
           or st.labels and st.labels[p.id]) then
         group = 'GodaFilerMoved'
-      elseif meta and meta.type == 'link' then
+      elseif meta and meta.type == 'symlink' then
         group = 'GodaFilerLink'
       elseif meta and meta.exec then
         group = 'GodaFilerExecutable'
@@ -284,11 +303,13 @@ function M.reset(buf, texts)
   vim.bo[buf].modified = false
 end
 
--- The IDs ("/12 ") are hidden by conceal (syntax and extmarks). The rest of the look of the
--- window is the user's (ftplugin/goda_filer).
+-- The IDs ("/12 ") are hidden by conceal (syntax and extmarks), set as
+-- :setlocal does: for this buffer in win, not for the next buffer the
+-- window shows. The rest of the look of the window is the user's
+-- (ftplugin/goda_filer).
 function M.window_options(win)
-  vim.wo[win].conceallevel = 2
-  vim.wo[win].concealcursor = 'nvic'
+  vim.wo[win][0].conceallevel = 2
+  vim.wo[win][0].concealcursor = 'nvic'
 end
 
 -- meta (st.meta, optional) gives the names of the lines whose text is a

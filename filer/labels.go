@@ -40,10 +40,13 @@ func (s *Session) Choices(line string) ([]backend.Choice, int, int, bool) {
 		return nil, 0, 0, false
 	}
 	ctx := context.Background()
-	cs := g.Choices(ctx, n.Path)
+	cs, err := g.Choices(ctx, n.Path)
+	if err != nil {
+		return nil, 0, 0, false
+	}
 	for i := range cs {
 		if cs[i].Meaning == "" {
-			cs[i].Meaning = g.Describe(ctx, n.Path, cs[i].Label)
+			cs[i].Meaning, _ = g.Describe(ctx, n.Path, cs[i].Label)
 		}
 	}
 	return cs, col, end, true
@@ -55,5 +58,9 @@ func (s *Session) Describe(line string) (string, int, int, bool) {
 	if !ok {
 		return "", 0, 0, false
 	}
-	return g.Describe(context.Background(), n.Path, text), col, end, true
+	d, err := g.Describe(context.Background(), n.Path, text)
+	if err != nil {
+		return "", 0, 0, false
+	}
+	return d, col, end, true
 }

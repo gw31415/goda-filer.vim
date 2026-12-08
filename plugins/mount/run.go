@@ -3,7 +3,7 @@
 // Package mount mounts the root of a spec in the local file system, so
 // that an application of the OS can open an entry that has no local path
 // (a file of an rclone remote, of an archive, of a commit). The Lua side is
-// lua/goda_filer_mount.lua; see docs/mount.md.
+// lua/goda_filer/mount.lua; see :help goda-filer-mount.
 //
 // A mount is a process of its own, started from the binary of the
 // configuration (Run), apart from Neovim: it outlives the Neovim that
@@ -52,19 +52,17 @@ import (
 const Command = "goda-filer-mount"
 
 // Run serves a mount when the binary is started for one, and exits; it
-// returns false when the binary is started for something else (by
-// goda.vim). Call it first in main, with the backends of godafiler.Options:
+// returns when the binary is started for something else (by goda.vim).
+// Call it first in main, with the backends of godafiler.Options:
 //
-//	if mount.Run(opts.Backends, opts.Trashes...) {
-//		return
-//	}
+//	mount.Run(opts.Backends, opts.Trashes...)
 //	host.Main(godafiler.Plugin(opts))
 //
 // trashes are those of godafiler.Options: a file or directory deleted in a
 // mount goes to the first that takes it, as a delete in the filer does.
-func Run(backends map[string]backend.Opener, trashes ...plugins.Trash) bool {
+func Run(backends map[string]backend.Opener, trashes ...plugins.Trash) {
 	if len(os.Args) < 2 || os.Args[1] != Command {
-		return false
+		return
 	}
 	if len(os.Args) != 5 {
 		fmt.Fprintf(os.Stderr, "usage: %s %s <state dir> <root spec> <hold>\n", os.Args[0], Command)
@@ -75,7 +73,6 @@ func Run(backends map[string]backend.Opener, trashes ...plugins.Trash) bool {
 		os.Exit(1)
 	}
 	os.Exit(0)
-	return true
 }
 
 // The files of a state directory.
@@ -222,9 +219,9 @@ func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spe
 // filer saves its buffers only through its Editor (a labeled backend is
 // read-only without one).
 func readOnly(b backend.Backend) bool {
-	info := b.Info()
+	_, w := backend.Writable(b)
 	_, editor := b.(backend.Editor)
-	return info.ReadOnly || info.Labeled || editor
+	return !w || b.Info().Labeled || editor
 }
 
 // serve keeps the mount until its holds are released, a signal comes, or

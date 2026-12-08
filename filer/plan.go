@@ -46,6 +46,10 @@ type Op struct {
 	Undoable bool   `json:"undoable,omitempty"`
 	Status   string `json:"status,omitempty"` // done, failed, not_run
 	Error    string `json:"error,omitempty"`
+	// SrcLocal and DstLocal are the paths of Src and Dst in the local file
+	// system, when they have one (to rename the buffers of a file moved).
+	SrcLocal string `json:"src_local,omitempty"`
+	DstLocal string `json:"dst_local,omitempty"`
 
 	pl    *pline
 	node  *Node         // the source (move, copy, delete)
@@ -58,8 +62,13 @@ type Op struct {
 type Plan struct {
 	ID     int   `json:"id"`
 	Ops    []*Op `json:"ops"`
-	Simple bool  `json:"simple"` // small, local and with no delete
-	Bufs   []int `json:"bufs"`
+	// Simple: no delete, and every op on a Cheap backend (an edit, one
+	// that can be undone). Whether it is saved without asking is the
+	// user's (g:goda_filer_confirm).
+	Simple bool `json:"simple"`
+	// Counts are how many ops there are of each kind.
+	Counts map[string]int `json:"counts"`
+	Bufs   []int          `json:"bufs"`
 
 	lines   []*pline
 	deletes []*Op
@@ -299,12 +308,11 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	p := &Plan{lines: a.lines, Bufs: a.bufs}
 
 	// The ops, in the order of the lines, then the deletes.
-	counts := map[string]int{}
 	simple := true
 	for _, ev := range a.edited {
 		ops := s.editOps(ctx, ev, &ps)
 		for _, op := range ops {
-			if op.Kind != "edit" || !op.Undoable || !s.backends[ev.view.Key].Info().Local {
+			if op.Kind != "edit" || !op.Undoable || !s.backends[ev.view.Key].Info().Cheap {
 				simple = false
 			}
 		}
@@ -334,15 +342,18 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 				}
 			}
 		}
+		op.DstLocal = s.localPath(pl.view.Key, pl.final)
+		if op.node != nil {
+			op.SrcLocal = s.localPath(op.node.Key, op.node.Path)
+		}
 		if err := s.dirWritable(ctx, pl.view.Key, backend.Parent(pl.final), op.Dst); err != nil {
 			ps.at(pl, "read-only", err.Error())
 		} else if s.taken(ctx, a, pl, op.node) {
 			ps.at(pl, "exists", op.Dst+" already exists (not shown in the buffers)")
 		}
-		if !s.backends[pl.view.Key].Info().Local || (op.node != nil && !s.backends[op.node.Key].Info().Local) {
+		if !s.backends[pl.view.Key].Info().Cheap || (op.node != nil && !s.backends[op.node.Key].Info().Cheap) {
 			simple = false
 		}
-		counts[op.Kind]++
 		p.Ops = append(p.Ops, op)
 	}
 	for _, n := range a.deletes {
@@ -359,7 +370,7 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 				}
 			}
 		}
-		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), Dir: n.isDir(), node: n}
+		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), Dir: n.isDir(), node: n, SrcLocal: s.localPath(n.Key, n.Path)}
 		for _, t := range s.opts.Trashes {
 			if t.Takes(s.backends[n.Key], n.Path) {
 				op.Kind, op.trash = "trash", t
@@ -373,9 +384,13 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	if err := ps.err(); err != nil {
 		return nil, err
 	}
-	p.Simple = simple && counts["create"] <= 5 && counts["move"] <= 1 && counts["copy"] <= 1
 	if p.Ops == nil {
 		p.Ops = []*Op{}
+	}
+	p.Simple = simple && len(p.Ops) > 0
+	p.Counts = map[string]int{}
+	for _, op := range p.Ops {
+		p.Counts[op.Kind]++
 	}
 	p.ID = s.nextPlan
 	s.nextPlan++
@@ -816,10 +831,32 @@ func (s *Session) dirWritable(ctx context.Context, key, dir, what string) error 
 }
 
 func (s *Session) writable(key, what string) error {
-	if s.backends[key].Info().ReadOnly {
+	if !s.canWrite(key) {
 		return fmt.Errorf("%s: %w", what, backend.ErrReadOnly)
 	}
 	return nil
+}
+
+// localPath is the path of (key, p) in the local file system, or "".
+func (s *Session) localPath(key, p string) string {
+	if l, ok := s.backends[key].(backend.Localizer); ok {
+		if lp, ok := l.LocalPath(p); ok {
+			return lp
+		}
+	}
+	return ""
+}
+
+// canWrite: the backend of key can be changed (it has a Writer, or is an
+// Editor, and is not Info.ReadOnly).
+func (s *Session) canWrite(key string) bool {
+	b := s.backends[key]
+	if b.Info().ReadOnly {
+		return false
+	}
+	_, w := b.(backend.Writer)
+	_, e := b.(backend.Editor)
+	return w || e
 }
 
 // Discard forgets a plan that is not applied.

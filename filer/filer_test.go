@@ -601,11 +601,11 @@ func TestSpecNamesBackend(t *testing.T) {
 		}
 	}
 	got, err := s.Resolve(ctx, "local:"+dir+"/./")
-	if err != nil || got != "local:"+filepath.ToSlash(dir) {
+	if err != nil || got.Spec != "local:"+filepath.ToSlash(dir) || !got.Dir {
 		t.Fatal(got, err)
 	}
 	home, _ := os.UserHomeDir()
-	if got, _ := s.Resolve(ctx, "local:~"); got != "local:"+filepath.ToSlash(home) {
+	if got, _ := s.Resolve(ctx, "local:~"); got.Spec != "local:"+filepath.ToSlash(home) {
 		t.Fatal(got)
 	}
 }

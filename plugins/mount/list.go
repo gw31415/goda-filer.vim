@@ -138,17 +138,10 @@ func (l *list) Open(context.Context, string) (io.ReadCloser, error) {
 	return nil, backend.ErrNotSupported
 }
 
-func (l *list) Put(context.Context, string, io.Reader, backend.PutHint) (backend.Entry, error) {
-	return backend.Entry{}, backend.ErrNotSupported
-}
-
-func (l *list) Mkdir(context.Context, string) error  { return backend.ErrNotSupported }
-func (l *list) Remove(context.Context, string) error { return backend.ErrNotSupported }
-
 // Marks: how long each mount stays (its holds), and whether it is in use.
-func (l *list) Marks(_ context.Context, dir string, names []string) map[string]backend.Mark {
+func (l *list) Marks(_ context.Context, dir string, names []string) (map[string]backend.Mark, error) {
 	if dir != "" {
-		return nil
+		return nil, nil
 	}
 	out := map[string]backend.Mark{}
 	for _, m := range mounts() {
@@ -175,19 +168,19 @@ func (l *list) Marks(_ context.Context, dir string, names []string) map[string]b
 		}
 		out[m.name] = backend.Mark{Text: text, Group: group}
 	}
-	return out
+	return out, nil
 }
 
 // Enter: the root spec that was mounted.
-func (l *list) Enter(p string) string {
+func (l *list) Enter(p string) (string, bool) {
 	m, ok := find(p)
 	if !ok {
-		return ""
+		return "", false
 	}
-	return m.root
+	return m.root, true
 }
 
-func (l *list) Parent() (string, string) { return "", "" }
+func (l *list) Parent() (string, string, bool) { return "", "", false }
 
 // Check: a line gone is an unmount; nothing else can be saved.
 func (l *list) Check(_ context.Context, e backend.Edit, _ bool) ([]backend.Change, []backend.Problem) {
@@ -263,7 +256,7 @@ func waitGone(state string, pid int, d time.Duration) bool {
 }
 
 var (
-	_ backend.Editor   = (*list)(nil)
-	_ backend.Marker   = (*list)(nil)
-	_ backend.Neighbor = (*list)(nil)
+	_ backend.Editor     = (*list)(nil)
+	_ backend.SelfMarker = (*list)(nil)
+	_ backend.Neighbor   = (*list)(nil)
 )

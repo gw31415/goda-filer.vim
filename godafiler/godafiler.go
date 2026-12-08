@@ -22,7 +22,7 @@ import (
 )
 
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
-const ScriptVersion = 4
+const ScriptVersion = 5
 
 // Options of the plugin: the Go plugins, declared by the configuration
 // module (config/main.go).
@@ -38,6 +38,9 @@ type Options struct {
 
 type plugin struct {
 	s    *filer.Session
+
+	mu      sync.Mutex
+	cancels map[int]context.CancelFunc // the plans being applied
 	host atomic.Pointer[sdk.Host] // the editor, once it asked something
 	lsp  *lsp.Server
 
@@ -48,13 +51,14 @@ type plugin struct {
 
 // Plugin is the plugin "filer".
 func Plugin(opts Options) sdk.Plugin {
-	p := &plugin{}
+	p := &plugin{cancels: map[int]context.CancelFunc{}}
 	p.s = filer.NewSession(filer.Options{
 		Backends:    opts.Backends,
 		Trashes:     opts.Trashes,
 		Markers:     opts.Markers,
 		MarksLater:  p.marksLater,
 		Diagnostics: p.diagnostics,
+		Progress:    p.progress,
 	})
 	p.lsp = lsp.New("goda-filer", p.s)
 	return p
@@ -124,12 +128,31 @@ func (p *plugin) marksLater(updates []filer.MarkUpdate) {
 	_ = (*h).Notify(context.Background(), "goda_filer#internal#goda#marks", v)
 }
 
+// notify calls the Vim function fn with v, once the editor asked
+// something.
+func (p *plugin) notify(fn string, v ...any) {
+	h := p.host.Load()
+	if h == nil {
+		return
+	}
+	args := make([]any, len(v))
+	for i, x := range v {
+		g, err := sdk.Generic(x)
+		if err != nil {
+			return
+		}
+		args[i] = g
+	}
+	_ = (*h).Notify(context.Background(), fn, args...)
+}
+
+// progress tells the editor how far the plan being applied is.
+func (p *plugin) progress(plan, done, total int, op *filer.Op) {
+	p.notify("goda_filer#internal#goda#progress", plan, done, total, op)
+}
+
 func (*plugin) Name() string       { return "filer" }
 func (*plugin) ScriptVersion() int { return ScriptVersion }
-
-type openOpts struct {
-	Hidden bool `json:"hidden"`
-}
 
 func (p *plugin) Handlers() map[string]sdk.Handler {
 	hs := p.handlers()
@@ -154,7 +177,8 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 		// The configuration is fine: nothing to check.
 		"status": func(context.Context, sdk.Host, []any) (any, error) { return "", nil },
 
-		// resolve(spec) -> the spec written the one way
+		// resolve(spec) -> {spec, dir, local_path}: the spec written the
+		// one way, and what it names
 		"resolve": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var spec string
 			if err := sdk.DecodeArgs(params, &spec); err != nil {
@@ -215,13 +239,21 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			p.s.Close(buf)
 			return nil, nil
 		},
-		// entry(id) -> {id, spec, local_path, dir, name}
+		// entry(id) -> filer.EntryInfo
 		"entry": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var id int
 			if err := sdk.DecodeArgs(params, &id); err != nil {
 				return nil, err
 			}
 			return p.s.Entry(id)
+		},
+		// entries([id]) -> [filer.EntryInfo] (an entry gone is left out)
+		"entries": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var ids []int
+			if err := sdk.DecodeArgs(params, &ids); err != nil {
+				return nil, err
+			}
+			return p.s.Entries(ids), nil
 		},
 		// plan([{buf, uri, lines, visible, labels}]) -> {id, ops, simple, bufs}, or
 		// {problems, message} when the edits cannot be saved
@@ -238,15 +270,6 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return plan, err
 		},
-		// states([{buf, uri, lines, visible, labels}]) -> [{buf, states}]: what saving
-		// does to each line ("new", "copy", "moved" or ""), for the colours.
-		"states": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			var edits []filer.Edit
-			if err := sdk.DecodeArgs(params, &edits); err != nil {
-				return nil, err
-			}
-			return p.s.States(edits), nil
-		},
 		// check([{buf, uri, lines, visible, labels}]) -> {states, problems}:
 		// the states, for the colours, and the problems that keep the edits
 		// from being saved (Diagnostic shaped, 0-based lines), which the
@@ -258,13 +281,46 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.s.Check(edits), nil
 		},
-		// apply(plan) -> {ok, ops (with status), left}
+		// apply(plan): applies the plan in the background, and answers at
+		// once. The editor is told how far it is
+		// (goda_filer#internal#goda#progress(plan, done, total, op)), and
+		// what it did when it is done
+		// (goda_filer#internal#goda#applied(plan, {ok, ops, left}, error)).
 		"apply": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var id int
 			if err := sdk.DecodeArgs(params, &id); err != nil {
 				return nil, err
 			}
-			return p.s.Apply(context.WithoutCancel(ctx), id)
+			actx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+			p.mu.Lock()
+			p.cancels[id] = cancel
+			p.mu.Unlock()
+			go func() {
+				res, err := p.s.Apply(actx, id)
+				p.mu.Lock()
+				delete(p.cancels, id)
+				p.mu.Unlock()
+				cancel()
+				msg := ""
+				if err != nil {
+					msg = err.Error()
+				}
+				p.notify("goda_filer#internal#goda#applied", id, res, msg)
+			}()
+			return nil, nil
+		},
+		// cancel(plan): stops the plan being applied, before its next op.
+		"cancel": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var id int
+			if err := sdk.DecodeArgs(params, &id); err != nil {
+				return nil, err
+			}
+			p.mu.Lock()
+			if c := p.cancels[id]; c != nil {
+				c()
+			}
+			p.mu.Unlock()
+			return nil, nil
 		},
 		"discard": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var id int

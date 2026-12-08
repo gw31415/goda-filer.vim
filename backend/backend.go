@@ -2,13 +2,15 @@
 // the greatest common denominator of a local directory, an rclone remote and
 // the virtual trees of Git (the log, a commit, the index).
 //
-// A Backend must implement the seven methods of Backend. Everything else is
-// an optional capability found with a type assertion: Mover, Copier,
-// Purger, Linker and Localizer, which the filer uses in place of the
-// required methods when a backend has them; Editor, which saves the
-// buffers of the backend itself; Marker, Guide and Neighbor, which tell
-// about the entries. A backend is opened by a plugin (package plugins), and
-// so are the trash and the marks of other plugins (Git status).
+// A Backend must implement the four methods of Backend, which read it.
+// Everything else is an optional capability found with a type assertion:
+// Writer, which changes it (a backend without one is read-only); Mover,
+// Copier, Purger, Linker, Symlinker and Localizer, which the filer uses in place of
+// the methods of Writer when a backend has them; Editor, which saves the
+// buffers of the backend itself; SelfMarker, Guide and Neighbor, which tell
+// about the entries. A backend is opened by an Opener, registered with a domain by the
+// configuration module, and so are the trash and the marks of other
+// plugins (package plugins).
 //
 // Paths are relative to the root of the backend, separated by "/", with no
 // leading "/". The root itself is "".
@@ -89,11 +91,14 @@ func FirstLine(label string) string {
 
 // Info describes a backend.
 type Info struct {
-	Name     string // for the user: "local", "rclone drive:", "git status"
+	Name string // for the user: "local", "rclone drive:", "git status"
+	// ReadOnly: a backend that has a Writer cannot be changed now (a
+	// read-only remote). A backend with no Writer is read-only anyway.
 	ReadOnly bool
-	// Local is true for the local file system: the filer may apply a
-	// simple change without asking (auto_confirm).
-	Local bool
+	// Cheap: a change is quick and stays on this machine (the local file
+	// system), so a plan of such changes may be applied without asking
+	// (Plan.Simple, and the user's g:goda_filer_confirm).
+	Cheap bool
 	// Labeled: a line shows the label of its entry (Entry.Label), its name
 	// beside it and not part of the text. Such a buffer is edited only
 	// through an Editor (without one it is read-only).
@@ -129,7 +134,7 @@ type PutHint struct {
 	Overwrite bool // false: fail with fs.ErrExist when p exists
 }
 
-// Backend is the required API.
+// Backend is the required API: reading.
 type Backend interface {
 	Info() Info
 	// Stat returns the entry at p ("" is the root, a Dir).
@@ -139,12 +144,65 @@ type Backend interface {
 	List(ctx context.Context, dir string) ([]Entry, error)
 	// Open opens the file p for reading.
 	Open(ctx context.Context, p string) (io.ReadCloser, error)
+}
+
+// Writer is a backend that can be changed. Without it (or with
+// Info.ReadOnly) a backend is read-only.
+type Writer interface {
 	// Put writes the file p from r. Its parent directory exists.
 	Put(ctx context.Context, p string, r io.Reader, h PutHint) (Entry, error)
 	// Mkdir makes the directory dir. Its parent exists; dir does not.
 	Mkdir(ctx context.Context, dir string) error
 	// Remove removes the file p, or the empty directory p.
 	Remove(ctx context.Context, p string) error
+}
+
+// Writable is the Writer of b, when b can be changed now (it has one, and
+// is not Info.ReadOnly).
+func Writable(b Backend) (Writer, bool) {
+	w, ok := b.(Writer)
+	if !ok || b.Info().ReadOnly {
+		return nil, false
+	}
+	return w, true
+}
+
+// ReadOnly is b as a backend that cannot be changed: Info.ReadOnly, and
+// none of its capabilities that change it (Writer, Mover, Copier, Purger,
+// Symlinker, Editor). Linker, Localizer and SelfMarker are kept.
+func ReadOnly(b Backend) Backend { return readOnly{b} }
+
+type readOnly struct{ b Backend }
+
+func (r readOnly) Info() Info {
+	i := r.b.Info()
+	i.ReadOnly = true
+	return i
+}
+func (r readOnly) Stat(ctx context.Context, p string) (Entry, error) { return r.b.Stat(ctx, p) }
+func (r readOnly) List(ctx context.Context, dir string) ([]Entry, error) {
+	return r.b.List(ctx, dir)
+}
+func (r readOnly) Open(ctx context.Context, p string) (io.ReadCloser, error) {
+	return r.b.Open(ctx, p)
+}
+func (r readOnly) LocalPath(p string) (string, bool) {
+	if l, ok := r.b.(Localizer); ok {
+		return l.LocalPath(p)
+	}
+	return "", false
+}
+func (r readOnly) Readlink(ctx context.Context, p string) (string, error) {
+	if l, ok := r.b.(Linker); ok {
+		return l.Readlink(ctx, p)
+	}
+	return "", ErrNotSupported
+}
+func (r readOnly) Marks(ctx context.Context, dir string, names []string) (map[string]Mark, error) {
+	if m, ok := r.b.(SelfMarker); ok {
+		return m.Marks(ctx, dir, names)
+	}
+	return nil, nil
 }
 
 // Mover moves src to dst within the backend (a file or a directory with
@@ -167,9 +225,14 @@ type Purger interface {
 	RemoveAll(ctx context.Context, dir string) error
 }
 
-// Linker reads and makes symbolic links.
+// Linker reads symbolic links.
 type Linker interface {
 	Readlink(ctx context.Context, p string) (string, error)
+}
+
+// Symlinker makes symbolic links, in a backend that can be changed
+// (Writer).
+type Symlinker interface {
 	Symlink(ctx context.Context, target, p string) error
 }
 
@@ -210,7 +273,7 @@ type Edit struct {
 	Gone []string
 	// Trash is the trash a delete goes to, as the user's configuration
 	// has it (nil when there is none).
-	Trash Trash
+	Trash EditTrash
 }
 
 // Item is a line of an Edit.
@@ -230,8 +293,10 @@ type Item struct {
 	Label, Old string
 }
 
-// Trash is where a delete goes instead of being for good.
-type Trash interface {
+// EditTrash is where a delete of an Editor goes instead of being for
+// good: the trashes of the configuration (plugins.Trash), bound to the
+// backend of the Edit.
+type EditTrash interface {
 	// Takes says whether p can go to the trash.
 	Takes(p string) bool
 	// Trash moves p there.
@@ -256,12 +321,12 @@ type Problem struct {
 	Warning bool
 }
 
-// Marker is a backend that decorates its own entries: the marks of the
-// entries of dir, by name. It must be quick. The marks of the Markers of
-// the plugins (package plugins) come after them: for an entry marked by
-// both, the backend's.
-type Marker interface {
-	Marks(ctx context.Context, dir string, names []string) map[string]Mark
+// SelfMarker is a backend that decorates its own entries: the marks of
+// the entries of dir, by name. It must be quick. The marks of the Markers
+// of the plugins (package plugins) come after them: for an entry marked by
+// both, the backend's. An error is no mark: it does not stop the listing.
+type SelfMarker interface {
+	Marks(ctx context.Context, dir string, names []string) (map[string]Mark, error)
 }
 
 // Mark is a decoration of an entry.
@@ -278,10 +343,9 @@ type Mark struct {
 	// NameGroup colours the name shown beside the label in a labeled
 	// backend ("": as the filer colours it).
 	NameGroup string `json:"name_group,omitempty"`
-	// Icon is the icon of the entry, in place of the one the icon plugins
-	// (Lua) give it (a commit, say), with its highlight group.
-	Icon      string `json:"icon,omitempty"`
-	IconGroup string `json:"icon_group,omitempty"`
+	// Kind is what the entry is, beyond its Type, for the icon plugins
+	// (Lua) to choose its icon: "commit", say. "" for none.
+	Kind string `json:"kind,omitempty"`
 }
 
 // Span is a part of the text of a line (after the ID): its bytes [Col,
@@ -297,10 +361,10 @@ type Span struct {
 type Guide interface {
 	// Choices are the labels the entry p can be given, each with what
 	// giving it does; none when there is nothing to choose.
-	Choices(ctx context.Context, p string) []Choice
+	Choices(ctx context.Context, p string) ([]Choice, error)
 	// Describe says what the entry p is, whose line is text now ("":
 	// nothing to say). Markdown.
-	Describe(ctx context.Context, p, text string) string
+	Describe(ctx context.Context, p, text string) (string, error)
 }
 
 // Choice is a label an entry can be given.
@@ -313,18 +377,18 @@ type Choice struct {
 
 // Neighbor is a backend whose entries and root lead to the roots of other
 // backends, given as specs ("domain:path"): the commits of a log to their
-// trees, and a tree back to the log, say. A method gives "" where there is
-// none. Other ways to show the same place (the whole tree of a commit, or
-// the files it changed) are not the backend's to say: the user's
+// trees, and a tree back to the log, say. ok is false where there is none.
+// Other ways to show the same place (the whole tree of a commit, or the
+// files it changed) are not the backend's to say: the user's
 // configuration goes between them.
 type Neighbor interface {
 	// Enter is the spec the entry p opens, entered, in place of itself
 	// (a commit of a log: its tree), as a directory.
-	Enter(p string) string
+	Enter(p string) (spec string, ok bool)
 	// Parent is the spec of the parent of the root of the backend (the
 	// log above the tree of a commit), and the name of the entry there
 	// that leads here.
-	Parent() (spec, name string)
+	Parent() (spec, name string, ok bool)
 }
 
 // Join joins path elements into a backend path ("" stays out).

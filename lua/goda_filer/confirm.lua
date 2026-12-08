@@ -88,6 +88,21 @@ local function lines_of(ops, with_status)
   return lines, marks
 end
 
+-- The window of the confirmation (filetype goda_filer_confirm, whose
+-- ftplugin maps its keys): the answer goes to M.answer().
+local current
+
+-- The keys mapped to plug in buf, for the footer ("y", "n").
+local function keys_of(buf, plug)
+  local out = {}
+  for _, m in ipairs(vim.api.nvim_buf_get_keymap(buf, 'n')) do
+    if m.rhs == plug then
+      table.insert(out, vim.fn.keytrans(m.lhs))
+    end
+  end
+  return table.concat(out, '/')
+end
+
 local function float(title, lines, marks, footer)
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -96,6 +111,8 @@ local function float(title, lines, marks, footer)
   end
   vim.bo[buf].modifiable = false
   vim.bo[buf].bufhidden = 'wipe'
+  vim.bo[buf].filetype = 'goda_filer_confirm'
+  local foot = footer and footer(buf)
   local width = #title + 4
   for _, l in ipairs(lines) do
     width = math.max(width, vim.fn.strdisplaywidth(l) + 2)
@@ -105,52 +122,66 @@ local function float(title, lines, marks, footer)
   local win = vim.api.nvim_open_win(buf, true, {
     relative = 'editor', width = width, height = height,
     row = math.floor((vim.o.lines - height) / 2) - 1, col = math.floor((vim.o.columns - width) / 2),
-    border = 'rounded', style = 'minimal',
+    -- 'winborder' when it is set; a title needs a border.
+    border = (vim.o.winborder or '') == '' and 'rounded' or nil, style = 'minimal',
     title = ' ' .. title .. ' ', title_pos = 'center',
-    footer = footer and (' ' .. footer .. ' ') or nil, footer_pos = footer and 'center' or nil,
+    footer = (foot or '') ~= '' and (' ' .. foot .. ' ') or nil, footer_pos = (foot or '') ~= '' and 'center' or nil,
   })
   vim.wo[win].wrap = false
   return buf, win
+end
+
+-- Answer the confirmation shown (<Plug>(goda-filer-confirm-yes) and
+-- <Plug>(goda-filer-confirm-no)).
+function M.answer(yes)
+  if current then
+    current(yes)
+  end
 end
 
 -- Ask about plan; cb(true) to apply it.
 function M.ask(plan, cb)
   local lines, marks = lines_of(plan.ops, false)
   local n = #plan.ops
-  local buf, win = float(n .. (n == 1 and ' change' or ' changes'), lines, marks, 'y: apply  n: cancel')
+  local buf, win = float(n .. (n == 1 and ' change' or ' changes'), lines, marks, function(b)
+    local y, no = keys_of(b, '<Plug>(goda-filer-confirm-yes)'), keys_of(b, '<Plug>(goda-filer-confirm-no)')
+    return (y ~= '' and y .. ': save  ' or '') .. (no ~= '' and no .. ': cancel' or '')
+  end)
   local done = false
   local function finish(yes)
     if done then
       return
     end
     done = true
+    current = nil
     if vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_win_close(win, true)
     end
     cb(yes)
   end
-  for _, k in ipairs({ 'y', 'Y', '<CR>' }) do
-    vim.keymap.set('n', k, function() finish(true) end, { buffer = buf, nowait = true })
-  end
-  for _, k in ipairs({ 'n', 'N', 'q', '<Esc>' }) do
-    vim.keymap.set('n', k, function() finish(false) end, { buffer = buf, nowait = true })
-  end
+  current = finish
   vim.api.nvim_create_autocmd('WinLeave', {
     buffer = buf, once = true,
     callback = function() vim.schedule(function() finish(false) end) end,
   })
 end
 
--- Show what a plan that failed did.
+-- Show what a plan that failed did (closed by either answer, or :close).
 function M.report(res)
   local lines, marks = lines_of(res.ops, true)
   for _, l in ipairs(res.left or {}) do
     table.insert(lines, 'Left behind: ' .. l)
     table.insert(marks, { 0, 'Normal' })
   end
-  local buf = float('Stopped at a failure', lines, marks, 'q: close')
-  for _, k in ipairs({ 'q', '<Esc>', '<CR>' }) do
-    vim.keymap.set('n', k, '<Cmd>close<CR>', { buffer = buf, nowait = true })
+  local _, win = float('Stopped at a failure', lines, marks, function(b)
+    local no = keys_of(b, '<Plug>(goda-filer-confirm-no)')
+    return no ~= '' and no .. ': close' or ''
+  end)
+  current = function()
+    current = nil
+    if vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_win_close(win, true)
+    end
   end
 end
 

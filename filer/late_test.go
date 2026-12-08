@@ -19,7 +19,6 @@ type slowMarker struct {
 	text  string
 }
 
-func (*slowMarker) Late() bool { return true }
 
 func (m *slowMarker) Marks(ctx context.Context, _ backend.Backend, _ string, names []string) (map[string]backend.Mark, error) {
 	m.mu.Lock()
@@ -46,7 +45,7 @@ func (m *slowMarker) set(delay time.Duration, text string) {
 func lateSession(m plugins.Marker, got chan []filer.MarkUpdate) *filer.Session {
 	return filer.NewSession(filer.Options{
 		Backends:   map[string]backend.Opener{"local": local.Opener()},
-		Markers:    []plugins.Marker{m},
+		Markers:    []plugins.Marker{plugins.Late(m)},
 		MarksLater: func(u []filer.MarkUpdate) { got <- u },
 		LateWait:   20 * time.Millisecond,
 	})

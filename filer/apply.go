@@ -25,6 +25,8 @@ type loc struct{ key, path string }
 
 type run struct {
 	s       *Session
+	plan    *Plan
+	done    int
 	ctx     context.Context
 	pending map[int]bool // moves not done yet
 	staged  map[*pline]loc
@@ -46,7 +48,7 @@ func (s *Session) Apply(ctx context.Context, id int) (*Result, error) {
 	delete(s.plans, id)
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
-	r := &run{s: s, ctx: ctx, pending: map[int]bool{}, staged: map[*pline]loc{},
+	r := &run{s: s, plan: p, ctx: ctx, pending: map[int]bool{}, staged: map[*pline]loc{},
 		left: map[loc]bool{}, tag: hex.EncodeToString(b)}
 	for _, op := range p.Ops {
 		if op.Kind == "move" {
@@ -64,6 +66,15 @@ func (s *Session) Apply(ctx context.Context, id int) (*Result, error) {
 		res.Left = append(res.Left, s.display(l.key, l.path))
 	}
 	return res, nil
+}
+
+// finish notes op done, and tells Options.Progress.
+func (r *run) finish(op *Op) {
+	op.Status = "done"
+	r.done++
+	if r.s.opts.Progress != nil {
+		r.s.opts.Progress(r.plan.ID, r.done, len(r.plan.Ops), op)
+	}
 }
 
 func fail(op *Op, err error) error {
@@ -93,7 +104,7 @@ func (r *run) do(p *Plan) error {
 	// is deleted), to a hidden name beside them (or beside the deleted
 	// directory they are in).
 	for _, op := range p.Ops {
-		if op.Kind != "copy" || op.node.Key != op.pl.view.Key || s.backends[op.node.Key].Info().ReadOnly {
+		if op.Kind != "copy" || op.node.Key != op.pl.view.Key || !s.canWrite(op.node.Key) {
 			continue
 		}
 		at := op.node
@@ -136,12 +147,15 @@ func (r *run) do(p *Plan) error {
 		}
 		for _, o := range p.Ops {
 			if o.edit == j {
-				o.Status = "done"
+				r.finish(o)
 			}
 		}
 	}
 	for _, op := range p.deletes {
 		n := op.node
+		if err := r.ctx.Err(); err != nil {
+			return fail(op, err)
+		}
 		var err error
 		if op.Kind == "trash" {
 			err = op.trash.Trash(r.ctx, s.backends[n.Key], n.Path)
@@ -152,7 +166,7 @@ func (r *run) do(p *Plan) error {
 			return fail(op, err)
 		}
 		s.removed(n.Key, n.Path)
-		op.Status = "done"
+		r.finish(op)
 	}
 
 	// 4. The lines from the top: each parent is in place before what is
@@ -162,8 +176,10 @@ func (r *run) do(p *Plan) error {
 		if op == nil || op.edit != nil {
 			continue
 		}
+		if err := r.ctx.Err(); err != nil {
+			return fail(op, err)
+		}
 		key := pl.view.Key
-		b := s.backends[key]
 		if strings.Contains(pl.name, "/") {
 			parent := pl.view.Root
 			base := s.nodes[parent].Path
@@ -179,11 +195,13 @@ func (r *run) do(p *Plan) error {
 			if err := r.ensureFree(key, pl.final, nil); err != nil {
 				return fail(op, err)
 			}
-			var err error
-			if pl.dir {
-				err = b.Mkdir(r.ctx, pl.final)
-			} else {
-				_, err = b.Put(r.ctx, pl.final, strings.NewReader(""), backend.PutHint{Size: 0})
+			w, err := r.writer(key)
+			if err == nil {
+				if pl.dir {
+					err = w.Mkdir(r.ctx, pl.final)
+				} else {
+					_, err = w.Put(r.ctx, pl.final, strings.NewReader(""), backend.PutHint{Size: 0})
+				}
 			}
 			if err != nil {
 				return fail(op, err)
@@ -223,7 +241,7 @@ func (r *run) do(p *Plan) error {
 				}
 			}
 		}
-		op.Status = "done"
+		r.finish(op)
 	}
 	return nil
 }
@@ -306,7 +324,21 @@ func (r *run) mkdirAll(key, dir string) error {
 	if err := r.mkdirAll(key, backend.Parent(dir)); err != nil {
 		return err
 	}
-	return b.Mkdir(r.ctx, dir)
+	w, err := r.writer(key)
+	if err != nil {
+		return err
+	}
+	return w.Mkdir(r.ctx, dir)
+}
+
+// writer is the Writer of the backend of key, or an error when it cannot
+// be changed.
+func (r *run) writer(key string) (backend.Writer, error) {
+	w, ok := backend.Writable(r.s.backends[key])
+	if !ok {
+		return nil, fmt.Errorf("%s: %w", r.s.display(key, ""), backend.ErrReadOnly)
+	}
+	return w, nil
 }
 
 // move moves (k1, p1) to (k2, p2): within a backend by its Mover, else by
@@ -345,9 +377,13 @@ func (r *run) copyTree(k1, p1, k2, p2 string) error {
 			}
 		}
 	}
+	w2, err := r.writer(k2)
+	if err != nil {
+		return err
+	}
 	switch e.Type {
 	case backend.Dir:
-		if err := b2.Mkdir(r.ctx, p2); err != nil {
+		if err := w2.Mkdir(r.ctx, p2); err != nil {
 			return err
 		}
 		es, err := b1.List(r.ctx, p1)
@@ -362,7 +398,7 @@ func (r *run) copyTree(k1, p1, k2, p2 string) error {
 		return nil
 	case backend.Symlink:
 		l1, ok1 := b1.(backend.Linker)
-		l2, ok2 := b2.(backend.Linker)
+		l2, ok2 := b2.(backend.Symlinker)
 		if ok1 && ok2 {
 			t, err := l1.Readlink(r.ctx, p1)
 			if err != nil {
@@ -381,7 +417,7 @@ func (r *run) copyTree(k1, p1, k2, p2 string) error {
 		return err
 	}
 	defer rc.Close()
-	_, err = b2.Put(r.ctx, p2, rc, backend.PutHint{Size: e.Size, ModTime: e.ModTime, Mode: e.Mode})
+	_, err = w2.Put(r.ctx, p2, rc, backend.PutHint{Size: e.Size, ModTime: e.ModTime, Mode: e.Mode})
 	return err
 }
 
@@ -415,5 +451,9 @@ func (r *run) removeTree(k, p string) error {
 			}
 		}
 	}
-	return b.Remove(r.ctx, p)
+	w, err := r.writer(k)
+	if err != nil {
+		return err
+	}
+	return w.Remove(r.ctx, p)
 }

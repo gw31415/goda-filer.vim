@@ -6,9 +6,15 @@
 -- 'runtimepath' (in a plugin's repository, or in the user's config), which
 -- returns a table:
 --
---   order  a number, the lower asked first (0 when left out; then by name)
---   icon   function(entry) -> text, highlight group: the icon of an entry
---          ({name, dir, open, type}); nil or '' to leave it to the next
+--   order       a number, the lower asked first (0 when left out; then by
+--               name)
+--   icon        function(entry) -> text, highlight group: the icon of an
+--               entry ({name, dir, open, type, kind, link, exec, label,
+--               root}); nil or '' to leave it to the next. An error is
+--               told once.
+--   highlights  {group = group to link to}: highlight groups the plugin
+--               uses (those its Go side names in its marks), defined as
+--               defaults (:highlight default link)
 --
 -- The filer finds them when it needs them, and again when 'runtimepath'
 -- changes (a plugin loaded lazily): no setup(), nothing to call at
@@ -17,7 +23,7 @@
 --
 -- What a plugin does for each buffer (maps, a preview) needs no
 -- capability: a FileType goda_filer autocmd or an ftplugin, with the
--- public functions of require('goda_filer') (open(), entry()).
+-- public functions of require('goda_filer') (:help goda-filer-lua).
 local M = {}
 
 local cache = { rtp = nil, list = {} }

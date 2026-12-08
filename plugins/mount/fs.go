@@ -29,6 +29,7 @@ import (
 // over the file to save it) can be made, and are seen.
 type bfs struct {
 	b        backend.Backend
+	w        backend.Writer // nil when b cannot be changed (mounted read-only)
 	spec     string
 	base     string
 	only     string
@@ -49,7 +50,8 @@ type bfs struct {
 }
 
 func newFs(ctx context.Context, b backend.Backend, spec, base, only string, trashes []plugins.Trash, failed func(string, error)) *bfs {
-	f := &bfs{b: b, spec: spec, base: base, only: only, since: time.Now(), made: map[string]bool{}, ro: map[string]bool{}, trashes: trashes, failed: failed}
+	w, _ := backend.Writable(b)
+	f := &bfs{b: b, w: w, spec: spec, base: base, only: only, since: time.Now(), made: map[string]bool{}, ro: map[string]bool{}, trashes: trashes, failed: failed}
 	if e, err := b.Stat(ctx, base); err == nil {
 		f.note("", e)
 	}
@@ -227,7 +229,10 @@ func (f *bfs) Mkdir(ctx context.Context, dir string) error {
 	if f.readOnly(parentOf(dir)) {
 		return fs.ErrorPermissionDenied
 	}
-	if err := f.b.Mkdir(ctx, f.path(dir)); err != nil {
+	if f.w == nil {
+		return fs.ErrorPermissionDenied
+	}
+	if err := f.w.Mkdir(ctx, f.path(dir)); err != nil {
 		return err
 	}
 	f.madeHere(dir)
@@ -242,7 +247,10 @@ func (f *bfs) remove(ctx context.Context, p string) error {
 			return t.Trash(ctx, f.b, p)
 		}
 	}
-	return f.b.Remove(ctx, p)
+	if f.w == nil {
+		return fs.ErrorPermissionDenied
+	}
+	return f.w.Remove(ctx, p)
 }
 
 func (f *bfs) Rmdir(ctx context.Context, dir string) error {
@@ -286,7 +294,10 @@ func (f *bfs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object
 		if e.ReadOnly {
 			return nil, fmt.Errorf("%s: %w", remote, backend.ErrReadOnly)
 		}
-		if err := f.b.Remove(ctx, dst); err != nil {
+		if f.w == nil {
+			return nil, fs.ErrorPermissionDenied
+		}
+		if err := f.w.Remove(ctx, dst); err != nil {
 			return nil, err
 		}
 	}
@@ -421,7 +432,10 @@ func (o *object) update(ctx context.Context, in io.Reader, src fs.ObjectInfo) er
 		// Not made in a read-only directory.
 		return errRefused(fmt.Errorf("%s: %w", o.remote, backend.ErrReadOnly))
 	}
-	e, err := o.f.b.Put(ctx, p, in, backend.PutHint{
+	if o.f.w == nil {
+		return errRefused(fmt.Errorf("%s: %w", o.remote, backend.ErrReadOnly))
+	}
+	e, err := o.f.w.Put(ctx, p, in, backend.PutHint{
 		Size:      src.Size(),
 		ModTime:   src.ModTime(ctx),
 		Overwrite: true,

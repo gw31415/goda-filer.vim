@@ -8,17 +8,16 @@
 //	the changes   the files a commit changed: "gitdiff:/path/to/repo:a1b2c3d"
 //
 // Register them as domains in godafiler.Options.Backends with Domains, which
-// tells the log and the commits the names of each other:
+// names each domain once and tells the log and the commits the names of
+// each other:
 //
-//	git := gitlog.Domains{Log: "gitlog", Tree: "gittree"}
-//	Backends: map[string]backend.Opener{
-//		git.Log: git.LogOpener(), git.Tree: git.TreeOpener(), "gitdiff": git.ChangesOpener(),
-//	}
+//	backends := map[string]backend.Opener{"local": local.Opener()}
+//	maps.Copy(backends, gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}.Openers())
 //
 // A line of the log is a commit: its label is its message (the line shows
 // the first line, the subject), and its name, the short hash, is shown
 // beside it (Info.Labeled), with its date before it and its refs after it
-// (backend.Marker). It is a directory of the files it changed. Entering it
+// (backend.SelfMarker). It is a directory of the files it changed. Entering it
 // opens its tree (backend.Neighbor), whose parent is the log again (so is
 // the parent of the changes). Going between the tree and the changes of a
 // commit is the user's: their specs differ only in the domain. Both show a
@@ -57,12 +56,14 @@ const DefaultMax = 1000
 // once. What a commit has never changes, and is kept.
 const ttl = 500 * time.Millisecond
 
-// Domains are the domains the log and the tree are registered with, so that
-// a commit of the log opens its tree, and the parent of a commit is the
-// log. A domain left "" is not led to.
+// Domains are the domains the log, the tree and the changes are
+// registered with (Openers), so that a commit of the log opens its tree,
+// and the parent of a commit is the log. A domain left "" is not
+// registered, and not led to.
 type Domains struct {
-	Log  string // the log of HEAD
-	Tree string // the whole tree of a commit
+	Log     string // the log of HEAD
+	Tree    string // the whole tree of a commit
+	Changes string // the files a commit changed
 	// Max is how many commits the log lists: DefaultMax when 0, all of
 	// them when negative.
 	Max int
@@ -91,6 +92,22 @@ func (d Domains) max() int {
 		return 0
 	}
 	return d.Max
+}
+
+// Openers are the openers of the domains that are not "", by domain, for
+// godafiler.Options.Backends.
+func (d Domains) Openers() map[string]backend.Opener {
+	out := map[string]backend.Opener{}
+	if d.Log != "" {
+		out[d.Log] = d.LogOpener()
+	}
+	if d.Tree != "" {
+		out[d.Tree] = d.TreeOpener()
+	}
+	if d.Changes != "" {
+		out[d.Changes] = d.ChangesOpener()
+	}
+	return out
 }
 
 // LogOpener opens the log of HEAD of a repository: "/path/to/repo" or
@@ -517,23 +534,8 @@ func spec(domain string, parts ...string) string {
 	return domain + ":" + strings.Join(parts, ":")
 }
 
-func readOnly(p string) error { return fmt.Errorf("%s: %w", p, backend.ErrReadOnly) }
-
-// readOnlyBackend refuses every change.
-type readOnlyBackend struct{}
-
-func (readOnlyBackend) Put(ctx context.Context, p string, r io.Reader, h backend.PutHint) (backend.Entry, error) {
-	return backend.Entry{}, readOnly(p)
-}
-func (readOnlyBackend) Mkdir(ctx context.Context, dir string) error { return readOnly(dir) }
-func (readOnlyBackend) Remove(ctx context.Context, p string) error  { return readOnly(p) }
-func (readOnlyBackend) Symlink(ctx context.Context, target, p string) error {
-	return readOnly(p)
-}
-
 // Log is the log of HEAD: a commit at each line, newest first.
 type Log struct {
-	readOnlyBackend
 	r *repo
 	d Domains
 }
@@ -623,41 +625,45 @@ func (b *Log) Readlink(ctx context.Context, p string) (string, error) {
 }
 
 // Enter: a commit, entered, opens its tree.
-func (b *Log) Enter(p string) string {
-	if p == "" || strings.Contains(p, "/") {
-		return ""
+func (b *Log) Enter(p string) (string, bool) {
+	if p == "" || strings.Contains(p, "/") || b.d.Tree == "" {
+		return "", false
 	}
-	return spec(b.d.Tree, b.r.top, p)
+	return spec(b.d.Tree, b.r.top, p), true
 }
 
-func (b *Log) Parent() (string, string) { return "", "" }
+func (b *Log) Parent() (string, string, bool) { return "", "", false }
 
 // Choices: none (backend.Guide).
-func (b *Log) Choices(ctx context.Context, p string) []backend.Choice { return nil }
+func (b *Log) Choices(ctx context.Context, p string) ([]backend.Choice, error) { return nil, nil }
 
 // Describe: a commit in full, with its hash, author and date.
-func (b *Log) Describe(ctx context.Context, p, text string) string {
+func (b *Log) Describe(ctx context.Context, p, text string) (string, error) {
 	if p == "" || strings.Contains(p, "/") {
-		return ""
+		return "", nil
 	}
 	out, err := b.r.git(ctx, "show", "-s", "--no-color", "--format=%H%n%an <%ae>%n%ad%n%n%B", p, "--")
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return "```\n" + strings.TrimSpace(string(out)) + "\n```"
+	return "```\n" + strings.TrimSpace(string(out)) + "\n```", nil
 }
 
 // commitView is what the tree and the changes of a commit share.
 type commitView struct {
-	readOnlyBackend
 	r *repo
 	d Domains
 	c *commit
 }
 
-func (b *commitView) Parent() (string, string) { return spec(b.d.Log, b.r.top), b.c.short }
+func (b *commitView) Parent() (string, string, bool) {
+	if b.d.Log == "" {
+		return "", "", false
+	}
+	return spec(b.d.Log, b.r.top), b.c.short, true
+}
 
-func (b *commitView) Enter(p string) string { return "" }
+func (b *commitView) Enter(p string) (string, bool) { return "", false }
 
 // change is the change of the file p, if c changed it.
 func (b *commitView) change(ctx context.Context, p string) (*change, *tree, error) {
@@ -820,20 +826,20 @@ func (b *Changes) List(ctx context.Context, dir string) ([]backend.Entry, error)
 
 func (b *Changes) Open(ctx context.Context, p string) (io.ReadCloser, error) { return b.open(ctx, p) }
 
-// Marks: the date, the refs and the icon of a commit, and the scope of its
-// subject (backend.Marker); in a commit, the files it changed with the
-// letter of the change.
-func (b *Log) Marks(ctx context.Context, dir string, names []string) map[string]backend.Mark {
+// Marks: the date and the refs of a commit, its kind ("commit", for the
+// icon plugins), and the scope of its subject (backend.SelfMarker); in a
+// commit, the files it changed with the letter of the change.
+func (b *Log) Marks(ctx context.Context, dir string, names []string) (map[string]backend.Mark, error) {
 	if dir != "" {
 		ch, rest, err := b.changes(ctx, dir)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		return ch.commitView.marks(ctx, rest, names)
 	}
 	h, err := b.r.history(ctx, b.d.max())
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	marks := map[string]backend.Mark{}
 	for _, n := range names {
@@ -845,30 +851,30 @@ func (b *Log) Marks(ctx context.Context, dir string, names []string) map[string]
 			Prefix: c.date.Format("2006-01-02") + " ", PrefixGroup: "GodaFilerGitDate",
 			Spans:     labelSpans(c),
 			NameGroup: "GodaFilerGitHash",
-			Icon:      commitIcon, IconGroup: "GodaFilerGitCommit",
+			Kind:      "commit",
 		}
 		if c.refs != "" {
 			m.Text, m.Group = "("+c.refs+")", "GodaFilerGitRefs"
 		}
 		marks[n] = m
 	}
-	return marks
+	return marks, nil
 }
 
 // Marks: the files the commit changed, with the letter of the change.
-func (b *Tree) Marks(ctx context.Context, dir string, names []string) map[string]backend.Mark {
+func (b *Tree) Marks(ctx context.Context, dir string, names []string) (map[string]backend.Mark, error) {
 	return b.marks(ctx, dir, names)
 }
 
 // Marks: the letter of the change of each file.
-func (b *Changes) Marks(ctx context.Context, dir string, names []string) map[string]backend.Mark {
+func (b *Changes) Marks(ctx context.Context, dir string, names []string) (map[string]backend.Mark, error) {
 	return b.marks(ctx, dir, names)
 }
 
-func (b *commitView) marks(ctx context.Context, dir string, names []string) map[string]backend.Mark {
+func (b *commitView) marks(ctx context.Context, dir string, names []string) (map[string]backend.Mark, error) {
 	t, err := b.r.diff(ctx, b.c)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	marks := map[string]backend.Mark{}
 	for _, n := range names {
@@ -876,11 +882,8 @@ func (b *commitView) marks(ctx context.Context, dir string, names []string) map[
 			marks[n] = mark(ch)
 		}
 	}
-	return marks
+	return marks, nil
 }
-
-// commitIcon is the icon of a commit (nf-oct-git_commit of Nerd Fonts).
-const commitIcon = "\uf417"
 
 // scopeRe is the scope before the subject of a commit ("nvim:",
 // "feat(ui)!:", "Revert").
@@ -910,15 +913,15 @@ func mark(ch *change) backend.Mark {
 
 // The backends are of these capabilities.
 var (
-	_ backend.Editor   = (*Log)(nil)
-	_ backend.Marker   = (*Log)(nil)
-	_ backend.Guide    = (*Log)(nil)
-	_ backend.Linker   = (*Log)(nil)
-	_ backend.Neighbor = (*Log)(nil)
-	_ backend.Neighbor = (*Tree)(nil)
-	_ backend.Neighbor = (*Changes)(nil)
-	_ backend.Marker   = (*Tree)(nil)
-	_ backend.Marker   = (*Changes)(nil)
-	_ backend.Linker   = (*Tree)(nil)
-	_ backend.Linker   = (*Changes)(nil)
+	_ backend.Editor     = (*Log)(nil)
+	_ backend.SelfMarker = (*Log)(nil)
+	_ backend.Guide      = (*Log)(nil)
+	_ backend.Linker     = (*Log)(nil)
+	_ backend.Neighbor   = (*Log)(nil)
+	_ backend.Neighbor   = (*Tree)(nil)
+	_ backend.Neighbor   = (*Changes)(nil)
+	_ backend.SelfMarker = (*Tree)(nil)
+	_ backend.SelfMarker = (*Changes)(nil)
+	_ backend.Linker     = (*Tree)(nil)
+	_ backend.Linker     = (*Changes)(nil)
 )

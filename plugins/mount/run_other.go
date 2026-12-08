@@ -17,13 +17,12 @@ import (
 const Command = "goda-filer-mount"
 
 // Run: mounting is not supported here.
-func Run(backends map[string]backend.Opener, trashes ...plugins.Trash) bool {
+func Run(backends map[string]backend.Opener, trashes ...plugins.Trash) {
 	if len(os.Args) < 2 || os.Args[1] != Command {
-		return false
+		return
 	}
 	fmt.Fprintf(os.Stderr, "mounting is not supported on %s\n", runtime.GOOS)
 	os.Exit(1)
-	return true
 }
 
 // Base: there are no mounts here.

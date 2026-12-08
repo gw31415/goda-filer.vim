@@ -538,11 +538,11 @@ func TestMarker(t *testing.T) {
 		}
 		return m.Spans[0].Group
 	}
-	got := b.Marks(ctx, "sub", []string{"c.txt", "d.txt"})
+	got, _ := b.Marks(ctx, "sub", []string{"c.txt", "d.txt"})
 	if group(got["c.txt"]) != "GodaFilerGitModified" || group(got["d.txt"]) != "GodaFilerGitDeleted" || got["c.txt"].Text != "" {
 		t.Fatalf("marks %+v", got)
 	}
-	got = b.Marks(ctx, "", []string{"a.txt", "sub", "new.txt"})
+	got, _ = b.Marks(ctx, "", []string{"a.txt", "sub", "new.txt"})
 	if group(got["a.txt"]) != "GodaFilerGitStaged" || got["sub"].Text != "2" || group(got["new.txt"]) != "GodaFilerGitUntracked" {
 		t.Fatalf("marks %+v", got)
 	}
@@ -605,8 +605,8 @@ func TestLabelChoices(t *testing.T) {
 	// The meaning of the label as written now.
 	b.relabel("b.txt", "M.")
 	for line, want := range map[string]string{
-		b.lines[b.at("b.txt")]:   "`M.` ステージ済み: 変更、作業ツリー: なし",
-		b.lines[b.at("new.txt")]: "`??` 未追跡",
+		b.lines[b.at("b.txt")]:   "`M.` index: modified, work tree: unmodified",
+		b.lines[b.at("new.txt")]: "`??` untracked",
 	} {
 		if got, _, _, ok := s.Describe(line); !ok || got != want {
 			t.Errorf("%q: %q %v", line, got, ok)

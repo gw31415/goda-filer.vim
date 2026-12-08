@@ -84,7 +84,7 @@ type Options struct {
 	// Trashes: a delete goes to the first that takes it, else it is for good.
 	Trashes []plugins.Trash
 	// Markers mark the entries, after the backend's own marks
-	// (backend.Marker); for an entry two mark, the first wins.
+	// (backend.SelfMarker); for an entry two mark, the first wins.
 	Markers []plugins.Marker
 	// Diagnostics is told the problems of the buffers each time the edits
 	// are checked (to send them to the editor's LSP client): those of each
@@ -99,6 +99,9 @@ type Options struct {
 	// LateWait is how long a listing waits for the late markers before it
 	// shows their last marks (DefaultLateWait when 0).
 	LateWait time.Duration
+	// Progress is told, as a plan is applied, how many of its ops are
+	// done, of how many, and the one done last.
+	Progress func(plan, done, total int, op *Op)
 }
 
 // DefaultLateWait is how long a listing waits for a late marker by default:
@@ -297,14 +300,33 @@ func (s *Session) domains() string {
 	return "given: " + strings.Join(s.opts.domainNames(), ", ")
 }
 
-// Resolve is the spec of the root that spec opens, written the one way
-// ("local:~/src" -> "local:/home/me/src"), for the name of its buffer.
-func (s *Session) Resolve(ctx context.Context, spec string) (string, error) {
+// Resolved is a spec written the one way, and what it names.
+type Resolved struct {
+	Spec      string `json:"spec"`
+	Dir       bool   `json:"dir"`
+	LocalPath string `json:"local_path,omitempty"`
+}
+
+// Resolve is the spec written the one way ("local:~/src" ->
+// "local:/home/me/src"), for the name of its buffer, and whether it is a
+// directory (a spec that does not exist is a file, to be written).
+func (s *Session) Resolve(ctx context.Context, spec string) (Resolved, error) {
 	r, err := s.openRoot(ctx, spec)
 	if err != nil {
-		return "", err
+		return Resolved{}, err
 	}
-	return Display(r.Key, r.Dir), nil
+	out := Resolved{Spec: Display(r.Key, r.Dir)}
+	if e, err := r.B.Stat(ctx, r.Dir); err == nil {
+		out.Dir = e.Type == backend.Dir || e.LinkDir
+	} else if !isNotExist(err) {
+		return Resolved{}, fmt.Errorf("%s: %w", spec, err)
+	}
+	if l, ok := r.B.(backend.Localizer); ok {
+		if p, ok := l.LocalPath(r.Dir); ok {
+			out.LocalPath = p
+		}
+	}
+	return out, nil
 }
 
 // Display is the spec of (key, p): "local:/home/me", "rclone:drive:photos".
@@ -356,7 +378,7 @@ type Line struct {
 	ID       int    `json:"id"`
 	Depth    int    `json:"depth"`
 	Name     string `json:"name"`
-	Type     string `json:"type"` // file, dir, link, other
+	Type     string `json:"type"` // file, dir, symlink, other
 	LinkDir  bool   `json:"linkdir,omitempty"`
 	Target   string `json:"target,omitempty"`
 	Expanded bool   `json:"expanded,omitempty"`
@@ -386,7 +408,7 @@ func LabelText(depth, id int, label string) string {
 }
 
 // marks gives the marks of the entries es of dir (of the backend b of
-// key): the backend's own (backend.Marker), then those of every Marker
+// key): the backend's own (backend.SelfMarker), then those of every Marker
 // plugin; for an entry two mark, the first in order wins.
 // A late marker (plugins.Late) is waited for until deadline: past it, its
 // last marks for dir are used, and MarksLater gets the new ones. Called
@@ -397,8 +419,8 @@ func (s *Session) marks(ctx context.Context, b backend.Backend, key, dir string,
 		names[i] = e.Name
 	}
 	var own map[string]backend.Mark
-	if m, ok := b.(backend.Marker); ok {
-		own = m.Marks(ctx, dir, names)
+	if m, ok := b.(backend.SelfMarker); ok {
+		own, _ = m.Marks(ctx, dir, names)
 	}
 	if len(s.opts.Markers) == 0 {
 		return own
@@ -410,7 +432,7 @@ func (s *Session) marks(ctx context.Context, b backend.Backend, key, dir string,
 	slots := make([]map[string]backend.Mark, len(s.opts.Markers))
 	runs := map[int]*lateRun{}
 	for i, mk := range s.opts.Markers {
-		if l, ok := mk.(plugins.Late); ok && l.Late() && s.opts.MarksLater != nil {
+		if _, ok := mk.(plugins.LateMarker); ok && s.opts.MarksLater != nil {
 			runs[i] = s.startLate(i, mk, b, key, dir, names)
 		}
 	}
@@ -601,9 +623,6 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 			Name: e.Name, Type: e.Type.String(), LinkDir: e.LinkDir, Target: e.Target,
 			Exec: e.Type == backend.File && e.Mode&0o111 != 0, Mark: marks[e.Name],
 		}
-		if e.Type == backend.Symlink {
-			l.Type = "link"
-		}
 		open := n.isDir() && v.Expanded[n.ID]
 		l.Expanded = open
 		*out = append(*out, l)
@@ -693,29 +712,69 @@ func (s *Session) HiddenIn(buf, id int) int {
 
 // EntryInfo is what the editor needs to open an entry.
 type EntryInfo struct {
-	ID        int    `json:"id"`
-	Spec      string `json:"spec"` // spec of the entry (for a sub root)
+	ID   int    `json:"id"`
+	Spec string `json:"spec"` // spec of the entry (for a sub root)
+	// Domain, Key and Path are the parts of Spec: "domain:" + Key + Path.
+	Domain    string `json:"domain"`
+	Key       string `json:"key"`
+	Path      string `json:"path"`
 	LocalPath string `json:"local_path,omitempty"`
 	Dir       bool   `json:"dir"`
+	Type      string `json:"type"` // "file", "dir", "symlink", "other"
 	Name      string `json:"name"`
+	// Label is the whole label, in a labeled backend (Info.Labeled).
+	Label string `json:"label,omitempty"`
 	// Enter: the spec the entry opens, entered, in place of itself
 	// (backend.Neighbor).
 	Enter string `json:"enter,omitempty"`
+}
+
+// splitKey splits the key of a root ("domain:" + the backend's key).
+func splitKey(key string) (domain, rest string) {
+	domain, rest, _ = strings.Cut(key, ":")
+	return domain, rest
 }
 
 // Entry describes the entry id.
 func (s *Session) Entry(id int) (EntryInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.entry(id)
+}
+
+// Entries describes the entries ids (one that is gone is left out).
+func (s *Session) Entries(ids []int) []EntryInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]EntryInfo, 0, len(ids))
+	for _, id := range ids {
+		if e, err := s.entry(id); err == nil {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func (s *Session) entry(id int) (EntryInfo, error) {
 	n, ok := s.nodes[id]
 	if !ok {
 		return EntryInfo{}, fmt.Errorf("unknown entry %d", id)
 	}
-	info := EntryInfo{ID: id, Spec: s.display(n.Key, n.Path), Dir: n.isDir(), Name: backend.Base(n.Path)}
-	if nb, ok := s.backends[n.Key].(backend.Neighbor); ok {
-		info.Enter = nb.Enter(n.Path)
+	domain, key := splitKey(n.Key)
+	info := EntryInfo{
+		ID: id, Spec: s.display(n.Key, n.Path), Domain: domain, Key: key, Path: n.Path,
+		Dir: n.isDir(), Type: n.Type.String(), Name: backend.Base(n.Path),
 	}
-	if l, ok := s.backends[n.Key].(backend.Localizer); ok {
+	b := s.backends[n.Key]
+	if b.Info().Labeled {
+		info.Label = n.Label
+	}
+	if nb, ok := b.(backend.Neighbor); ok {
+		if spec, ok := nb.Enter(n.Path); ok {
+			info.Enter = spec
+		}
+	}
+	if l, ok := b.(backend.Localizer); ok {
 		if p, ok := l.LocalPath(n.Path); ok {
 			info.LocalPath = p
 		}
@@ -734,14 +793,17 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	n := s.nodes[v.Root]
 	b := s.backends[v.Key]
 	bi := b.Info()
+	domain, key := splitKey(n.Key)
 	info := map[string]any{
 		"spec":    s.display(n.Key, n.Path),
-		"name":    s.display(n.Key, n.Path),
+		"domain":  domain,
+		"key":     key,
+		"path":    n.Path,
 		"backend": bi.Name,
 		// How many entries of the root are dot files not shown.
 		"hidden": v.hiddenIn[v.Root],
 		// The lines of a labeled view are edited only through an Editor.
-		"read_only": bi.ReadOnly || (v.Labeled && !v.Edited),
+		"read_only": !s.canWrite(v.Key) || (v.Labeled && !v.Edited),
 		"labeled":   v.Labeled,
 	}
 	if n.Path != "" {
@@ -751,7 +813,7 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	}
 	if nb, ok := b.(backend.Neighbor); ok {
 		if n.Path == "" {
-			if spec, name := nb.Parent(); spec != "" {
+			if spec, name, ok := nb.Parent(); ok {
 				info["parent"], info["parent_name"] = spec, name
 			}
 		}
@@ -797,7 +859,7 @@ func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 // fileReadOnly: the file of r cannot be written (the backend, or the
 // entry, is read-only).
 func fileReadOnly(ctx context.Context, r backend.Root) bool {
-	if r.B.Info().ReadOnly {
+	if _, ok := backend.Writable(r.B); !ok {
 		return true
 	}
 	e, err := r.B.Stat(ctx, r.Dir)
@@ -813,6 +875,7 @@ func (s *Session) Write(ctx context.Context, spec, text string) error {
 	if fileReadOnly(ctx, r) {
 		return fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
 	}
-	_, err = r.B.Put(ctx, r.Dir, strings.NewReader(text), backend.PutHint{Size: int64(len(text)), Overwrite: true})
+	w, _ := backend.Writable(r.B)
+	_, err = w.Put(ctx, r.Dir, strings.NewReader(text), backend.PutHint{Size: int64(len(text)), Overwrite: true})
 	return err
 }

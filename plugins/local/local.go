@@ -54,7 +54,7 @@ func localPath(path string) (string, error) {
 func (*FS) abs(p string) string { return "/" + p }
 
 func (*FS) Info() backend.Info {
-	return backend.Info{Name: "local", Local: true}
+	return backend.Info{Name: "local", Cheap: true}
 }
 
 func entry(name string, fi fs.FileInfo, full string) backend.Entry {
@@ -182,5 +182,7 @@ var (
 	_ backend.Copier    = shared
 	_ backend.Purger    = shared
 	_ backend.Linker    = shared
+	_ backend.Symlinker = shared
+	_ backend.Writer    = shared
 	_ backend.Localizer = shared
 )

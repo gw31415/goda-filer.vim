@@ -1,4 +1,6 @@
 -- goda-filer.vim: edit directories as buffers, on goda.vim.
+-- (:help goda-filer. The public functions are those of M without a
+-- leading "_"; the rest is internal and may change.)
 --
 -- A buffer shows a root (a directory of the local file system or of an
 -- rclone remote). Its lines are "/ID label", the ID hidden: edit them as
@@ -21,10 +23,27 @@ local paste = require('goda_filer.paste')
 
 local M = {}
 
-local function req(method, ...)
-  return vim.fn['goda_filer#internal#goda#request'](method, { ... })
+-- The plan being saved in the background ({id, bufs}), or nil. While it
+-- is, the Go side is busy with it: no other request is sent, and the filer
+-- buffers cannot be changed.
+local saving
+
+-- A request to the Go side. wait: with no time limit (it reads or writes a
+-- backend, which may be a slow remote); else g:goda#request_timeout.
+local function call(wait, method, args)
+  if saving and method ~= 'cancel' then
+    error('goda-filer: saving, wait for it or cancel it (require("goda_filer").cancel())', 0)
+  end
+  return vim.fn['goda_filer#internal#goda#request'](method, args, wait)
 end
-M._req = req
+
+local function req(method, ...)
+  return call(false, method, { ... })
+end
+
+local function req_wait(method, ...)
+  return call(true, method, { ... })
+end
 
 local function notify(msg, level)
   vim.notify('goda-filer: ' .. msg, level or vim.log.levels.INFO)
@@ -53,10 +72,11 @@ end
 -- save. Opening and closing a directory is not an edit: it changes the
 -- base, and leaves no undo step. The history is built again with the
 -- directory opened or closed in each state (history.lua).
-M.bufs = {}
+local bufs = {}
+M._bufs = bufs
 
 local function is_filer(buf)
-  return M.bufs[buf] ~= nil and vim.api.nvim_buf_is_valid(buf)
+  return bufs[buf] ~= nil and vim.api.nvim_buf_is_valid(buf)
 end
 
 -- A filer buffer with its text: one unloaded (:bdelete) has none, and is
@@ -81,7 +101,7 @@ end
 
 -- The base of buf, or nil and an error.
 local function current(buf)
-  local s = M.bufs[buf].base
+  local s = bufs[buf].base
   if not s then
     return nil, 'not loaded'
   end
@@ -91,7 +111,7 @@ end
 -- Whole labels of entries of buf set apart from their lines
 -- (M.set_label), not saved yet.
 local function has_labels(buf)
-  return next(M.bufs[buf].labels or {}) ~= nil
+  return next(bufs[buf].labels or {}) ~= nil
 end
 
 -- 'modified' of buf: its text is not its base, or a whole label was set.
@@ -100,7 +120,7 @@ local function update_modified(buf)
   if not live(buf) then
     return
   end
-  local s = M.bufs[buf].base
+  local s = bufs[buf].base
   if s then
     vim.bo[buf].modified = not same_text(buf, s.lines) or has_labels(buf)
   end
@@ -109,7 +129,7 @@ end
 -- Note the text of buf as it is now, so that the next change can be told
 -- apart (lines put in, see paste.lua), with its cursor line.
 local function settle(buf)
-  local st = M.bufs[buf]
+  local st = bufs[buf]
   if not (st and live(buf)) then
     return
   end
@@ -141,7 +161,7 @@ local function empty_of(exp, lines)
 end
 
 local function set_base(buf, exp, hidden, lines)
-  M.bufs[buf].base = { exp = exp, hidden = hidden, lines = lines, empty = empty_of(exp, lines) }
+  bufs[buf].base = { exp = exp, hidden = hidden, lines = lines, empty = empty_of(exp, lines) }
   settle(buf)
 end
 
@@ -153,7 +173,7 @@ end
 -- Lines just put into buf take the indent of where they land (paste.lua).
 -- Only a new change (not an undo or a redo) that only puts lines in.
 local function reindent_put(buf)
-  local st = M.bufs[buf]
+  local st = bufs[buf]
   if not (st and st.prev) or not vim.bo[buf].modifiable then
     return
   end
@@ -204,7 +224,7 @@ end
 -- The edits of the modified filer buffers, for the Go side.
 local function edits()
   local out = {}
-  for buf, st in pairs(M.bufs) do
+  for buf, st in pairs(bufs) do
     if live(buf) and st.base and (not same_text(buf, st.base.lines) or has_labels(buf)) then
       local labels = {}
       for id, text in pairs(st.labels or {}) do
@@ -233,7 +253,12 @@ local problems = {}
 -- there and put here is a move), so all of them are read again. The Go
 -- side is asked even when no buffer has edits once there were problems: it
 -- tells the language server that they are gone.
+local diag_ns = vim.api.nvim_create_namespace('goda_filer_diagnostics')
+
 local function recolor()
+  if saving then
+    return
+  end
   local es = edits()
   local ok, res = true, { states = {}, problems = {} }
   if #es > 0 or next(problems) then
@@ -243,11 +268,11 @@ local function recolor()
   for _, e in ipairs(es) do
     by[e.buf] = e.lines
   end
-  for _, st in pairs(M.bufs) do
+  for _, st in pairs(bufs) do
     st.states = nil
   end
   for _, r in ipairs(ok and res.states or {}) do
-    local st, lines = M.bufs[r.buf], by[r.buf]
+    local st, lines = bufs[r.buf], by[r.buf]
     if st and lines then
       st.states = {}
       for i, state in ipairs(r.states) do
@@ -258,7 +283,7 @@ local function recolor()
     end
   end
   local probs = {}
-  for buf, st in pairs(M.bufs) do
+  for buf, st in pairs(bufs) do
     if live(buf) then
       view.decorate(buf, st)
       probs[buf] = {}
@@ -276,6 +301,20 @@ local function recolor()
     end
   end
   problems = now
+  -- Without the language server (g:goda_filer_lsp false), the problems go
+  -- to vim.diagnostic directly.
+  if not config.get('lsp') then
+    for buf in pairs(probs) do
+      local ds = {}
+      for _, p in ipairs(probs[buf]) do
+        table.insert(ds, {
+          lnum = p.line, col = p.col, end_col = p.end_col, severity = p.severity,
+          code = p.code, message = p.message, source = 'goda-filer',
+        })
+      end
+      vim.diagnostic.set(diag_ns, buf, ds)
+    end
+  end
 end
 
 local recolor_pending = false
@@ -316,13 +355,17 @@ local function exp_kept(old, lines)
   return exp
 end
 
--- User GodaFilerRead, data {buf, spec}: buf read the disk (opened, read
--- again, saved). Which directories to open then is the user's: the Git
--- status all open, say (actions.expand_all in the buffer).
-local function read_event(buf)
-  local st = M.bufs[buf]
+-- User GodaFilerRead, data {buf, spec, reason}: buf read the disk, for
+-- reason: "open" (opened), "reload" (:edit, refresh), "hidden" (the dot
+-- files shown or hidden) or "save" (after a save). Which directories to
+-- open then is the user's: the Git status all open, say (run('expand_all',
+-- buf)).
+local function read_event(buf, reason)
+  local st = bufs[buf]
   if st then
-    vim.api.nvim_exec_autocmds('User', { pattern = 'GodaFilerRead', data = { buf = buf, spec = st.spec }, modeline = false })
+    vim.api.nvim_exec_autocmds('User', {
+      pattern = 'GodaFilerRead', data = { buf = buf, spec = st.spec, reason = reason }, modeline = false,
+    })
   end
 end
 
@@ -331,11 +374,14 @@ end
 local lsp_addr
 
 -- Attach buf to the language server of the filer (the client
--- "goda_filer", shared by every filer buffer): the problems that keep the
+-- "goda-filer", shared by every filer buffer): the problems that keep the
 -- edits from being saved are its diagnostics, and it completes and
 -- describes the labels. Set it up as any client (vim.diagnostic.config,
--- LspAttach).
+-- LspAttach, where client.name tells it). Not with g:goda_filer_lsp false.
 local function attach_lsp(buf)
+  if not config.get('lsp') then
+    return
+  end
   if lsp_addr == nil then
     local ok, addr = pcall(req, 'lsp')
     if not ok then
@@ -354,19 +400,19 @@ local function attach_lsp(buf)
   else
     cmd = vim.lsp.rpc.connect(lsp_addr.host, lsp_addr.port)
   end
-  vim.lsp.start({ name = 'goda_filer', cmd = cmd }, { bufnr = buf })
+  vim.lsp.start({ name = 'goda-filer', cmd = cmd }, { bufnr = buf })
 end
 
 -- Read the disk again for buf, with the directories of its state open
 -- (and the dot files flipped when flip_hidden). The edits are dropped, and
 -- so is the undo history: an undo does not go back past a read.
-local function reload(buf, flip_hidden)
-  local st = M.bufs[buf]
+local function reload(buf, reason, flip_hidden)
+  local st = bufs[buf]
   local state = state_of(st.base)
   if flip_hidden then
     state.hidden = not state.hidden
   end
-  local ok, page = pcall(req, 'render', buf, state)
+  local ok, page = pcall(req_wait, 'render', buf, state)
   if not ok then
     notify(errmsg(page), vim.log.levels.ERROR)
     return false
@@ -379,7 +425,7 @@ local function reload(buf, flip_hidden)
   set_base(buf, exp_kept(st.base.exp, page.lines), state.hidden, texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
-  read_event(buf)
+  read_event(buf, reason)
   return true
 end
 
@@ -390,7 +436,7 @@ local function refresh(buf)
     notify('save or undo the changes before reading the directory again', vim.log.levels.WARN)
     return false
   end
-  return reload(buf)
+  return reload(buf, 'reload')
 end
 
 -- Open the directories that the current undo state holds closed (set
@@ -410,6 +456,24 @@ local function buffer_options(buf)
   end
 end
 
+-- Save every filer buffer (set below).
+local save
+
+-- The name the buffer was written to (:write name), when it is not the
+-- buffer's own: a write of the text elsewhere, which the filer does not
+-- save. nil for the buffer's own name.
+local function written_elsewhere(buf)
+  local afile = vim.fn.expand('<afile>')
+  if afile == '' then
+    return nil
+  end
+  local name = vim.api.nvim_buf_get_name(buf)
+  if afile == name or vim.fn.fnamemodify(afile, ':p') == vim.fn.fnamemodify(name, ':p') then
+    return nil
+  end
+  return afile
+end
+
 local function setup_buffer(buf)
   buffer_options(buf)
   local group = vim.api.nvim_create_augroup('goda_filer_buf_' .. buf, { clear = true })
@@ -418,27 +482,33 @@ local function setup_buffer(buf)
     group = group, buffer = buf,
     callback = function()
       -- Read again after :bdelete: the text and its edits are gone.
-      if M.bufs[buf].unloaded then
-        M.bufs[buf].unloaded = nil
+      if bufs[buf].unloaded then
+        bufs[buf].unloaded = nil
         buffer_options(buf)
-        reload(buf)
+        reload(buf, 'reload')
         attach_lsp(buf)
         return recolor_later()
       end
       update_modified(buf)
       if vim.v.cmdbang == 1 or not vim.bo[buf].modified then
-        reload(buf)
+        reload(buf, 'reload')
         recolor_later()
       end
     end,
   })
   vim.api.nvim_create_autocmd('BufWriteCmd', {
     group = group, buffer = buf,
-    callback = function() M.save() end,
+    callback = function()
+      local other = written_elsewhere(buf)
+      if other then
+        error(('goda-filer: a filer buffer is saved with :write, not written to %s'):format(other), 0)
+      end
+      save()
+    end,
   })
   vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
     group = group, buffer = buf,
-    callback = function() view.decorate_later(buf, M.bufs[buf]) end,
+    callback = function() view.decorate_later(buf, bufs[buf]) end,
   })
   vim.api.nvim_create_autocmd({ 'TextChanged', 'InsertLeave' }, {
     group = group, buffer = buf,
@@ -458,7 +528,7 @@ local function setup_buffer(buf)
     callback = function()
       local c = vim.api.nvim_win_get_cursor(0)
       -- The cursor line before a change (as long as no line came or went).
-      local st = M.bufs[buf]
+      local st = bufs[buf]
       if st and st.prev and #st.prev == vim.api.nvim_buf_line_count(buf) then
         st.cur = c[1]
       end
@@ -478,8 +548,8 @@ local function setup_buffer(buf)
   vim.api.nvim_create_autocmd('BufUnload', {
     group = group, buffer = buf,
     callback = function()
-      if M.bufs[buf] then
-        M.bufs[buf].unloaded = true
+      if bufs[buf] then
+        bufs[buf].unloaded = true
       end
       vim.schedule(recolor)
     end,
@@ -487,8 +557,10 @@ local function setup_buffer(buf)
   vim.api.nvim_create_autocmd('BufWipeout', {
     group = group, buffer = buf,
     callback = function()
-      M.bufs[buf] = nil
-      pcall(req, 'close', buf)
+      bufs[buf] = nil
+      if not saving then
+        pcall(req, 'close', buf)
+      end
       vim.schedule(recolor)
     end,
   })
@@ -498,30 +570,24 @@ local function setup_buffer(buf)
   })
 end
 
--- Open spec in buf (a new buffer when nil), with no undo history. Returns
--- the buffer or nil.
-local function load(buf, spec)
-  local new = buf == nil
-  buf = buf or vim.api.nvim_create_buf(true, false)
+-- Open spec in buf, with no undo history. Returns the buffer or nil.
+local function load(buf, spec, reason)
   local st = { meta = {} }
-  M.bufs[buf] = st
-  local ok, page = pcall(req, 'open', buf, spec, { hidden = config.get('hidden'), expanded = {} })
+  bufs[buf] = st
+  local hidden = config.get('show_hidden')
+  local ok, page = pcall(req_wait, 'open', buf, spec, { hidden = hidden, expanded = {} })
   if not ok then
-    M.bufs[buf] = nil
-    if new then
-      vim.api.nvim_buf_delete(buf, { force = true })
-    end
+    bufs[buf] = nil
     notify(errmsg(page), vim.log.levels.ERROR)
     return nil
   end
   st.spec = spec
-  st.fresh = true
   st.root = page.root
   setup_buffer(buf)
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
   st.holds = {}
-  set_base(buf, exp_of(page.lines), config.get('hidden'), texts)
+  set_base(buf, exp_of(page.lines), hidden, texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
   -- A buffer already in a window (a session that gives a filer its name
@@ -530,47 +596,110 @@ local function load(buf, spec)
     view.window_options(win)
   end
   attach_lsp(buf)
-  read_event(buf)
+  read_event(buf, reason or 'open')
   return buf
 end
 
--- spec written the one way ("local:~/src" -> "local:/home/me/src"), or nil
--- after an error. A spec always names its backend ("backend:path").
-local function resolve(spec)
-  local ok, out = pcall(req, 'resolve', spec or '')
+-- The spec written the one way ("local:~/src" -> "local:/home/me/src"),
+-- and what it names: {spec, dir, local_path}. nil and an error when it
+-- cannot be opened. A spec always names its backend ("domain:path").
+function M.resolve(spec)
+  local ok, out = pcall(req_wait, 'resolve', spec or '')
   if not ok then
-    notify(errmsg(out), vim.log.levels.ERROR)
-    return nil
+    return nil, errmsg(out)
   end
   return out
 end
 
--- Which buffer shows a spec, and by what name, is not the plugin's: it asks
--- your config with the User event GodaFilerOpen, data {spec, dir, new,
--- reuse, local_path, name}, and that opens it in the current window (an
--- :edit of a name that a BufReadCmd of yours reads with opts.buf, say).
--- False when no config answers.
-local function route(data)
-  if #vim.api.nvim_get_autocmds({ event = 'User', pattern = 'GodaFilerOpen' }) == 0 then
-    notify('nothing opens ' .. data.spec .. ': no User GodaFilerOpen autocmd', vim.log.levels.WARN)
-    return false
+local function resolve(spec)
+  local r, err = M.resolve(spec)
+  if not r then
+    notify(err, vim.log.levels.ERROR)
   end
-  vim.api.nvim_exec_autocmds('User', { pattern = 'GodaFilerOpen', data = data, modeline = false })
-  return true
+  return r
+end
+
+-- The buffer named name exactly (bufnr() would take a part of a name), or
+-- nil.
+local function buf_named(name)
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(b) == name then
+      return b
+    end
+  end
+  return nil
+end
+
+-- The prefix of the names of the buffers that the filer reads itself
+-- (plugin/goda_filer.vim): goda-filer://{spec}.
+M._scheme = 'goda-filer://'
+
+-- The name of the buffer for target ({spec, dir, local_path, n}: the n-th
+-- buffer of spec, from 1): g:goda_filer_bufname when it gives one, else
+-- goda-filer://{spec} (" (n)" after it from the second), or the local path
+-- of a file that has one, as :edit would name it.
+local function bufname(target)
+  local f = config.raw('bufname')
+  if type(f) == 'function' then
+    local ok, name = pcall(f, vim.deepcopy(target))
+    if not ok then
+      notify('g:goda_filer_bufname: ' .. errmsg(name), vim.log.levels.ERROR)
+    elseif type(name) == 'string' and name ~= '' then
+      return name
+    end
+  end
+  if not target.dir and target.local_path then
+    return vim.fn.fnamemodify(target.local_path, ':~:.')
+  end
+  local name = M._scheme .. target.spec
+  if target.n > 1 then
+    name = ('%s (%d)'):format(name, target.n)
+  end
+  return name
+end
+
+-- A name for spec that no buffer has: the first of n = 1, 2, ... (only 1
+-- unless new).
+local function free_name(target, new)
+  local n = 1
+  while true do
+    target.n = n
+    local name = bufname(target)
+    if not new or not buf_named(name) or n > 99 then
+      return name
+    end
+    n = n + 1
+  end
+end
+
+-- The spec a name of the filer's own (goda-filer://{spec}, with or without
+-- " (n)") stands for, or nil.
+function M._spec_of_name(name)
+  if not vim.startswith(name, M._scheme) then
+    return nil
+  end
+  return (name:sub(#M._scheme + 1):gsub(' %(%d+%)$', ''))
+end
+
+-- Show buf in the current window, as :buffer does (the window's # and
+-- jumps stay as they would).
+local function show(buf)
+  if vim.api.nvim_get_current_buf() ~= buf then
+    vim.cmd.buffer(buf)
+  end
 end
 
 -- The filer buffer of the current window, when a move inside the filer
--- (<CR>, the parent) to spec may read spec in it in place of a new buffer
--- (reuse of GodaFilerOpen): it has no edits, no other window shows it, and
--- no buffer shows spec yet. A buffer with edits stays, so that a line cut
--- from it can be put in the next one. Opening a filer from outside (open())
--- never reuses one.
+-- (<CR>, the parent) to spec may read spec in it in place of a new buffer:
+-- it has no edits, no other window shows it, and no buffer shows spec yet.
+-- A buffer with edits stays, so that a line cut from it can be put in the
+-- next one. Opening a filer from outside (open()) never reuses one.
 local function reusable(spec)
   local buf = vim.api.nvim_get_current_buf()
-  if not live(buf) or M.bufs[buf].spec == spec or #vim.fn.win_findbuf(buf) ~= 1 then
+  if not live(buf) or bufs[buf].spec == spec or #vim.fn.win_findbuf(buf) ~= 1 then
     return nil
   end
-  for b, st in pairs(M.bufs) do
+  for b, st in pairs(bufs) do
     if st.spec == spec and is_filer(b) then
       return nil
     end
@@ -584,15 +713,12 @@ end
 
 -- opts.replace of open(): a buffer that only stands for a directory in the
 -- current window (the empty buffer that :edit dir, or a hijack of a
--- FileType or BufReadCmd, made). Opening a filer with :edit name from it
--- makes the stand-in the window's #, and wiping it then leaves no # at all:
--- the buffer the person was in before :edit dir is lost from <C-^>. So the
--- stand-in goes to your config as reuse (the filer is read in it: the
--- window keeps its buffer, # and jumps), and when your config shows another
--- buffer (spec is open already, or it ignores reuse) the stand-in is wiped
--- and the window gets back the # it had. Returns the stand-in and that #,
--- or nil when buf is not one: not the current buffer, a filer, edited, or
--- shown in another window too (then it stays, as the window's #).
+-- FileType or BufReadCmd, made). The filer is read in it, so that the
+-- window keeps its buffer, # and jumps; when spec is open in another
+-- buffer already, that one is shown and the stand-in is wiped, and the
+-- window gets back the # it had. Returns the stand-in and that #, or nil
+-- when buf is not one: not the current buffer, a filer, edited, or shown in
+-- another window too.
 local function standin(buf)
   if not buf or buf == 0 or buf ~= vim.api.nvim_get_current_buf() or is_filer(buf)
       or vim.bo[buf].modified or #vim.fn.win_findbuf(buf) ~= 1 then
@@ -601,9 +727,8 @@ local function standin(buf)
   return buf, vim.fn.bufnr('#')
 end
 
--- After the router: wipe the stand-in when no window shows it any more (a
--- buffer with edits stays), and give the current window back the # the
--- stand-in had in place of the stand-in itself.
+-- Wipe the stand-in when no window shows it any more, and give the current
+-- window back the # the stand-in had in place of the stand-in itself.
 local function drop_standin(stand, alt)
   if not vim.api.nvim_buf_is_valid(stand) or is_filer(stand) or #vim.fn.win_findbuf(stand) > 0
       or vim.bo[stand].modified then
@@ -616,73 +741,124 @@ local function drop_standin(stand, alt)
   end
 end
 
+-- Read spec in buf (a filer buffer with no edits, or a stand-in) and give
+-- it name, keeping the # of the window (:keepalt file). :file leaves a
+-- buffer of the old name, unread: it is wiped. Returns buf, or nil when
+-- spec cannot be read (buf then shows what it showed).
+local function read_in(buf, spec, name)
+  local was = bufs[buf] and bufs[buf].spec
+  local old = vim.api.nvim_buf_get_name(buf)
+  if was then
+    pcall(req, 'close', buf)
+    vim.bo[buf].modifiable = true
+  end
+  if not load(buf, spec) then
+    if was then
+      load(buf, was, 'reload')
+    end
+    return nil
+  end
+  if old ~= name then
+    vim.api.nvim_buf_call(buf, function() vim.cmd('keepalt file ' .. vim.fn.fnameescape(name)) end)
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if b ~= buf and vim.api.nvim_buf_get_name(b) == old and not vim.api.nvim_buf_is_loaded(b) then
+        vim.api.nvim_buf_delete(b, { force = true })
+      end
+    end
+  end
+  return buf
+end
+
 -- Open the directory spec ("local:/home/me", "rclone:drive:photos": the
 -- backends are the ones the configuration module registers) in the current
--- window, through your config (User GodaFilerOpen, above). opts: new (a new
--- buffer even when spec is open, told to your config); buf (load into this
--- buffer and leave the windows alone, for a BufReadCmd of your own: a filer
--- buffer of the same spec is left as it is, as it reads itself; one of
--- another spec, with no edits, reads spec in place of its own); replace
--- (the buffer of the current window that stands for spec, such as the
--- buffer of a directory that :edit made: see replace_with).
+-- window. opts: new (a new buffer even when spec is open); buf (load into
+-- this buffer and leave the windows alone, for a BufReadCmd of your own: a
+-- filer buffer of the same spec is left as it is, as it reads itself; one
+-- of another spec, with no edits, reads spec in place of its own);
+-- replace (the buffer of the current window that stands for spec, such as
+-- the buffer of a directory that :edit made: see standin). moving: a move
+-- inside the filer, which may read spec in the current buffer.
 -- Returns the filer buffer shown, or nil.
 local function open_dir(spec, opts, moving)
   opts = opts or {}
-  if opts.buf and is_filer(opts.buf) then
-    local st = M.bufs[opts.buf]
-    spec = resolve(spec)
-    if not spec or st.spec == spec or not live(opts.buf) then
-      return opts.buf
-    end
-    update_modified(opts.buf)
-    if vim.bo[opts.buf].modified then
-      notify('save or undo the changes before reading another directory in this buffer', vim.log.levels.WARN)
-      return nil
-    end
-    -- Read again what it showed when spec cannot be read.
-    local was = st.spec
-    pcall(req, 'close', opts.buf)
-    vim.bo[opts.buf].modifiable = true
-    local buf = load(opts.buf, spec)
-    if not buf then
-      if load(opts.buf, was) then
-        M.bufs[opts.buf].fresh = nil
-      end
-    end
-    return buf
+  local r = resolve(spec)
+  if not r then
+    return nil
   end
-  spec = resolve(spec)
-  if not spec then
+  spec = r.spec
+  if not r.dir then
+    notify(spec .. ' is not a directory', vim.log.levels.ERROR)
     return nil
   end
   if opts.buf then
-    return load(opts.buf, spec)
+    local buf = opts.buf
+    if is_filer(buf) then
+      if bufs[buf].spec == spec or not live(buf) then
+        return buf
+      end
+      update_modified(buf)
+      if vim.bo[buf].modified then
+        notify('save or undo the changes before reading another directory in this buffer', vim.log.levels.WARN)
+        return nil
+      end
+      pcall(req, 'close', buf)
+      vim.bo[buf].modifiable = true
+      local was = bufs[buf].spec
+      if load(buf, spec) then
+        return buf
+      end
+      load(buf, was, 'reload')
+      return nil
+    end
+    return load(buf, spec)
   end
-  local stand, alt = standin(opts.replace)
-  local reuse = stand or moving and not opts.new and reusable(spec) or nil
-  local routed = route({ spec = spec, dir = true, new = opts.new and true or false, reuse = reuse })
+  -- Shown already: show it again, read again unless it has edits.
+  if not opts.new then
+    for b, st in pairs(bufs) do
+      if st.spec == spec and is_filer(b) then
+        local stand, alt = standin(opts.replace)
+        show(b)
+        if stand then
+          drop_standin(stand, alt)
+        end
+        if live(b) then
+          update_modified(b)
+          if not vim.bo[b].modified then
+            reload(b, 'reload')
+          end
+        end
+        return b
+      end
+    end
+  end
+  local name = free_name({ spec = spec, dir = true }, opts.new)
+  local stand = standin(opts.replace)
+  local into = stand or moving and not opts.new and reusable(spec) or nil
+  if into and not buf_named(name) then
+    local buf = read_in(into, spec, name)
+    if buf then
+      if moving then
+        vim.api.nvim_win_set_cursor(0, { 1, 0 })
+      end
+      return buf
+    end
+    return nil
+  end
+  local buf = buf_named(name)
+  if not buf then
+    buf = vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_buf_set_name(buf, name)
+  end
+  if not load(buf, spec) then
+    if vim.api.nvim_buf_get_name(buf) == name and #vim.fn.win_findbuf(buf) == 0 then
+      vim.api.nvim_buf_delete(buf, { force = true })
+    end
+    return nil
+  end
+  local alt = stand and vim.fn.bufnr('#')
+  show(buf)
   if stand then
     drop_standin(stand, alt)
-  end
-  if not routed then
-    return nil
-  end
-  local buf = vim.api.nvim_get_current_buf()
-  local st = M.bufs[buf]
-  if not (is_filer(buf) and st.spec == spec) then
-    return nil
-  end
-  -- Shown again (not read just now): read the disk, unless it has edits.
-  if st.fresh then
-    st.fresh = nil
-    if buf == reuse then
-      vim.api.nvim_win_set_cursor(0, { 1, 0 })
-    end
-  elseif live(buf) then
-    update_modified(buf)
-    if not vim.bo[buf].modified then
-      reload(buf)
-    end
   end
   return buf
 end
@@ -720,7 +896,7 @@ local function is_open(buf, lnum, p)
   if next_is_child(buf, lnum, p.indent) then
     return true
   end
-  local s = M.bufs[buf] and M.bufs[buf].base
+  local s = bufs[buf] and bufs[buf].base
   return p.id ~= nil and s ~= nil and s.empty[p.id] == true
 end
 
@@ -799,7 +975,7 @@ end
 -- Open the directory of line lnum (p) of buf: every directory in it too,
 -- deep.
 local function expand(buf, lnum, p, deep)
-  local st = M.bufs[buf]
+  local st = bufs[buf]
   local s, err = current(buf)
   if not s then
     return notify(err, vim.log.levels.ERROR)
@@ -875,7 +1051,7 @@ end
 -- to the first line that the opening brings and the base does not have.
 local reopening = false
 reopen = function(buf)
-  local st = M.bufs[buf]
+  local st = bufs[buf]
   if reopening or not (st and st.holds and next(st.holds)) or vim.api.nvim_get_current_buf() ~= buf then
     return
   end
@@ -1022,18 +1198,18 @@ local function close(buf, s, dirs, all)
       row = row + 1
     end
   end
-  local st = M.bufs[buf]
+  local st = bufs[buf]
   st.holds = history.rebuild(buf, shut, st.holds)
   if vim.api.nvim_get_current_buf() == buf then
     vim.api.nvim_win_set_cursor(0, { math.max(1, row), drop[cur[1]] and 0 or cur[2] })
   end
   set_base(buf, exp, s.hidden, base)
   update_modified(buf)
-  view.decorate(buf, M.bufs[buf])
+  view.decorate(buf, bufs[buf])
   return #text
 end
 
-local function collapse(buf, lnum, p)
+local function collapse(buf, lnum, p, all)
   local s, err = current(buf)
   if not s then
     return notify(err, vim.log.levels.ERROR)
@@ -1042,7 +1218,31 @@ local function collapse(buf, lnum, p)
   if not last then
     return warn('the lines in ' .. p.name .. '/ were edited: save or undo them first')
   end
-  close(buf, s, { [lnum] = { p = p, last = last, bi = bi } })
+  close(buf, s, { [lnum] = { p = p, last = last, bi = bi } }, all)
+end
+
+-- Open the file spec of a backend: as :edit of its local path when it has
+-- one, else in a buffer of its own that the filer reads and writes.
+local function open_file_buffer(spec, local_path)
+  local target = { spec = spec, dir = false, local_path = local_path, n = 1 }
+  local name = bufname(target)
+  if local_path and not vim.startswith(name, M._scheme) then
+    vim.cmd.edit(vim.fn.fnameescape(name))
+    return vim.api.nvim_get_current_buf()
+  end
+  local buf = buf_named(name)
+  if not buf then
+    buf = vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_buf_set_name(buf, name)
+  end
+  if not M.open_file(spec, { buf = buf }) then
+    if #vim.fn.win_findbuf(buf) == 0 and not vim.api.nvim_buf_is_loaded(buf) then
+      pcall(vim.api.nvim_buf_delete, buf, { force = true })
+    end
+    return nil
+  end
+  show(buf)
+  return buf
 end
 
 local function open_entry(e)
@@ -1054,7 +1254,7 @@ local function open_entry(e)
   if e.dir then
     return move(e.spec)
   end
-  route({ spec = e.spec, dir = false, new = false, local_path = e.local_path, name = e.name })
+  return open_file_buffer(e.spec, e.local_path)
 end
 
 local function entry(id)
@@ -1066,45 +1266,110 @@ local function entry(id)
   return e
 end
 
+-- buf, or the current buffer for nil and 0.
+local function bufnr(buf)
+  return (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
+end
+
+-- The cursor line of buf: that of the current window when it shows buf (the
+-- same buffer can be in more windows, such as a float), else of a window
+-- with it.
+local function cursor_line(buf)
+  local win = vim.api.nvim_win_get_buf(0) == buf and 0 or vim.fn.bufwinid(buf)
+  return vim.api.nvim_win_get_cursor(win ~= -1 and win or 0)[1]
+end
+
 -- The entry of line lnum of buf (the cursor line of the current window by
--- default), for a plugin: {spec, name, dir, local_path, ...}, or nil for a
--- line that is not an entry (a new line, not saved yet).
+-- default): {id, spec, domain, key, path, name, dir, type, local_path,
+-- label, enter, lnum}, or nil for a line that is not an entry (a new line,
+-- not saved yet) or a buffer that is not a filer buffer.
 function M.entry(buf, lnum)
-  buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
-  if not is_filer(buf) then
+  buf = bufnr(buf)
+  if not is_filer(buf) or saving then
     return nil
   end
-  if lnum == nil then
-    -- The cursor of the current window when it shows buf (the same buffer
-    -- can be in more windows, such as a float), else of a window with it.
-    local win = vim.api.nvim_win_get_buf(0) == buf and 0 or vim.fn.bufwinid(buf)
-    lnum = vim.api.nvim_win_get_cursor(win ~= -1 and win or 0)[1]
-  end
+  lnum = lnum or cursor_line(buf)
   local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1] or ''
   local p = view.parse(line)
   if not p.id then
     return nil
   end
   local ok, e = pcall(req, 'entry', p.id)
-  return ok and e or nil
+  if not ok then
+    return nil
+  end
+  e.lnum = lnum
+  return e
 end
 
--- The spec of the root that buf shows (the current buffer by default), or
--- nil when buf is not a filer buffer.
-function M.root(buf)
-  buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
-  local st = is_filer(buf) and M.bufs[buf]
-  return st and st.root and st.root.spec or nil
+-- The entries of the lines of buf (the current buffer by default), in the
+-- order of the lines, as entry() gives them: one request for all. A line
+-- that is not an entry is left out.
+function M.entries(buf)
+  buf = bufnr(buf)
+  if not is_filer(buf) or saving then
+    return {}
+  end
+  local lnums, ids = {}, {}
+  for i, l in ipairs(lines_of(buf)) do
+    local id = view.parse(l).id
+    if id then
+      table.insert(ids, id)
+      lnums[#ids] = i
+    end
+  end
+  local ok, es = pcall(req, 'entries', ids)
+  if not ok then
+    return {}
+  end
+  local by = {}
+  for _, e in ipairs(es) do
+    by[e.id] = e
+  end
+  local out = {}
+  for k, id in ipairs(ids) do
+    local e = by[id]
+    if e then
+      e = vim.deepcopy(e)
+      e.lnum = lnums[k]
+      table.insert(out, e)
+    end
+  end
+  return out
 end
 
-M.actions = {}
+-- What the filer buffer buf (the current buffer by default) shows: {spec,
+-- domain, key, path, backend, read_only, labeled, parent, parent_name,
+-- local_path, hidden}, as it was last read; nil when buf is not a filer
+-- buffer. spec is "domain:" .. key .. path.
+function M.info(buf)
+  buf = bufnr(buf)
+  local st = is_filer(buf) and bufs[buf]
+  return st and st.root and vim.deepcopy(st.root) or nil
+end
 
-function M.actions.select()
+local actions = {}
+
+-- Open the entry of the cursor line: go into a directory (as netrw's <CR>,
+-- in the same buffer when it has no edits), open a file.
+function actions.open()
+  local _, _, p = cursor_entry()
+  if not p.id then
+    return
+  end
+  local e = entry(p.id)
+  if e then
+    open_entry(e)
+  end
+end
+
+-- Open or close the directory of the cursor line in place; open a file.
+function actions.toggle_or_open()
   local buf, lnum, p = cursor_entry()
   if not p.id then
     return
   end
-  local st = M.bufs[buf]
+  local st = bufs[buf]
   local meta = st.meta[p.id]
   if meta and (meta.type == 'dir' or meta.linkdir) then
     if is_open(buf, lnum, p) then
@@ -1120,11 +1385,11 @@ function M.actions.select()
   end
 end
 
-function M.actions.toggle()
+function actions.toggle()
   local buf, lnum, p = cursor_entry()
-  local meta = p.id and M.bufs[buf].meta[p.id]
+  local meta = p.id and bufs[buf].meta[p.id]
   if not (meta and (meta.type == 'dir' or meta.linkdir)) then
-    return M.actions.collapse()
+    return actions.collapse()
   end
   if is_open(buf, lnum, p) then
     collapse(buf, lnum, p)
@@ -1139,10 +1404,10 @@ end
 -- when it is empty. -1 (keep the indent, 'autoindent') for any other line:
 -- a line opened above another (O) goes beside it. Which one it was is told
 -- by the cursor line before the change (st.cur), as for a put.
-function M.indent(lnum)
+function M._indent(lnum)
   lnum = lnum or vim.v.lnum
   local buf = vim.api.nvim_get_current_buf()
-  local st = M.bufs[buf]
+  local st = bufs[buf]
   if not (st and st.base) or lnum < 2 or st.cur ~= lnum - 1 then
     return -1
   end
@@ -1160,9 +1425,9 @@ function M.indent(lnum)
 end
 
 -- Open the directory of the cursor line (nothing when it is open).
-function M.actions.expand()
+function actions.expand()
   local buf, lnum, p = cursor_entry()
-  local meta = p.id and M.bufs[buf].meta[p.id]
+  local meta = p.id and bufs[buf].meta[p.id]
   if meta and (meta.type == 'dir' or meta.linkdir) and not is_open(buf, lnum, p) then
     expand(buf, lnum, p)
   end
@@ -1170,9 +1435,9 @@ end
 
 -- Open the directory of the cursor line and every directory in it (as zO
 -- opens the folds under the cursor).
-function M.actions.expand_recursive()
+function actions.expand_recursive()
   local buf, lnum, p = cursor_entry()
-  local meta = p.id and M.bufs[buf].meta[p.id]
+  local meta = p.id and bufs[buf].meta[p.id]
   if not (meta and (meta.type == 'dir' or meta.linkdir)) then
     return
   end
@@ -1182,7 +1447,7 @@ function M.actions.expand_recursive()
     local last = subtree(text, lnum, p.indent)
     for i = last, lnum + 1, -1 do
       local q = view.parse(text[i])
-      local m = q.id and M.bufs[buf].meta[q.id]
+      local m = q.id and bufs[buf].meta[q.id]
       if m and (m.type == 'dir' or m.linkdir) and not is_open(buf, i, q) then
         expand(buf, i, q, true)
       end
@@ -1193,13 +1458,13 @@ function M.actions.expand_recursive()
 end
 
 -- Open every directory of the buffer (as zR opens every fold).
-function M.actions.expand_all()
+function actions.expand_all()
   local buf = vim.api.nvim_get_current_buf()
   local text = lines_of(buf)
   local cursor = vim.api.nvim_win_get_cursor(0)
   for i = #text, 1, -1 do
     local q = view.parse(text[i])
-    local m = q.id and M.bufs[buf].meta[q.id]
+    local m = q.id and bufs[buf].meta[q.id]
     if m and (m.type == 'dir' or m.linkdir) and not is_open(buf, i, q) then
       expand(buf, i, q, true)
     end
@@ -1207,24 +1472,33 @@ function M.actions.expand_all()
   vim.api.nvim_win_set_cursor(0, { math.min(cursor[1], vim.api.nvim_buf_line_count(buf)), cursor[2] })
 end
 
--- Close the directory of the cursor line, or the one it is in.
-function M.actions.collapse()
+-- Close the directory of the cursor line, or the one it is in (all: every
+-- directory in it too, as zC closes the folds under the cursor).
+local function collapse_here(all)
   local buf, lnum, p = cursor_entry()
   if p.id and is_open(buf, lnum, p) then
-    return collapse(buf, lnum, p)
+    return collapse(buf, lnum, p, all)
   end
   for l = lnum - 1, 1, -1 do
     local q = view.parse(vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1])
     if q.indent < p.indent and q.id then
       vim.api.nvim_win_set_cursor(0, { l, 0 })
-      return collapse(buf, l, q)
+      return collapse(buf, l, q, all)
     end
   end
 end
 
+function actions.collapse()
+  collapse_here(false)
+end
+
+function actions.collapse_recursive()
+  collapse_here(true)
+end
+
 -- Close every directory whose lines were not edited, and say how many were
 -- left open.
-function M.actions.collapse_all()
+function actions.collapse_all()
   local buf = vim.api.nvim_get_current_buf()
   local s, err = current(buf)
   if not s then
@@ -1255,21 +1529,21 @@ function M.actions.collapse_all()
   end
 end
 
-function M.actions.parent()
+function actions.parent()
   local buf = vim.api.nvim_get_current_buf()
-  local st = M.bufs[buf]
+  local st = bufs[buf]
   if not st.root.parent then
     return
   end
   local name = st.root.parent_name
   local nb = move(st.root.parent)
   if nb and name then
-    view.cursor_to_name(nb, name, M.bufs[nb] and M.bufs[nb].meta)
+    view.cursor_to_name(nb, name, bufs[nb] and bufs[nb].meta)
   end
 end
 
--- Make the directory of the cursor line the root.
-function M.actions.enter()
+-- Make the directory of the cursor line the root (a file: nothing).
+function actions.enter()
   local _, _, p = cursor_entry()
   if not p.id then
     return
@@ -1282,115 +1556,247 @@ function M.actions.enter()
   end
 end
 
-function M.actions.toggle_hidden()
+function actions.toggle_hidden()
   local buf = vim.api.nvim_get_current_buf()
   update_modified(buf)
   if vim.bo[buf].modified then
     return warn('save or undo the changes before showing or hiding dot files')
   end
-  reload(buf, true)
+  reload(buf, 'hidden', true)
 end
 
-function M.actions.system_open()
-  local _, _, p = cursor_entry()
+-- Open the entry of the cursor line (the root on a line with none) with
+-- the application of the OS (vim.ui.open), when it has a local path.
+function actions.system_open()
+  local buf, _, p = cursor_entry()
   local e = p.id and entry(p.id)
-  if e and e.local_path then
-    vim.ui.open(e.local_path)
+  local path = e and e.local_path or (not p.id and bufs[buf].root.local_path)
+  if not path then
+    return warn((e and e.spec or bufs[buf].root.spec) .. ' has no local path to open (see :help goda-filer-mount)')
   end
+  vim.ui.open(path)
 end
 
-function M.actions.refresh()
+function actions.refresh()
   refresh(vim.api.nvim_get_current_buf())
 end
+
+-- The names of the actions, for run().
+M._action_names = vim.tbl_keys(actions)
+table.sort(M._action_names)
 
 -- After a save (done or not), every filer buffer reads the disk again,
 -- with no undo history: a save cannot be undone.
 local function after_save()
-  for buf in pairs(M.bufs) do
+  for buf in pairs(bufs) do
     if live(buf) then
-      reload(buf)
+      reload(buf, 'save')
     end
   end
   recolor()
 end
 
--- The last keys typed, to tell a :write that quits (:wq, :x, ZZ) from one
--- that does not, like oil.nvim: the save is confirmed after the command,
--- so Vim refuses to quit, and the quit is done once the save is.
-local keys = ''
-vim.on_key(function(key)
-  keys = (keys .. key):sub(-8)
-end, vim.api.nvim_create_namespace('goda_filer_keys'))
-
-local function quit_after()
-  for _, k in ipairs({ ':wq\r', ':x\r', ':xit\r', ':exit\r', 'ZZ' }) do
-    if vim.endswith(keys, k) then
-      return 'quit'
+-- A :write that quits (:wq, :x, :exit, :wqall, :xall, :w | q, ZZ): the save
+-- is confirmed (or done in the background) after the command, so Vim
+-- refuses to quit, and the quit is done once the save is. What the command
+-- was is read when the command line is left (CmdlineLeave, parsed as Vim
+-- parses it), and from ZZ typed; quitting holds it until the command is
+-- over. (A :wq run from a mapping or a script is not seen: it saves, and
+-- the window stays.)
+local quitting
+local quit_cmds = { wq = 'quit', xit = 'quit', exit = 'quit', wqall = 'qall', xall = 'qall',
+  quit = 'quit', close = 'quit', qall = 'qall', quitall = 'qall' }
+local function note_quit(what)
+  quitting = what
+  vim.schedule(function() quitting = nil end)
+end
+local quit_group = vim.api.nvim_create_augroup('goda_filer_quit', { clear = true })
+vim.api.nvim_create_autocmd('CmdlineLeave', {
+  group = quit_group, pattern = ':',
+  callback = function()
+    if vim.v.event.abort then
+      return
+    end
+    local line = vim.fn.getcmdline()
+    local ok, cmd = pcall(vim.api.nvim_parse_cmd, line, {})
+    if not ok then
+      return
+    end
+    local what = cmd.cmd ~= 'quit' and cmd.cmd ~= 'close' and cmd.cmd ~= 'qall' and cmd.cmd ~= 'quitall'
+      and quit_cmds[cmd.cmd]
+    -- :w | q, :update | q
+    if not what and (cmd.cmd == 'write' or cmd.cmd == 'update' or cmd.cmd == 'wall') and cmd.nextcmd ~= '' then
+      local ok2, next = pcall(vim.api.nvim_parse_cmd, cmd.nextcmd, {})
+      what = ok2 and quit_cmds[next.cmd] or nil
+    end
+    if what then
+      note_quit(what)
+    end
+  end,
+})
+local zz = ''
+vim.on_key(function(_, typed)
+  if typed and typed ~= '' and vim.api.nvim_get_mode().mode == 'n' then
+    zz = (zz .. typed):sub(-2)
+    if zz == 'ZZ' then
+      note_quit('quit')
     end
   end
-  for _, k in ipairs({ ':wqa\r', ':wqall\r', ':xa\r', ':xall\r' }) do
-    if vim.endswith(keys, k) then
-      return 'qall'
+end, vim.api.nvim_create_namespace('goda_filer_zz'))
+
+-- The whole of a plan being saved: {id, win, quit}.
+local function finish_save(res, err)
+  local s = saving
+  saving = nil
+  vim.api.nvim_echo({ { '' } }, false, {})
+  after_save()
+  if err and err ~= '' then
+    notify(err, vim.log.levels.ERROR)
+  end
+  local ops = res and res.ops or {}
+  M._rename_buffers(ops)
+  vim.api.nvim_exec_autocmds('User', {
+    pattern = 'GodaFilerSaved',
+    data = { ok = res ~= nil and res.ok or false, ops = ops, left = res and res.left or {} },
+    modeline = false,
+  })
+  if not res or err and err ~= '' then
+    return
+  end
+  if not res.ok then
+    return confirm.report(res)
+  end
+  if s and s.quit and vim.api.nvim_get_current_win() == s.win then
+    pcall(vim.cmd, s.quit)
+  end
+end
+
+-- The Go side, as a plan is applied (goda_filer#internal#goda#progress).
+function M._progress(id, done, total, op)
+  if saving and saving.id == id then
+    vim.api.nvim_echo({ { ('goda-filer: saving %d/%d %s'):format(done, total, op.dst or op.src or '') } }, false, {})
+  end
+end
+
+-- The Go side, when a plan is applied (goda_filer#internal#goda#applied).
+function M._applied(id, res, err)
+  if not saving or saving.id ~= id then
+    return
+  end
+  finish_save(res ~= vim.NIL and res or nil, err)
+end
+
+-- Rename the buffers of the local files that a save moved (ops of
+-- GodaFilerSaved), as the files are now named. An unchanged buffer reads
+-- the file again there; one with changes gets the new name only, and
+-- :write! saves them there (Vim's E13: the file exists).
+function M._rename_buffers(ops)
+  for _, op in ipairs(ops or {}) do
+    if op.kind == 'move' and op.status == 'done' and op.src_local and op.dst_local then
+      local from = vim.fs.normalize(op.src_local)
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        local name = vim.api.nvim_buf_get_name(b)
+        if vim.bo[b].buftype == '' and name ~= '' then
+          name = vim.fs.normalize(name)
+          local rel = name == from and '' or (vim.startswith(name, from .. '/') and name:sub(#from + 1))
+          if rel then
+            vim.api.nvim_buf_set_name(b, op.dst_local .. rel)
+            vim.api.nvim_buf_call(b, function()
+              if not vim.bo[b].modified then
+                vim.cmd('silent! keepalt keepjumps edit!')
+              else
+                notify(('%s moved to %s with changes: :write! saves them there'):format(op.src_local .. rel, op.dst_local .. rel),
+                  vim.log.levels.WARN)
+              end
+            end)
+          end
+        end
+      end
+    end
+  end
+end
+
+-- Whether to ask before saving plan (g:goda_filer_confirm). A change that
+-- cannot be undone, or that its backend warns about, is always asked.
+local function ask_first(plan)
+  for _, op in ipairs(plan.ops) do
+    if op.kind == 'warning' or op.kind == 'edit' and not op.undoable then
+      return true
+    end
+  end
+  local c = config.raw('confirm')
+  if type(c) == 'function' then
+    local ok, yes = pcall(c, vim.deepcopy(plan))
+    if not ok then
+      notify('g:goda_filer_confirm: ' .. errmsg(yes), vim.log.levels.ERROR)
+      return true
+    end
+    return yes and true or false
+  end
+  return c ~= false and c ~= 0
+end
+
+-- Apply plan in the background: the filer buffers cannot be changed until
+-- it is done (finish_save), and :write in one says so.
+local function apply(plan, quit, win)
+  local ok, err = pcall(req, 'apply', plan.id)
+  if not ok then
+    notify(errmsg(err), vim.log.levels.ERROR)
+    return after_save()
+  end
+  saving = { id = plan.id, quit = quit, win = win, bufs = plan.bufs }
+  for buf in pairs(bufs) do
+    if live(buf) then
+      vim.bo[buf].modifiable = false
     end
   end
 end
 
 -- Save the edits of every filer buffer together (:write, :update, ZZ in
 -- any of them).
-function M.save()
+save = function()
+  if saving then
+    error('goda-filer: a save is being done: wait for it, or cancel it (require("goda_filer").cancel())', 0)
+  end
   local es = edits()
-  for _, b in ipairs(vim.tbl_keys(M.bufs)) do
+  for _, b in ipairs(vim.tbl_keys(bufs)) do
     update_modified(b)
   end
   if #es == 0 then
     return
   end
-  local quit, win = quit_after(), vim.api.nvim_get_current_win()
-  local function done()
-    if quit and vim.api.nvim_get_current_win() == win then
-      pcall(vim.cmd, quit)
-    end
-  end
-  local ok, plan = pcall(req, 'plan', es)
+  local quit, win = quitting, vim.api.nvim_get_current_win()
+  local ok, plan = pcall(req_wait, 'plan', es)
   if not ok then
-    notify(errmsg(plan), vim.log.levels.ERROR)
-    return
+    error('goda-filer: ' .. errmsg(plan), 0)
   end
   if plan.problems then
     -- Not saved: shown on their lines (the Go side keeps what only a plan
     -- finds while the buffer is as it is).
     recolor()
-    notify('not saved: ' .. plan.message, vim.log.levels.ERROR)
-    return
+    error('goda-filer: not saved: ' .. plan.message, 0)
   end
   if #plan.ops == 0 then
     pcall(req, 'discard', plan.id)
     after_save()
-    return vim.schedule(done)
-  end
-  local function apply()
-    local ok2, res = pcall(req, 'apply', plan.id)
-    after_save()
-    if not ok2 then
-      notify(errmsg(res), vim.log.levels.ERROR)
-      return
+    if quit then
+      vim.schedule(function()
+        if vim.api.nvim_get_current_win() == win then
+          pcall(vim.cmd, quit)
+        end
+      end)
     end
-    if not res.ok then
-      return confirm.report(res)
-    end
-    -- After the write command, which refuses to quit (the buffer was
-    -- modified when it ended).
-    vim.schedule(done)
+    return
   end
-  if config.get('auto_confirm_simple') and plan.simple then
-    return apply()
+  if not ask_first(plan) then
+    return apply(plan, quit, win)
   end
   -- After the write command: a window entered inside BufWriteCmd does not
   -- keep the focus, and the keys would go to the filer.
   vim.schedule(function()
     confirm.ask(plan, function(yes)
       if yes then
-        apply()
+        apply(plan, quit, win)
       else
         pcall(req, 'discard', plan.id)
       end
@@ -1398,28 +1804,63 @@ function M.save()
   end)
 end
 
--- Files of a backend without a local path, in buffers named
--- goda-filer-file://spec: buf -> spec.
-M.files = {}
+-- Stop the save being done, before its next change (what is done stays
+-- done). false when there is none.
+function M.cancel()
+  if not saving then
+    return false
+  end
+  pcall(req, 'cancel', saving.id)
+  return true
+end
+
+-- Whether a save is being done in the background.
+function M.saving()
+  return saving ~= nil
+end
+
+-- Files of a backend without a local path, in buffers of their own: buf ->
+-- spec.
+local files = {}
+M._files = files
+
+-- Split text into lines, and the 'fileformat' and 'endofline' of it.
+local function split_text(text)
+  local ff = 'unix'
+  if text:find('\r\n', 1, true) and not text:gsub('\r\n', ''):find('\n', 1, true) then
+    ff = 'dos'
+    text = text:gsub('\r\n', '\n')
+  end
+  local lines = vim.split(text, '\n', { plain = true })
+  local eol = lines[#lines] == ''
+  if eol then
+    table.remove(lines)
+  end
+  return lines, ff, eol
+end
 
 local function read_file(buf)
-  local spec = M.files[buf]
-  local ok, file = pcall(req, 'read', spec)
+  local spec = files[buf]
+  vim.bo[buf].modifiable = true
+  local ok, file = pcall(req_wait, 'read', spec)
   if not ok then
     notify(errmsg(file), vim.log.levels.ERROR)
     return false
   end
-  local lines = vim.split(file.text, '\n', { plain = true })
-  if lines[#lines] == '' then
-    table.remove(lines)
-    vim.bo[buf].eol = true
-  else
-    vim.bo[buf].eol = false
-  end
+  local name = vim.api.nvim_buf_get_name(buf)
+  vim.api.nvim_buf_call(buf, function()
+    vim.cmd('silent doautocmd <nomodeline> BufReadPre ' .. vim.fn.fnameescape(name))
+  end)
+  local lines, ff, eol = split_text(file.text)
   vim.bo[buf].buftype = 'acwrite'
   vim.bo[buf].swapfile = false
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].readonly = false
+  -- What was read is no change: out of the undo history.
+  view.unrecorded(buf, function()
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  end)
+  vim.bo[buf].fileformat = ff
+  vim.bo[buf].eol = eol
   vim.bo[buf].modified = false
   -- A file of a backend that cannot be changed reads as read-only.
   vim.bo[buf].readonly = file.read_only
@@ -1430,42 +1871,64 @@ local function read_file(buf)
   if ft then
     vim.bo[buf].filetype = ft
   end
+  vim.api.nvim_buf_call(buf, function()
+    vim.cmd('doautocmd BufReadPost ' .. vim.fn.fnameescape(name))
+  end)
   return true
 end
 
 local function write_file(buf)
-  local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+  local name = vim.api.nvim_buf_get_name(buf)
+  vim.api.nvim_buf_call(buf, function()
+    vim.cmd('silent doautocmd <nomodeline> BufWritePre ' .. vim.fn.fnameescape(name))
+  end)
+  local nl = vim.bo[buf].fileformat == 'dos' and '\r\n' or '\n'
+  local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), nl)
   if vim.bo[buf].eol then
-    text = text .. '\n'
+    text = text .. nl
   end
-  local ok, err = pcall(req, 'write', M.files[buf], text)
+  local ok, err = pcall(req_wait, 'write', files[buf], text)
   if not ok then
-    notify(errmsg(err), vim.log.levels.ERROR)
-    return
+    error('goda-filer: ' .. errmsg(err), 0)
   end
   vim.bo[buf].modified = false
+  vim.api.nvim_buf_call(buf, function()
+    vim.cmd('silent doautocmd <nomodeline> BufWritePost ' .. vim.fn.fnameescape(name))
+  end)
 end
 
--- Open the file spec ("rclone:drive:notes.txt") of a backend without a
--- local path. With opts.buf, read it into that buffer (for a BufReadCmd of
--- your own: a buffer that already holds a file is left as it is, as it
--- reads itself), which :edit reads again and :write writes back. Without,
--- your config opens it, as for a directory (User GodaFilerOpen). Returns
--- the buffer, or nil.
+-- Read the file spec ("rclone:drive:notes.txt") of a backend without a
+-- local path. With opts.buf, into that buffer (for a BufReadCmd of your
+-- own: a buffer that already holds a file is left as it is, as it reads
+-- itself), which :edit reads again and :write writes back; without, in a
+-- buffer of its own in the current window (goda-filer://{spec}, or the
+-- name g:goda_filer_bufname gives). Returns the buffer, or nil.
 function M.open_file(spec, opts)
   opts = opts or {}
   local buf = opts.buf
-  if buf and M.files[buf] then
+  if buf and files[buf] then
     return buf
   end
-  if not buf then
-    route({ spec = spec, dir = false, new = false })
-    buf = vim.api.nvim_get_current_buf()
-    return M.files[buf] == spec and buf or nil
+  local r = resolve(spec)
+  if not r then
+    return nil
   end
-  M.files[buf] = spec
+  if r.dir then
+    notify(r.spec .. ' is a directory: open() it', vim.log.levels.ERROR)
+    return nil
+  end
+  if not buf then
+    for b, s in pairs(files) do
+      if s == r.spec and vim.api.nvim_buf_is_valid(b) then
+        show(b)
+        return b
+      end
+    end
+    return open_file_buffer(r.spec, r.local_path)
+  end
+  files[buf] = r.spec
   if not read_file(buf) then
-    M.files[buf] = nil
+    files[buf] = nil
     return nil
   end
   local group = vim.api.nvim_create_augroup('goda_filer_file_' .. buf, { clear = true })
@@ -1475,13 +1938,59 @@ function M.open_file(spec, opts)
   })
   vim.api.nvim_create_autocmd('BufWriteCmd', {
     group = group, buffer = buf,
-    callback = function() write_file(buf) end,
+    callback = function()
+      local other = written_elsewhere(buf)
+      if not other then
+        return write_file(buf)
+      end
+      -- :write name: the text to that file, as Vim writes it.
+      local nl = vim.bo[buf].fileformat == 'dos' and '\r' or ''
+      local out = {}
+      for _, l in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+        table.insert(out, l .. nl)
+      end
+      if vim.fn.writefile(out, other, vim.bo[buf].eol and '' or 'b') ~= 0 then
+        error('goda-filer: cannot write ' .. other, 0)
+      end
+    end,
   })
   vim.api.nvim_create_autocmd('BufWipeout', {
     group = group, buffer = buf,
-    callback = function() M.files[buf] = nil end,
+    callback = function() files[buf] = nil end,
   })
   return buf
+end
+
+-- Read the buffer buf named goda-filer://{spec} (BufReadCmd of
+-- plugin/goda_filer.vim, and a session restored): the directory or the
+-- file spec names. false when buf has another name.
+function M._read(buf)
+  local spec = M._spec_of_name(vim.api.nvim_buf_get_name(buf))
+  if not spec then
+    return false
+  end
+  local r = resolve(spec)
+  if not r then
+    return true
+  end
+  if r.dir then
+    open_dir(r.spec, { buf = buf })
+  else
+    M.open_file(r.spec, { buf = buf })
+  end
+  return true
+end
+
+-- A session restored (:mksession, :restart): a buffer of the filer that a
+-- window shows is named but empty, as the session makes it with :file and
+-- no read. Read them.
+function M._restore()
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if not is_filer(buf) and not files[buf] and M._spec_of_name(vim.api.nvim_buf_get_name(buf)) then
+      vim.api.nvim_win_call(win, function() M._read(buf) end)
+    end
+  end
 end
 
 -- The marks of entries that a late marker (git, say) of the Go side gave
@@ -1491,7 +2000,7 @@ function M._marks(updates)
   for _, u in ipairs(updates or {}) do
     by[u.id] = u.mark
   end
-  for buf, st in pairs(M.bufs) do
+  for buf, st in pairs(bufs) do
     local changed = false
     for id, mark in pairs(by) do
       local meta = st.meta[id]
@@ -1511,71 +2020,92 @@ end
 -- whole is read and set with these two, to be edited as the user likes (a
 -- buffer of its own, a float, a prompt): the filer has no UI for it.
 
--- The whole label of the entry of line lnum of the filer buffer buf: {id,
--- text}, the text as the line says it (its first line) after the label set
--- (set_label) or read. nil and an error when the line is not an entry of
--- a labeled buffer.
-function M.label(buf, lnum)
-  if buf == 0 then
-    buf = vim.api.nvim_get_current_buf()
-  end
+-- The line lnum of a labeled filer buffer buf (the current buffer and its
+-- cursor line by default): the buffer, the index of the line, the parse
+-- of it and the state, or nil and an error.
+local function label_line(buf, lnum)
+  buf = bufnr(buf)
   if not live(buf) then
     return nil, 'not a filer buffer'
   end
-  local st = M.bufs[buf]
+  local st = bufs[buf]
   if not (st.root and st.root.labeled) then
     return nil, 'the lines of this buffer are names, not labels'
   end
-  local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1] or ''
+  lnum = lnum or cursor_line(buf)
+  local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1]
   local p = view.parse(line)
-  local meta = p.id and st.meta[p.id]
-  if not meta then
+  if not (line and p.id and st.meta[p.id]) then
     return nil, 'no entry on this line'
   end
-  local whole = st.labels and st.labels[p.id] or meta.label or ''
-  local rest = whole:match('^[^\n]*(\n.*)$') or ''
-  return { id = p.id, text = line:sub(p.col + 1):gsub('%s+$', '') .. rest }
+  return buf, lnum, p, st, line
 end
 
--- Set the whole label of the entry id in the filer buffer buf to text, to
--- be saved with the buffer (:write, the confirmation as for any edit): its
--- line shows the first line, and the buffer is modified. true, or nil and
--- an error (a line gone). The backend checks it as it checks the lines.
-function M.set_label(buf, id, text)
-  if buf == 0 then
-    buf = vim.api.nvim_get_current_buf()
+-- The whole label of the entry of line lnum of the filer buffer buf: the
+-- text as the line says it (its first line) after the label set
+-- (set_label) or read. nil and an error when the line is not an entry of
+-- a labeled buffer.
+function M.label(buf, lnum)
+  local b, _, p, st, line = label_line(buf, lnum)
+  if not b then
+    return nil, _
   end
-  if not live(buf) then
-    return nil, 'not a filer buffer'
+  local whole = st.labels and st.labels[p.id] or st.meta[p.id].label or ''
+  local rest = whole:match('^[^\n]*(\n.*)$') or ''
+  return line:sub(p.col + 1):gsub('%s+$', '') .. rest
+end
+
+-- Set the whole label of the entry of line lnum of the filer buffer buf to
+-- text, to be saved with the buffer (:write, the confirmation as for any
+-- edit): its line shows the first line (an undoable change of the
+-- buffer), and the lines after it are kept apart. true, or nil and an
+-- error. The backend checks it as it checks the lines.
+function M.set_label(buf, lnum, text)
+  local b, i, p, st, line = label_line(buf, lnum)
+  if not b then
+    return nil, i
   end
-  local st = M.bufs[buf]
-  local ls = lines_of(buf)
-  local i = find(ls, id)
-  if not i then
-    return nil, 'the line of the entry is gone'
-  end
-  local q = view.parse(ls[i])
-  local new = ls[i]:sub(1, q.col) .. text:match('^[^\n]*')
-  if new ~= ls[i] then
-    vim.api.nvim_buf_set_lines(buf, i - 1, i, false, { new })
+  local new = line:sub(1, p.col) .. text:match('^[^\n]*')
+  if new ~= line then
+    vim.api.nvim_buf_set_lines(b, i - 1, i, false, { new })
   end
   st.labels = st.labels or {}
-  if st.meta[id] and st.meta[id].label == text then
-    st.labels[id] = nil
+  local read = st.meta[p.id].label or ''
+  if read == text or (not text:find('\n') and not read:find('\n')) then
+    -- All on the line: the line says it (and an undo takes it back).
+    st.labels[p.id] = nil
   else
-    st.labels[id] = text
+    st.labels[p.id] = text
   end
-  update_modified(buf)
+  update_modified(b)
   recolor()
   return true
 end
 
--- Run the action name in the current buffer, when it is a filer buffer
--- (the <Plug>(goda-filer-...) maps of plugin/goda_filer.vim).
-function M.run(name)
-  if is_filer(vim.api.nvim_get_current_buf()) then
-    M.actions[name]()
+-- Run the action name ("open", "parent", "toggle", ...: the
+-- <Plug>(goda-filer-...) maps of plugin/goda_filer.vim) in the filer buffer
+-- buf (the current buffer by default; another runs in a window that shows
+-- it). An error for a name that is not an action.
+function M.run(name, buf)
+  local f = actions[name]
+  if not f then
+    error(('goda-filer: no action %q (%s)'):format(tostring(name), table.concat(M._action_names, ', ')), 2)
   end
+  buf = bufnr(buf)
+  if not is_filer(buf) then
+    return
+  end
+  if saving then
+    return warn('a save is being done: wait for it, or cancel it')
+  end
+  if buf == vim.api.nvim_get_current_buf() then
+    return f()
+  end
+  local win = vim.fn.bufwinid(buf)
+  if win == -1 then
+    return vim.api.nvim_buf_call(buf, f)
+  end
+  vim.api.nvim_win_call(win, f)
 end
 
 -- The problems of buf as the last check found them, for a test (the
@@ -1587,7 +2117,7 @@ end
 -- What saving does to each line of buf, for a test: line -> state.
 function M._states(buf)
   recolor()
-  local st, out = M.bufs[buf], {}
+  local st, out = bufs[buf], {}
   for i, l in ipairs(lines_of(buf)) do
     out[i] = st.states and st.states[l] or (view.parse(l).id and '' or 'new')
   end

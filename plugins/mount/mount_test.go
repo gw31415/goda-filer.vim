@@ -21,9 +21,7 @@ import (
 
 // The test binary is the mount binary too.
 func TestMain(m *testing.M) {
-	if Run(testBackends(), testTrash{}) {
-		return
-	}
+	Run(testBackends(), testTrash{})
 	os.Exit(m.Run())
 }
 
@@ -263,10 +261,10 @@ func TestList(t *testing.T) {
 	if err != nil || len(es) != 1 || es[0].Name != "abc" || es[0].Label != "local:"+src {
 		t.Fatalf("list: %v %v", es, err)
 	}
-	if got := r.B.(backend.Neighbor).Enter("abc"); got != "local:"+src {
+	if got, ok := r.B.(backend.Neighbor).Enter("abc"); !ok || got != "local:"+src {
 		t.Fatalf("enter: %q", got)
 	}
-	if ms := r.B.(backend.Marker).Marks(ctx, "", []string{"abc"}); ms["abc"].Text != "unmount" {
+	if ms, _ := r.B.(backend.SelfMarker).Marks(ctx, "", []string{"abc"}); ms["abc"].Text != "unmount" {
 		t.Fatalf("marks: %v", ms)
 	}
 	ed := r.B.(backend.Editor)

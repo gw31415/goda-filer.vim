@@ -31,7 +31,7 @@
 // itself; a deleted one is read (read-only) from the index or HEAD.
 //
 // The backend colours the letters by status, and gives a directory the
-// number of files in it (backend.Marker); it completes the letters and
+// number of files in it (backend.SelfMarker); it completes the letters and
 // says what they mean (backend.Guide).
 package gitstatus
 
@@ -255,9 +255,9 @@ func (s *snapshot) under(p string) []item {
 }
 
 func (b *Backend) Info() backend.Info {
-	// Local: a stage or an unstage may be saved without the confirm window
+	// Cheap: a stage or an unstage may be saved without the confirm window
 	// when the configuration allows it; a discard or a delete always asks.
-	return backend.Info{Name: "git status", Local: true, Labeled: true}
+	return backend.Info{Name: "git status", Cheap: true, Labeled: true}
 }
 
 func (b *Backend) entry(s *snapshot, p string) (backend.Entry, error) {
@@ -366,18 +366,6 @@ func (b *Backend) LocalPath(p string) (string, bool) {
 }
 
 var errEdit = errors.New("git status: only the status letters are edited, and lines deleted")
-
-func (b *Backend) Put(ctx context.Context, p string, r io.Reader, h backend.PutHint) (backend.Entry, error) {
-	return backend.Entry{}, fmt.Errorf("%s: %w", p, errEdit)
-}
-
-func (b *Backend) Mkdir(ctx context.Context, dir string) error {
-	return fmt.Errorf("%s: %w", dir, errEdit)
-}
-
-func (b *Backend) Remove(ctx context.Context, p string) error {
-	return fmt.Errorf("%s: %w", p, errEdit)
-}
 
 // change is what a change of the letters of a file does.
 type change struct {
@@ -559,7 +547,7 @@ func (b *Backend) analyze(s *snapshot, e backend.Edit) *edit {
 }
 
 // restoreNote says what putting p (with the items its) back to HEAD does.
-func restoreNote(p string, its []item, trash backend.Trash) string {
+func restoreNote(p string, its []item, trash backend.EditTrash) string {
 	if len(its) == 1 && its[0].path == p {
 		it := its[0]
 		switch {
@@ -634,7 +622,7 @@ func (b *Backend) Apply(ctx context.Context, e backend.Edit) error {
 // restore puts its back to HEAD: their changes in the index and the work
 // tree undone, and a file not in HEAD (new or untracked) deleted (an
 // untracked one to the trash, when it takes it).
-func (b *Backend) restore(ctx context.Context, its []item, trash backend.Trash) error {
+func (b *Backend) restore(ctx context.Context, its []item, trash backend.EditTrash) error {
 	var tracked, untracked []item
 	for _, it := range its {
 		if it.untracked() {
@@ -741,11 +729,11 @@ func (b *Backend) removeFiles(its []item) error {
 }
 
 // Marks colour the letters of the files by their status, and give a
-// directory the number of files in it (backend.Marker).
-func (b *Backend) Marks(ctx context.Context, dir string, names []string) map[string]backend.Mark {
+// directory the number of files in it (backend.SelfMarker).
+func (b *Backend) Marks(ctx context.Context, dir string, names []string) (map[string]backend.Mark, error) {
 	s, err := b.status(ctx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	marks := map[string]backend.Mark{}
 	for _, n := range names {
@@ -758,7 +746,7 @@ func (b *Backend) Marks(ctx context.Context, dir string, names []string) map[str
 			marks[n] = backend.Mark{}
 		}
 	}
-	return marks
+	return marks, nil
 }
 
 func group(it item) string {
@@ -777,8 +765,8 @@ func group(it item) string {
 
 // The Backend is of these capabilities.
 var (
-	_ backend.Editor    = (*Backend)(nil)
-	_ backend.Marker    = (*Backend)(nil)
-	_ backend.Guide     = (*Backend)(nil)
-	_ backend.Localizer = (*Backend)(nil)
+	_ backend.Editor     = (*Backend)(nil)
+	_ backend.SelfMarker = (*Backend)(nil)
+	_ backend.Guide      = (*Backend)(nil)
+	_ backend.Localizer  = (*Backend)(nil)
 )

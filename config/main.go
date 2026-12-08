@@ -1,13 +1,18 @@
-// The configuration module of goda-filer.vim: copy this directory to
-// g:goda_filer#config_dir ("goda-filer" in stdpath('config')) and edit it.
-// goda_filer#build() builds it (the first start builds it too).
+// The configuration module of goda-filer.vim: the Go plugins that the
+// binary of the filer is built with. To change it, copy the example of
+// :help goda-filer-config to g:goda_filer#config_dir ("goda-filer" in
+// stdpath('config')) and edit it; goda_filer#build() builds it (the first
+// start builds it too).
 //
-// The rclone remotes that can be opened are those of the backends imported
-// here: add the ones you use (github.com/rclone/rclone/backend/<name>), or
-// all of them with github.com/rclone/rclone/backend/all (a big binary).
+// This one, which the plugin builds when you have none, has every plugin
+// of goda-filer.vim, so that it works with no Go of your own: local files
+// (with the trash and the Git status), the rclone remotes of the backends
+// imported below, the Git changes and history, and the mounts.
 package main
 
 import (
+	"maps"
+
 	"github.com/Shougo/goda.vim/host"
 
 	"github.com/gw31415/goda-filer.vim/backend"
@@ -32,19 +37,13 @@ import (
 )
 
 func main() {
-	// The history of a repository: the log, the tree of a commit and the
-	// files it changed. Each leads to the others by these names.
-	gl := gitlog.Domains{Log: "gitlog", Tree: "gittree"}
 	opts := godafiler.Options{
 		// Backends: the specs "domain:path". Every spec names its backend.
 		Backends: map[string]backend.Opener{
 			"local":     local.Opener(),     // local:/home/me, local:~/src
 			"rclone":    rclonefs.Opener(),  // rclone:drive:photos
 			"gitstatus": gitstatus.Opener(), // gitstatus:~/src/proj (the changes, as git status)
-			gl.Log:      gl.LogOpener(),     // gitlog:~/src/proj (the commits of HEAD)
-			gl.Tree:     gl.TreeOpener(),    // gittree:~/src/proj:main (the tree of a commit)
-			"gitdiff":   gl.ChangesOpener(), // gitdiff:~/src/proj:main (the files it changed)
-			"mounts":    mount.ListOpener(), // mounts: (the mounts of goda_filer_mount)
+			"mounts":    mount.ListOpener(), // mounts: (the mounts of lua/goda_filer/mount.lua)
 		},
 		// A delete of a local file goes to the trash (leave it out for
 		// deletes for good).
@@ -53,10 +52,12 @@ func main() {
 		// the log mark their own entries themselves).
 		Markers: []plugins.Marker{git.New()},
 	}
-	// The binary serves the mounts of lua/goda_filer_mount.lua too (leave
+	// The history of a repository: gitlog:~/src/proj (the commits of
+	// HEAD), gittree:~/src/proj:main (the tree of a commit) and
+	// gitdiff:~/src/proj:main (the files it changed).
+	maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}.Openers())
+	// The binary serves the mounts of lua/goda_filer/mount.lua too (leave
 	// it out if you do not mount).
-	if mount.Run(opts.Backends, opts.Trashes...) {
-		return
-	}
+	mount.Run(opts.Backends, opts.Trashes...)
 	host.Main(godafiler.Plugin(opts))
 }

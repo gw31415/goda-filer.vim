@@ -1,9 +1,10 @@
 -- goda-filer.vim: mount a root in the local file system, so that an
 -- application of the OS opens an entry that has no local path (a file of an
--- rclone remote, of an archive, of a commit). See docs/mount.md.
+-- rclone remote, of an archive, of a commit). :help goda-filer-mount
 --
 -- It is a plugin, not the core: the binary of the configuration serves the
--- mounts when its main calls mount.Run (plugins/mount). This module only
+-- mounts when its main calls mount.Run (plugins/mount), and this module uses
+-- only the public functions of the core. It only
 -- gives functions: which root to mount, and how long to keep it, are for
 -- the caller to say, every time (there is no default and no key).
 --
@@ -54,13 +55,15 @@ local function pid_of(state)
 end
 
 -- The hold of keep: 'nvim' (until this Neovim ends), a time ('30s', '10m',
--- '2h': until nothing is open in the mount for that long), or 'unmount'
--- (until unmount()).
+-- '2h', or a number of seconds: until nothing is open in the mount for that
+-- long), or 'unmount' (until unmount()).
 local function hold_of(keep)
   if keep == 'nvim' then
     return 'nvim-' .. vim.fn.getpid()
   elseif keep == 'unmount' then
     return 'unmount'
+  elseif type(keep) == 'number' and keep > 0 and keep == math.floor(keep) then
+    return 'idle-' .. keep
   elseif type(keep) == 'string' then
     local n, unit = keep:match('^(%d+)([smh])$')
     n = tonumber(n)
@@ -68,11 +71,30 @@ local function hold_of(keep)
       return 'idle-' .. n * ({ s = 1, m = 60, h = 3600 })[unit]
     end
   end
-  error(("keep is 'nvim', a time ('10m', '30s', '2h') or 'unmount', not %s"):format(vim.inspect(keep)), 0)
+  error(("keep is 'nvim', a time ('10m', '30s', '2h', or seconds) or 'unmount', not %s"):format(vim.inspect(keep)), 0)
 end
 
+-- The keep of a hold, as list() gives it: {keep = 'nvim', pid},
+-- {keep = 'idle', seconds}, {keep = 'unmount'}.
+local function keep_of(hold)
+  local pid = hold:match('^nvim%-(%d+)$')
+  if pid then
+    return { keep = 'nvim', pid = tonumber(pid) }
+  end
+  local secs = hold:match('^idle%-(%d+)$')
+  if secs then
+    return { keep = 'idle', seconds = tonumber(secs) }
+  end
+  return { keep = hold }
+end
+
+-- The spec written the one way (an error when it cannot be opened).
 local function resolve(spec)
-  return require('goda_filer')._req('resolve', spec)
+  local r, err = require('goda_filer').resolve(spec)
+  if not r then
+    error(err, 0)
+  end
+  return r.spec
 end
 
 -- The path of target under root: '' when it is root, nil when root is not
@@ -148,7 +170,7 @@ local function start(state, root, hold, cb)
   then
     return cb(nil)
   end
-  local ok, bin = pcall(vim.fn['goda_filer#internal#goda#binary'])
+  local ok, bin = pcall(vim.fn['goda_filer#binary'])
   if not ok or vim.fn.executable(bin) ~= 1 then
     return cb('the binary of goda-filer is not built (call goda_filer#build())')
   end
@@ -220,11 +242,11 @@ end
 --   target: an entry (require('goda_filer').entry()) or a spec. An entry
 --     with a local path is that path, with no mount.
 --   opts.root: the spec to mount: target itself, or a spec above it (the
---     root of the filer: require('goda_filer').root()). A file is mounted
+--     root of the filer: require('goda_filer').info().spec). A file is mounted
 --     in a directory that shows only it (and the files made beside it
 --     through the mount).
 --   opts.keep: how long the mount stays: 'nvim' (until this Neovim ends),
---     a time ('10m': until nothing is open in it for that long) or
+--     a time ('10m', or seconds: until nothing is open in it for that long) or
 --     'unmount' (until unmount()). A mount of the same root takes every
 --     keep it is given: it stays for the longest.
 function M.path(target, opts, cb)
@@ -286,7 +308,9 @@ end
 
 -- The mounts (of every Neovim): {root, dir, pid, busy, last_used, holds}.
 -- busy: a file is open (read from or written to) in it, or not uploaded yet;
--- last_used: when it was last busy (seconds since the epoch).
+-- last_used: when it was last busy (seconds since the epoch); holds: what
+-- keeps it ({keep = 'nvim', pid}, {keep = 'idle', seconds},
+-- {keep = 'unmount'}).
 function M.list()
   local out = {}
   for name, kind in vim.fs.dir(base()) do
@@ -295,10 +319,14 @@ function M.list()
     if pid and alive(pid) and exists(vim.fs.joinpath(state, 'ready')) then
       local busy, last = (read(vim.fs.joinpath(state, 'status')) or ''):match('^busy (%d) (%d+)')
       local holds = {}
+      local names = {}
       for h in vim.fs.dir(vim.fs.joinpath(state, 'holds')) do
-        table.insert(holds, h)
+        table.insert(names, h)
       end
-      table.sort(holds)
+      table.sort(names)
+      for _, h in ipairs(names) do
+        table.insert(holds, keep_of(h))
+      end
       table.insert(out, {
         root = vim.trim(read(vim.fs.joinpath(state, 'root')) or ''),
         dir = vim.fs.joinpath(state, 'm'),
@@ -312,26 +340,29 @@ function M.list()
   return out
 end
 
--- unmount(root): unmount the mount of root, or every mount without root,
--- open files or not.
-function M.unmount(root)
-  local states = {}
-  if root then
-    local ok, r = pcall(resolve, root)
-    if not ok then
-      return notify(tostring(r), vim.log.levels.ERROR)
-    end
-    states = { state_of(r) }
-  else
-    for name in vim.fs.dir(base()) do
-      table.insert(states, vim.fs.joinpath(base(), name))
-    end
+local function stop(state)
+  local pid = pid_of(state)
+  if alive(pid) then
+    uv.kill(pid, 'sigterm')
   end
-  for _, state in ipairs(states) do
-    local pid = pid_of(state)
-    if alive(pid) then
-      uv.kill(pid, 'sigterm')
-    end
+end
+
+-- unmount(root): unmount the mount of the spec root, open files or not.
+function M.unmount(root)
+  if type(root) ~= 'string' or root == '' then
+    error('unmount(root): root is the spec that was mounted (unmount_all() unmounts every one)', 2)
+  end
+  local ok, r = pcall(resolve, root)
+  if not ok then
+    return notify(tostring(r), vim.log.levels.ERROR)
+  end
+  stop(state_of(r))
+end
+
+-- unmount_all(): unmount every mount, of every Neovim, open files or not.
+function M.unmount_all()
+  for name in vim.fs.dir(base()) do
+    stop(vim.fs.joinpath(base(), name))
   end
 end
 

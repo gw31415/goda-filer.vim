@@ -11,7 +11,7 @@
 // names its backend ("local:/home/me", "rclone:drive:photos"): there is no
 // default backend. Trashes and markers are asked in the order they are
 // listed. The built-in plugins are no different from the others. The
-// Lua side has its own form (lua/goda_filer/plugins.lua): a plugin is a
+// Lua side has its own form (lua/goda_filer/plugin.lua): a plugin is a
 // table of capabilities, found on 'runtimepath'.
 package plugins
 
@@ -29,20 +29,20 @@ type Trash interface {
 }
 
 // Marker gives marks to the entries of dir of b, by name (a backend marks
-// its own entries itself: backend.Marker). An error or no mark is no mark:
-// a marker must not stop the listing.
+// its own entries itself: backend.SelfMarker). An error or no mark is no
+// mark: a marker must not stop the listing.
 type Marker interface {
 	Marks(ctx context.Context, b backend.Backend, dir string, names []string) (map[string]backend.Mark, error)
 }
 
-// Late is a Marker that may take a while (it runs a command, say): a
+// Late makes m a marker that may take a while (it runs a command, say): a
 // listing waits for it only briefly. When it is late, the listing shows the
 // marks it gave last for the directory, and its new marks follow when it
-// answers (Options.MarksLater of the filer). Late says whether it is one.
-type Late interface {
-	Marker
-	Late() bool
-}
+// answers.
+func Late(m Marker) Marker { return LateMarker{m} }
+
+// LateMarker is a Marker made late by Late.
+type LateMarker struct{ Marker }
 
 // TrashFunc makes a Trash of two functions.
 type TrashFunc struct {

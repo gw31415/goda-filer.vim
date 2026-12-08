@@ -43,7 +43,10 @@ func TestBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := r.B
+	b := r.B.(interface {
+		backend.Backend
+		backend.Writer
+	})
 	if err := b.Mkdir(ctx, "bucket"); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +96,7 @@ func TestMoveAcrossBackends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.B.Mkdir(ctx, "box"); err != nil {
+	if err := r.B.(backend.Writer).Mkdir(ctx, "box"); err != nil {
 		t.Fatal(err)
 	}
 	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{

@@ -18,14 +18,13 @@ import (
 	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
-// New returns the marker: list it in godafiler.Options.Markers.
-func New() plugins.Marker { return &marker{} }
+// New returns the marker, late (plugins.Late): list it in
+// godafiler.Options.Markers.
+func New() plugins.Marker { return plugins.Late(&marker{}) }
 
 type marker struct {
 	tops sync.Map // dir -> the top of its work tree
 }
-
-func (*marker) Late() bool { return true }
 
 func (m *marker) Marks(ctx context.Context, b backend.Backend, dir string, names []string) (map[string]backend.Mark, error) {
 	full, ok := plugins.LocalPath(b, dir)

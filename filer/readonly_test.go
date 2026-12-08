@@ -13,7 +13,12 @@ import (
 
 // roDirs: the local files, with the directories named "ro*" read-only
 // (backend.Entry.ReadOnly).
-type roDirs struct{ backend.Backend }
+type roDirs struct{ rw }
+
+type rw interface {
+	backend.Backend
+	backend.Writer
+}
 
 func (b roDirs) mark(e backend.Entry) backend.Entry {
 	if strings.HasPrefix(e.Name, "ro") && e.Type == backend.Dir {
@@ -23,7 +28,7 @@ func (b roDirs) mark(e backend.Entry) backend.Entry {
 }
 
 func (b roDirs) Stat(c context.Context, p string) (backend.Entry, error) {
-	e, err := b.Backend.Stat(c, p)
+	e, err := b.rw.Stat(c, p)
 	if err == nil && e.Name == "" {
 		e.Name = backend.Base(p)
 	}
@@ -31,7 +36,7 @@ func (b roDirs) Stat(c context.Context, p string) (backend.Entry, error) {
 }
 
 func (b roDirs) List(c context.Context, dir string) ([]backend.Entry, error) {
-	es, err := b.Backend.List(c, dir)
+	es, err := b.rw.List(c, dir)
 	for i := range es {
 		es[i] = b.mark(es[i])
 	}
@@ -39,14 +44,14 @@ func (b roDirs) List(c context.Context, dir string) ([]backend.Entry, error) {
 }
 
 func (b roDirs) Move(c context.Context, src, dst string) error {
-	return b.Backend.(backend.Mover).Move(c, src, dst)
+	return b.rw.(backend.Mover).Move(c, src, dst)
 }
 
 func roSession() *filer.Session {
 	return filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
 		"local": backend.OpenerFunc(func(c context.Context, p string) (backend.Root, error) {
 			r, err := local.Opener().OpenRoot(c, p)
-			r.B = roDirs{r.B}
+			r.B = roDirs{r.B.(rw)}
 			return r, err
 		}),
 	}})

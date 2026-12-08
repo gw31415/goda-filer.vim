@@ -10,63 +10,17 @@ vim.o.hidden = true
 
 local filer = require('goda_filer')
 local confirm = require('goda_filer.confirm')
-vim.g.goda_filer_auto_confirm_simple = false
+vim.g.goda_filer_confirm = true
 
--- The router, as a user config writes it: the plugin asks with User
--- GodaFilerOpen which buffer shows a spec. Here: goda-filer://spec for a
--- directory ("spec (n)" for a new one), the local path relative to the
--- working directory for a local file, goda-filer-file://spec for a remote
--- one, read by BufReadCmd.
--- Read d.spec in the filer buffer d.reuse (the current one), name it
--- name, so that moving about adds no buffer.
-local function reuse(d, name)
-  local buf = d.reuse
-  local old = vim.api.nvim_buf_get_name(buf)
-  if require('goda_filer').open(d.spec, { buf = buf }) ~= buf then
-    return
-  end
-  -- keepalt: # stays. :file leaves a buffer of the old name (unread): wipe it.
-  vim.api.nvim_buf_call(buf, function() vim.cmd('keepalt file ' .. vim.fn.fnameescape(name)) end)
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if b ~= buf and vim.api.nvim_buf_get_name(b) == old and not vim.api.nvim_buf_is_loaded(b) then
-      vim.api.nvim_buf_delete(b, { force = true })
-    end
-  end
-  vim.cmd('buffer ' .. buf)
-end
+-- The actions, as the <Plug> maps run them ("select" is toggle_or_open).
+local act = setmetatable({}, { __index = function(_, k)
+  return function() filer.run(k == 'select' and 'toggle_or_open' or k) end
+end })
 
-local function install_router()
-  local g = vim.api.nvim_create_augroup('test_router', { clear = true })
-  vim.api.nvim_create_autocmd('BufReadCmd', { group = g, pattern = 'goda-filer://*', callback = function(a)
-    vim.fn['goda_filer#open'](a.match:gsub('^goda%-filer://', ''):gsub(' %(%d+%)$', ''), { buf = a.buf })
-  end })
-  vim.api.nvim_create_autocmd('BufReadCmd', { group = g, pattern = 'goda-filer-file://*', callback = function(a)
-    vim.fn['goda_filer#open_file'](a.match:gsub('^goda%-filer%-file://', ''), { buf = a.buf })
-  end })
-  -- nested: the :edit runs BufReadCmd.
-  vim.api.nvim_create_autocmd('User', { group = g, pattern = 'GodaFilerOpen', nested = true, callback = function(a)
-    local d = a.data
-    local name
-    if d.dir then
-      name = 'goda-filer://' .. d.spec
-      local n = 1
-      while d.new and vim.fn.bufexists(name) == 1 do
-        n = n + 1
-        name = 'goda-filer://' .. d.spec .. ' (' .. n .. ')'
-      end
-      if d.reuse and vim.fn.bufexists(name) == 0 then
-        return reuse(d, name)
-      end
-    elseif d.local_path then
-      name = vim.fn.fnamemodify(d.local_path, ':~:.')
-    else
-      name = 'goda-filer-file://' .. d.spec
-    end
-    vim.cmd.edit(vim.fn.fnameescape(name))
-  end })
-  return g
+-- A request to the Go side (internal), with no time limit.
+local function req(method, ...)
+  return vim.fn['goda_filer#internal#goda#request'](method, { ... }, true)
 end
-install_router()
 
 local asked, reported
 confirm.ask = function(plan, cb)
@@ -130,10 +84,14 @@ local function set(buf, i, text)
   vim.api.nvim_buf_set_lines(buf, i - 1, i, false, { text })
 end
 
--- :write, and the confirmation it asks after the command.
+-- :write, the confirmation it asks after the command, and the save done
+-- in the background.
+local save_err
 local function save(cmd)
-  vim.cmd(cmd or 'write')
+  local ok, e = pcall(vim.cmd, cmd or 'write')
+  save_err = not ok and e or nil
   vim.wait(100, function() return false end)
+  vim.wait(10000, function() return not filer.saving() end, 10)
 end
 
 local function run(name, f)
@@ -165,7 +123,7 @@ run('expand, move into it, collapse', function()
   write(dir, { 'f', 'd/x' })
   local buf = filer.open('local:' .. dir)
   vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
-  filer.actions.select()
+  act.select()
   check('expanded', shown(buf), { 'd/', '  x', 'f' })
   check('still unmodified', vim.bo[buf].modified, false)
   -- Move f into d/.
@@ -176,7 +134,7 @@ run('expand, move into it, collapse', function()
   check('files', ls(dir), { 'd/', 'd/f', 'd/x' })
   check('kept open', shown(buf), { 'd/', '  f', '  x' })
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.select()
+  act.select()
   check('collapsed', shown(buf), { 'd/' })
 end)
 
@@ -186,27 +144,27 @@ run('toggle closes one level, collapse_all every level', function()
   local buf = filer.open('local:' .. dir)
   for _, d in ipairs({ 'a/', 'b/', 'c/' }) do
     vim.api.nvim_win_set_cursor(0, { find(buf, d), 0 })
-    filer.actions.toggle()
+    act.toggle()
   end
   local open = { 'a/', '  b/', '    c/', '      x', '  y' }
   check('all open', shown(buf), open)
   -- za on a: a closes, and opens again with b/ and c/ as they were.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.toggle()
+  act.toggle()
   check('a closed', shown(buf), { 'a/' })
-  filer.actions.toggle()
+  act.toggle()
   check('a open, inside as it was', shown(buf), open)
   -- So after a read of the disk too.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.toggle()
-  filer.actions.refresh()
+  act.toggle()
+  act.refresh()
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.toggle()
+  act.toggle()
   check('after a refresh', shown(buf), open)
   -- zM closes every level: a opens with b/ closed.
-  filer.actions.collapse_all()
+  act.collapse_all()
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.toggle()
+  act.toggle()
   check('after collapse_all', shown(buf), { 'a/', '  b/', '  y' })
 end)
 
@@ -251,7 +209,7 @@ run('never replaces', function()
   save()
   vim.notify = notify
   check('not saved', asked, nil)
-  check('message', msg and msg:find('already exists') ~= nil, true)
+  check('message', save_err and save_err:find('already exists') ~= nil, true)
   vim.wait(200, function() return false end)
   check('shown', vim.tbl_map(function(d) return d.code end, filer._problems(buf)), { 'exists' })
   check('kept', vim.fn.readfile(dir .. '/.b'), { 'content of .b' })
@@ -267,69 +225,71 @@ run('an rclone remote', function()
   check('shown', shown(buf), { 'x.txt' })
   -- A file of a remote opens in a buffer of its own, and saves back.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.select()
-  check('file buffer', vim.api.nvim_buf_get_name(0), 'goda-filer-file://rclone::memory:box/x.txt')
+  act.select()
+  check('file buffer', vim.api.nvim_buf_get_name(0), 'goda-filer://rclone::memory:box/x.txt')
   check('file text', vim.api.nvim_buf_get_lines(0, 0, -1, false), { '' })
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'hello' })
   save()
-  check('written', filer._req('read', 'rclone::memory:box/x.txt').text, 'hello\n')
+  check('written', req('read', 'rclone::memory:box/x.txt').text, 'hello\n')
   check('writable', { vim.bo.readonly, vim.bo.modifiable }, { false, true })
   -- A backend that cannot be changed: the buffer is read-only.
   filer.open_file('ro::memory:box/x.txt')
   check('read-only', { vim.bo.readonly, vim.bo.modifiable }, { true, false })
   check('read-only text', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'hello' })
   -- :edit reads it again.
-  filer._req('write', 'rclone::memory:box/x.txt', 'again\n')
+  req('write', 'rclone::memory:box/x.txt', 'again\n')
   vim.cmd('edit')
   check(':edit reads again', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'again' })
 end)
 
-run('no router of its own: User GodaFilerOpen and BufReadCmd are the config\'s', function()
-  vim.api.nvim_del_augroup_by_name('test_router')
-  check('no goda-filer:// handler', vim.fn.exists('#BufReadCmd#goda-filer://x'), 0)
-  check('no goda-filer-file:// handler', vim.fn.exists('#BufReadCmd#goda-filer-file://x'), 0)
-  check('no User handler', vim.fn.exists('#User#GodaFilerOpen'), 0)
+run('the names of the buffers: goda-filer://{spec}, and g:goda_filer_bufname', function()
+  check('goda-filer:// is read by the plugin', vim.fn.exists('#BufReadCmd#goda-filer://*'), 1)
+  check('no User GodaFilerOpen', vim.fn.exists('#User#GodaFilerOpen'), 0)
   local dir = tmp .. '/router'
   write(dir, { 'a.txt', 'd/c.txt' })
-  local before = vim.api.nvim_get_current_buf()
-  check('nothing opens without a router', filer.open('local:' .. dir), nil)
-  check('left as it was', vim.api.nvim_get_current_buf(), before)
-  local b = vim.api.nvim_create_buf(true, false)
-  vim.api.nvim_buf_set_name(b, 'goda-filer://local:' .. dir)
-  check('open into buf', filer.open('local:' .. dir, { buf = b }), b)
+  local b = filer.open('local:' .. dir)
+  check('named', vim.api.nvim_buf_get_name(b), 'goda-filer://local:' .. dir)
   check('shown', shown(b), { 'd/', 'a.txt' })
-  check('again: left as it is', filer.open('local:' .. dir, { buf = b }), b)
-  -- What the router is asked.
-  local asks = {}
-  local g = vim.api.nvim_create_augroup('test_router', { clear = true })
-  vim.api.nvim_create_autocmd('User', { group = g, pattern = 'GodaFilerOpen', callback = function(a)
-    table.insert(asks, a.data)
-  end })
-  vim.api.nvim_win_set_buf(0, b)
-  vim.api.nvim_win_set_cursor(0, { find(b, 'a.txt'), 0 })
-  filer.actions.select()
-  check('a local file', asks[1], { spec = 'local:' .. dir .. '/a.txt', dir = false, new = false,
-    local_path = dir .. '/a.txt', name = 'a.txt' })
-  filer.open('local:' .. dir .. '/d', { new = true })
-  check('a directory', asks[2], { spec = 'local:' .. dir .. '/d', dir = true, new = true })
-  filer.open_file('rclone::memory:box/y.txt')
-  check('a remote file', asks[3], { spec = 'rclone::memory:box/y.txt', dir = false, new = false })
-  -- The router of a user config: the names are its own.
-  install_router()
-  filer._req('write', 'rclone::memory:box/y.txt', 'why\n')
+  check('again: the same buffer', filer.open('local:' .. dir), b)
+  local b2 = filer.open('local:' .. dir, { new = true })
+  check('new: another', vim.api.nvim_buf_get_name(b2), 'goda-filer://local:' .. dir .. ' (2)')
+  vim.api.nvim_buf_delete(b2, { force = true })
+  -- open into a buffer of one's own (a BufReadCmd of the user's).
+  local own = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(own, 'mine://' .. dir)
+  check('open into buf', filer.open('local:' .. dir, { buf = own }), own)
+  check('again: left as it is', filer.open('local:' .. dir, { buf = own }), own)
+  vim.api.nvim_buf_delete(own, { force = true })
+  -- :edit goda-filer://spec opens a directory or a file.
+  req('write', 'rclone::memory:box/y.txt', 'why\n')
   local dir2 = tmp .. '/router2'
   write(dir2, { 'b.txt' })
   vim.cmd('edit goda-filer://local:' .. dir2)
-  check(':edit goda-filer://', shown(vim.api.nvim_get_current_buf()), { 'b.txt' })
-  vim.cmd('edit goda-filer-file://rclone::memory:box/y.txt')
-  check(':edit goda-filer-file://', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'why' })
+  check(':edit goda-filer:// (a directory)', shown(vim.api.nvim_get_current_buf()), { 'b.txt' })
+  vim.cmd('edit goda-filer://rclone::memory:box/y.txt')
+  check(':edit goda-filer:// (a file)', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'why' })
+  check('no undo past the read', vim.fn.undotree().seq_last, 0)
+  -- A local file: its path, relative.
   local cwd = vim.fn.getcwd()
   vim.cmd.cd(vim.fn.fnameescape(dir))
-  local fb = filer.open('local:' .. dir)
-  vim.api.nvim_win_set_cursor(0, { find(fb, 'a.txt'), 0 })
-  filer.actions.select()
+  vim.api.nvim_win_set_buf(0, b)
+  vim.api.nvim_win_set_cursor(0, { find(b, 'a.txt'), 0 })
+  act.open()
   check('a local file, relative', vim.fn.bufname(), 'a.txt')
   vim.cmd.cd(vim.fn.fnameescape(cwd))
+  -- The names of the user's.
+  local asked_names = {}
+  vim.g.goda_filer_bufname = function(t)
+    table.insert(asked_names, t)
+    if t.dir then
+      return 'mine://' .. t.spec
+    end
+  end
+  local m = filer.open('local:' .. dir .. '/d')
+  check('a name of the user', vim.api.nvim_buf_get_name(m), 'mine://local:' .. dir .. '/d')
+  check('asked', asked_names[1], { spec = 'local:' .. dir .. '/d', dir = true, n = 1 })
+  vim.g.goda_filer_bufname = nil
+  vim.api.nvim_buf_delete(m, { force = true })
   vim.api.nvim_buf_delete(b, { force = true })
 end)
 
@@ -364,7 +324,7 @@ run('an empty directory opens, says so, closes, and takes a line with o', functi
   local ns = vim.api.nvim_create_namespace('goda_filer')
   -- The lines shown under each line (virt_lines), by the name of the line.
   local function under()
-    require('goda_filer.view').decorate(buf, filer.bufs[buf])
+    require('goda_filer.view').decorate(buf, filer._bufs[buf])
     local out = {}
     for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
       if m[4].virt_lines then
@@ -379,10 +339,10 @@ run('an empty directory opens, says so, closes, and takes a line with o', functi
   end
   local tree = { 'p/', '  e/', '  h/', '  g', 'q/' }
   at('p/')
-  filer.actions.toggle()
+  act.toggle()
   at('e/')
   check('closed: nothing under it', under(), {})
-  filer.actions.select()
+  act.select()
   check('open: no line under it', shown(buf), tree)
   check('open: a line says it is empty', under(), { ['e/'] = '    (empty)' })
   local function icon(name)
@@ -396,24 +356,24 @@ run('an empty directory opens, says so, closes, and takes a line with o', functi
   check('open: the icon is open (e.open)', icon('e/'), '▾ ')
   check('not modified', changed(buf), false)
   at('h/')
-  filer.actions.toggle()
+  act.toggle()
   check('only dot files: says how many', under(), { ['e/'] = '    (empty)', ['h/'] = '    (1 hidden)' })
-  filer.actions.toggle()
+  act.toggle()
   at('e/')
-  filer.actions.expand()
+  act.expand()
   check('expand on an open one: nothing', shown(buf), tree)
   -- zc on it closes it, not the directory it is in.
-  filer.actions.collapse()
+  act.collapse()
   check('collapse closes it', { shown(buf), under() }, { tree, {} })
   check('closed: the icon is closed', icon('e/'), '▸ ')
-  filer.actions.toggle()
+  act.toggle()
   check('toggle opens it', under(), { ['e/'] = '    (empty)' })
-  filer.actions.toggle()
+  act.toggle()
   check('toggle closes it', under(), {})
-  filer.actions.expand()
+  act.expand()
   check('expand opens it', under(), { ['e/'] = '    (empty)' })
   -- o on it: a line in it. O on the line after it: beside it.
-  check('indentexpr', vim.bo[buf].indentexpr, "v:lua.require'goda_filer'.indent()")
+  check('indentexpr', vim.bo[buf].indentexpr, "v:lua.require'goda_filer'._indent()")
   at('e/')
   sync(buf)
   vim.cmd('normal! onew')
@@ -428,7 +388,7 @@ run('an empty directory opens, says so, closes, and takes a line with o', functi
   check('O after it: beside it', shown(buf), { 'p/', '  e/', '  side', '  h/', '  g', 'q/' })
   undo(buf)
   at('e/')
-  filer.actions.collapse()
+  act.collapse()
   at('e/')
   sync(buf)
   vim.cmd('normal! oclosed')
@@ -436,7 +396,7 @@ run('an empty directory opens, says so, closes, and takes a line with o', functi
   check('o on a closed directory: beside it', shown(buf), { 'p/', '  e/', '  closed', '  h/', '  g', 'q/' })
   undo(buf)
   at('e/')
-  filer.actions.expand()
+  act.expand()
   at('e/')
   sync(buf)
   vim.cmd('normal! onew')
@@ -448,10 +408,10 @@ run('an empty directory opens, says so, closes, and takes a line with o', functi
   vim.api.nvim_buf_set_lines(buf, find(buf, 'new') - 1, find(buf, 'new'), false, {})
   save()
   check('emptied', { shown(buf), under() }, { tree, { ['e/'] = '    (empty)' } })
-  filer.actions.collapse_all()
+  act.collapse_all()
   check('zM closes all', shown(buf), { 'p/', 'q/' })
   at('p/')
-  filer.actions.toggle()
+  act.toggle()
   check('zM closed it too', { shown(buf), under() }, { tree, {} })
   vim.api.nvim_buf_delete(buf, { force = true })
   -- An empty root says so on its one line.
@@ -476,7 +436,7 @@ run('opening and closing a directory is not an undo step', function()
   write(dir, { 'd/x', 'f' })
   local buf = filer.open('local:' .. dir)
   vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
-  filer.actions.select()
+  act.select()
   check('open', shown(buf), { 'd/', '  x', 'f' })
   check('open unmodified', changed(buf), false)
   -- An edit, then u twice: the edit is undone, the directory stays open.
@@ -490,7 +450,7 @@ run('opening and closing a directory is not an undo step', function()
   check('still open', shown(buf), { 'd/', '  x', 'f' })
   -- Closing is not undone either.
   vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
-  filer.actions.select()
+  act.select()
   check('closed', shown(buf), { 'd/', 'f' })
   undo(buf)
   check('still closed', shown(buf), { 'd/', 'f' })
@@ -500,7 +460,7 @@ run('opening and closing a directory is not an undo step', function()
   set(buf, find(buf, 'f'), (line(buf, find(buf, 'f')):gsub('f$', 'g')))
   sync(buf)
   vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
-  filer.actions.select()
+  act.select()
   check('open with the edit', shown(buf), { 'd/', '  x', 'g' })
   undo(buf)
   check('edit undone after opening', shown(buf), { 'd/', '  x', 'f' })
@@ -524,7 +484,7 @@ run('the undo history is built again when a directory opens or closes', function
   rename('f', 'g')
   rename('h', 'i')
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.select()
+  act.select()
   check('opened', shown(buf), { 'd/', '  x', '  y', 'g', 'i' })
   check('cursor stays', vim.api.nvim_win_get_cursor(0)[1], 1)
   undo(buf)
@@ -536,7 +496,7 @@ run('the undo history is built again when a directory opens or closes', function
   check('back at the disk', changed(buf), false)
   -- Close it at the oldest state: the redo steps stay, closed too.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.select()
+  act.select()
   check('closed', shown(buf), { 'd/', 'f', 'h' })
   redo(buf)
   redo(buf)
@@ -545,11 +505,11 @@ run('the undo history is built again when a directory opens or closes', function
   -- An edit inside an open directory, then the parent of the cursor line
   -- closed by collapse_all with the cursor inside: the cursor goes up.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.select()
+  act.select()
   rename('x', 'z')
   undo(buf)
   vim.api.nvim_win_set_cursor(0, { find(buf, 'y'), 0 })
-  filer.actions.collapse_all()
+  act.collapse_all()
   check('collapsed', shown(buf), { 'd/', 'g', 'i' })
   check('cursor up', vim.api.nvim_win_get_cursor(0)[1], 1)
   -- The redo of the edit inside opens the directory again.
@@ -564,7 +524,7 @@ run('the undo history is built again when a directory opens or closes', function
   check('clean', changed(buf), false)
   -- Closed at the start, the redo steps keep the edit inside.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.select()
+  act.select()
   check('closed at the start', shown(buf), { 'd/', 'f', 'h' })
   redo(buf)
   redo(buf)
@@ -682,14 +642,14 @@ run('closing a directory with edits in it', function()
   local buf = filer.open('local:' .. dir)
   for _, name in ipairs({ 'd/', 'e/' }) do
     vim.api.nvim_win_set_cursor(0, { find(buf, name), 0 })
-    filer.actions.select()
+    act.select()
   end
   set(buf, find(buf, 'x'), (line(buf, find(buf, 'x')):gsub('x$', 'z')))
   sync(buf)
   vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
-  filer.actions.select()
+  act.select()
   check('refused', shown(buf), { 'd/', '  z', 'e/', '  y' })
-  filer.actions.collapse_all()
+  act.collapse_all()
   check('zM keeps it open', shown(buf), { 'd/', '  z', 'e/' })
   save()
   check('saved', ls(dir), { 'd/', 'd/z', 'e/', 'e/y' })
@@ -723,7 +683,7 @@ run('leaving a buffer with edits keeps them', function()
   local buf = filer.open('local:' .. dir .. '/sub')
   set(buf, 1, (line(buf, 1):gsub('x$', 'y')))
   sync(buf)
-  filer.actions.parent()
+  act.parent()
   check('parent', vim.api.nvim_buf_get_name(0), 'goda-filer://local:' .. dir)
   check('kept', shown(buf), { 'y' })
   save()
@@ -749,9 +709,9 @@ run('reading the disk again drops the history', function()
   write(dir, { 'd/x', 'f' })
   local buf = filer.open('local:' .. dir)
   vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
-  filer.actions.select()
+  act.select()
   write(dir, { 'g' })
-  filer.actions.refresh()
+  act.refresh()
   check('read', shown(buf), { 'd/', '  x', 'f', 'g' })
   undo(buf)
   check('no undo past the read', shown(buf), { 'd/', '  x', 'f', 'g' })
@@ -768,7 +728,7 @@ run('edits kept while another buffer reads the disk', function()
   sync(bb)
   local ba = filer.open('local:' .. a)
   write(b, { 'outside' })
-  filer.actions.refresh() -- in A
+  act.refresh() -- in A
   save()
   check('ops', kinds(asked), { 'move' })
   check('B', ls(b), { 'outside', 'z' })
@@ -860,7 +820,9 @@ end)
 
 run('no user command or map; open by the function with a domain', function()
   check('no :GodaFiler', vim.fn.exists(':GodaFiler'), 0)
-  check('no Plug map', vim.fn.maparg('<Plug>(goda-filer-open)', 'n'), '')
+  check('a Plug map', vim.fn.maparg('<Plug>(goda-filer-open)', 'n') ~= '', true)
+  check('no global map', vim.tbl_filter(function(m) return m.lhs == '-' or m.lhs == '<CR>' end,
+    vim.api.nvim_get_keymap('n')), {})
   local dir = tmp .. '/entry'
   write(dir, { 'a.txt' })
   vim.fn['goda_filer#open']('local:' .. dir)
@@ -878,7 +840,7 @@ end)
 
 run('a move inside the filer reads the same buffer; open() makes another', function()
   vim.cmd('silent! only')
-  for b in pairs(filer.bufs) do
+  for b in pairs(filer._bufs) do
     pcall(vim.api.nvim_buf_delete, b, { force = true })
   end
   local r = tmp .. '/R1'
@@ -888,7 +850,7 @@ run('a move inside the filer reads the same buffer; open() makes another', funct
   local function count()
     local n = 0
     for _, info in ipairs(vim.fn.getbufinfo()) do
-      if vim.startswith(info.name, 'goda-filer://') then
+      if vim.startswith(info.name, 'goda-filer://local:' .. r) then
         n = n + 1
       end
     end
@@ -1051,9 +1013,9 @@ run('lines put take the depth of where they land', function()
   write(dir, { 'd/sub/x', 'd/y', 'f' })
   local buf = filer.open('local:' .. dir)
   vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
-  filer.actions.select()
+  act.select()
   vim.api.nvim_win_set_cursor(0, { find(buf, 'sub/'), 0 })
-  filer.actions.select()
+  act.select()
   local base = { 'd/', '  sub/', '    x', '  y', 'f' }
   check('open', shown(buf), base)
   -- p on the last line of an open directory: in it.
@@ -1113,7 +1075,7 @@ run('problems, from the language server', function()
   end
   local buf = filer.open('local:' .. dir)
   check('attached', vim.wait(3000, function()
-    return #vim.lsp.get_clients({ name = 'goda_filer', bufnr = buf }) > 0
+    return #vim.lsp.get_clients({ name = 'goda-filer', bufnr = buf }) > 0
   end), true)
   set(buf, find(buf, 'b'), (line(buf, find(buf, 'b')):gsub('b$', 'a')))
   changed(buf)
@@ -1126,7 +1088,7 @@ run('problems, from the language server', function()
   save()
   vim.notify = notify
   check('not saved', asked, nil)
-  check('message', msg and msg:find('two lines are') ~= nil, true)
+  check('message', save_err and save_err:find('two lines are') ~= nil, true)
   check('files kept', ls(dir), { 'a', 'b' })
   -- Undone: nothing shown.
   set(buf, 2, (line(buf, 2):gsub('a$', 'b')))
@@ -1155,7 +1117,7 @@ run('GodaFilerRead opens what the configuration likes', function()
   check('read event', seen, 1)
   check('all open', shown(buf), { 'sub/', '  deep/', '    x', 'y' })
   check('not modified', vim.bo[buf].modified, false)
-  filer.actions.collapse_all()
+  act.collapse_all()
   vim.cmd('edit')
   check('read again', seen, 2)
   check('open again', shown(buf), { 'sub/', '  deep/', '    x', 'y' })
@@ -1218,17 +1180,17 @@ run('the history of a Git repository: the log, a tree, its changes', function()
       groups[chunk[2]] = true
     end
   end
-  check('log colours', { groups.GodaFilerGitDate, groups.GodaFilerGitHash, groups.GodaFilerGitRefs, groups.GodaFilerGitCommit },
-    { true, true, true, true })
+  check('log colours', { groups.GodaFilerGitDate, groups.GodaFilerGitHash, groups.GodaFilerGitRefs },
+    { true, true, true })
   -- zo on a commit: the files it changed, under it.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.expand()
+  act.expand()
   check('log open', #shown(buf), 3)
   check('log unmodified', vim.bo[buf].modified, false)
-  filer.actions.collapse()
+  act.collapse()
   check('log closed', #shown(buf), 2)
   -- Entering a commit: its tree, in the same buffer.
-  filer.actions.enter()
+  act.enter()
   local tree = vim.api.nvim_get_current_buf()
   check('tree name', vim.api.nvim_buf_get_name(tree), 'goda-filer://gittree:' .. dir .. ':' .. head .. ':')
   check('tree', shown(tree), { 'sub/', 'a.txt', 'Makefile' })
@@ -1238,19 +1200,19 @@ run('the history of a Git repository: the log, a tree, its changes', function()
   vim.cmd('buffer ' .. tree)
   -- A file reads as it is in the commit, and cannot be written.
   vim.api.nvim_win_set_cursor(0, { find(vim.api.nvim_get_current_buf(), 'a.txt'), 0 })
-  filer.actions.select()
+  act.select()
   check('file', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'changed' })
-  check('file name', vim.api.nvim_buf_get_name(0), 'goda-filer-file://gittree:' .. dir .. ':' .. head .. ':a.txt')
+  check('file name', vim.api.nvim_buf_get_name(0), 'goda-filer://gittree:' .. dir .. ':' .. head .. ':a.txt')
   check('file read-only', vim.bo.readonly or not vim.bo.modifiable, true)
   vim.cmd('bwipeout!')
   -- Its filetype is of its path in the tree (the spec has the hash before it).
   vim.api.nvim_win_set_cursor(0, { find(vim.api.nvim_get_current_buf(), 'Makefile'), 0 })
-  filer.actions.select()
+  act.select()
   check('filetype', vim.bo.filetype, 'make')
   vim.cmd('bwipeout!')
   -- The parent of a tree is the log, the cursor on its commit.
   filer.open('gittree:' .. dir .. ':HEAD~1')
-  filer.actions.parent()
+  act.parent()
   local log = vim.api.nvim_get_current_buf()
   check('parent', vim.api.nvim_buf_get_name(log), 'goda-filer://gitlog:' .. dir .. ':')
   check('parent cursor', vim.api.nvim_win_get_cursor(0)[1], 2)
@@ -1288,7 +1250,7 @@ run('rewriting the history in the log', function()
   check('rewrite unmodified', vim.bo[buf].modified, false)
   -- A conflict-free fixup: three right under two (open).
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  filer.actions.expand()
+  act.expand()
   check('rewrite open', shown(buf), { 'two', '  ', 'three', 'first' })
   vim.api.nvim_win_set_cursor(0, { 3, 0 })
   vim.cmd('normal! dd')
@@ -1301,11 +1263,11 @@ run('rewriting the history in the log', function()
   -- first line, and the filer saves it all.
   local lnum = find(buf, 'first')
   local whole = filer.label(buf, lnum)
-  check('label', whole.text, 'first\n')
-  check('set label', filer.set_label(buf, whole.id, 'the first\nof all\n\nA body\n\n# kept\n'), true)
+  check('label', whole, 'first\n')
+  check('set label', filer.set_label(buf, lnum, 'the first\nof all\n\nA body\n\n# kept\n'), true)
   check('label line', shown(buf)[lnum], 'the first')
   check('label modified', changed(buf), true)
-  check('label pending', filer.label(buf, lnum).text, 'the first\nof all\n\nA body\n\n# kept\n')
+  check('label pending', filer.label(buf, lnum), 'the first\nof all\n\nA body\n\n# kept\n')
   save()
   check('whole message', git('log', '-1', '--format=%B', 'HEAD~1'), 'the first\nof all\n\nA body\n\n# kept')
   -- Editing the line edits the first line only.
@@ -1315,7 +1277,7 @@ run('rewriting the history in the log', function()
   check('first line', git('log', '-1', '--format=%B', 'HEAD~1'), 'The first\nof all\n\nA body\n\n# kept')
   -- The body alone: the line stays, the buffer is modified all the same.
   whole = filer.label(buf, lnum)
-  filer.set_label(buf, whole.id, (whole.text:gsub('A body', 'Another body')))
+  filer.set_label(buf, lnum, (whole:gsub('A body', 'Another body')))
   check('body modified', changed(buf), true)
   save()
   check('body', git('log', '-1', '--format=%b', 'HEAD~1'), 'Another body\n\n# kept')
@@ -1331,17 +1293,91 @@ run('rewriting the history in the log', function()
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
+run('a save in the background: GodaFilerSaved, and the buffers of the files moved', function()
+  local dir = tmp .. '/bg'
+  write(dir, { 'a.txt', 'b.txt' })
+  vim.cmd('edit ' .. vim.fn.fnameescape(dir .. '/a.txt'))
+  local fb = vim.api.nvim_get_current_buf()
+  local saved
+  local g = vim.api.nvim_create_augroup('test_saved', { clear = true })
+  vim.api.nvim_create_autocmd('User', { group = g, pattern = 'GodaFilerSaved', callback = function(a) saved = a.data end })
+  local buf = filer.open('local:' .. dir)
+  local i = find(buf, 'a.txt')
+  set(buf, i, (line(buf, i):gsub('a%.txt$', 'c.txt')))
+  changed(buf)
+  save()
+  check('saved event', saved and saved.ok, true)
+  check('saved ops', saved and saved.ops[1].kind, 'move')
+  check('buffer renamed', vim.api.nvim_buf_get_name(fb), dir .. '/c.txt')
+  check('not modified', vim.bo[fb].modified, false)
+  -- The window options of the filer are not left to the next buffer.
+  vim.cmd('edit ' .. vim.fn.fnameescape(dir .. '/b.txt'))
+  check('conceallevel of a file', vim.wo.conceallevel, 0)
+  vim.api.nvim_del_augroup_by_id(g)
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
+run('entries(), info(), and a label of one line set and undone', function()
+  local dir = tmp .. '/ents'
+  write(dir, { 'a.txt', 'd/x' })
+  local buf = filer.open('local:' .. dir)
+  local es = filer.entries(buf)
+  check('entries', vim.tbl_map(function(e) return { e.lnum, e.name, e.dir, e.domain, e.path } end, es),
+    { { 1, 'd', true, 'local', vim.fs.basename(dir) and (dir:gsub('^/', '')) .. '/d' }, { 2, 'a.txt', false, 'local', (dir:gsub('^/', '')) .. '/a.txt' } })
+  local info = filer.info(buf)
+  check('info', { info.domain, info.key, info.spec }, { 'local', '/', 'local:' .. dir })
+  check('label of a buffer of names', select(2, filer.label(buf, 1)) ~= nil, true)
+  local ok = pcall(filer.run, 'nope')
+  check('unknown action', ok, false)
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
+run('the confirmation: a filetype and <Plug> maps', function()
+  local real = package.loaded['goda_filer.confirm']
+  check('Plug yes', vim.fn.maparg('<Plug>(goda-filer-confirm-yes)', 'n') ~= '', true)
+  check('ftplugin', vim.fn.globpath(vim.o.rtp, 'ftplugin/goda_filer_confirm.vim') ~= '', true)
+  check('answer', type(real.answer), 'function')
+end)
+
+run('g:goda_filer_lsp false: the problems by vim.diagnostic', function()
+  vim.g.goda_filer_lsp = false
+  local dir = tmp .. '/nolsp'
+  write(dir, { 'a', 'b' })
+  local buf = filer.open('local:' .. dir)
+  check('not attached', #vim.lsp.get_clients({ name = 'goda-filer', bufnr = buf }), 0)
+  set(buf, find(buf, 'b'), (line(buf, find(buf, 'b')):gsub('b$', 'a')))
+  changed(buf)
+  vim.wait(3000, function() return #vim.diagnostic.get(buf) == 2 end)
+  check('diagnostics', #vim.diagnostic.get(buf), 2)
+  vim.g.goda_filer_lsp = nil
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
+run('a file of a backend: CRLF kept, and :write name writes elsewhere', function()
+  req('write', 'rclone::memory:crlf/w.txt', 'one\r\ntwo\r\n')
+  local b = filer.open_file('rclone::memory:crlf/w.txt')
+  check('lines', vim.api.nvim_buf_get_lines(b, 0, -1, false), { 'one', 'two' })
+  check('fileformat', vim.bo[b].fileformat, 'dos')
+  vim.api.nvim_buf_set_lines(b, 0, 1, false, { 'ONE' })
+  save()
+  check('written CRLF', req('read', 'rclone::memory:crlf/w.txt').text, 'ONE\r\ntwo\r\n')
+  local out = tmp .. '/copy.txt'
+  vim.cmd('write ' .. vim.fn.fnameescape(out))
+  check('written elsewhere', vim.fn.readfile(out, 'b'), { 'ONE\r', 'two\r', '' })
+  check('remote unchanged', req('read', 'rclone::memory:crlf/w.txt').text, 'ONE\r\ntwo\r\n')
+end)
+
 run('mount: the local path of a spec, through a mount', function()
   local fuse = (vim.fn.executable('fusermount3') == 1 or vim.fn.executable('fusermount') == 1)
     and vim.uv.fs_access('/dev/fuse', 'RW') and vim.fn.has('linux') == 1
-  local mount = require('goda_filer_mount')
+  local mount = require('goda_filer.mount')
   local dir = tmp .. '/mount'
   write(dir, { 'a.txt', 'sub/b.txt' })
   local root = 'local:' .. dir
-  -- root(): the root of a filer buffer.
+  -- info(): the root of a filer buffer.
   local buf = filer.open(root)
-  check('root', filer.root(buf), root)
-  check('root of a file buffer', filer.root(vim.api.nvim_create_buf(false, true)), nil)
+  check('root', filer.info(buf).spec, root)
+  check('root of a file buffer', filer.info(vim.api.nvim_create_buf(false, true)), nil)
   local function path(target, opts)
     local got, err, done = nil, nil, false
     mount.path(target, opts, function(p, e)
@@ -1374,7 +1410,8 @@ run('mount: the local path of a spec, through a mount', function()
   local p2 = path(root .. '/a.txt', { root = root, keep = 'nvim' })
   check('same mount', p2 and vim.fs.dirname(p2), p and vim.fs.dirname(vim.fs.dirname(p)))
   local l = mount.list()
-  check('list', #l == 1 and { l[1].root, l[1].holds }, { root, { 'nvim-' .. vim.fn.getpid(), 'unmount' } })
+  check('list', #l == 1 and { l[1].root, l[1].holds },
+    { root, { { keep = 'nvim', pid = vim.fn.getpid() }, { keep = 'unmount' } } })
   -- A file as the root: only it is seen.
   local pf = path(root .. '/a.txt', { root = root .. '/a.txt', keep = 'unmount' })
   check('file root', pf and ls(vim.fs.dirname(pf)), { 'a.txt' })
@@ -1393,7 +1430,7 @@ run('mount: the local path of a spec, through a mount', function()
   vim.wait(20000, function() return #mount.list() == 1 end)
   check('unmounted by the list', vim.tbl_map(function(m) return m.root end, mount.list()), { root })
   vim.api.nvim_buf_delete(mounts, { force = true })
-  mount.unmount()
+  mount.unmount_all()
   vim.wait(20000, function() return #mount.list() == 0 and #events == 5 end)
   check('unmounted', mount.list(), {})
   table.sort(events)

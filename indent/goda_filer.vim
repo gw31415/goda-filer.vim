@@ -6,7 +6,7 @@ if exists('b:did_indent')
 endif
 let b:did_indent = 1
 
-setlocal indentexpr=v:lua.require'goda_filer'.indent()
+setlocal indentexpr=v:lua.require'goda_filer'._indent()
 setlocal indentkeys=o,O
 " A tab is read as one level: keep the indent in spaces.
 setlocal expandtab shiftwidth=2 autoindent

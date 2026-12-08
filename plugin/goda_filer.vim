@@ -1,19 +1,41 @@
-if exists('g:loaded_goda_filer') || !has('nvim-0.11')
+" goda-filer.vim: edit directories as buffers. :help goda-filer
+if exists('g:loaded_goda_filer')
   finish
 endif
 let g:loaded_goda_filer = 1
+if !has('nvim-0.11')
+  echohl WarningMsg
+  echomsg 'goda-filer.vim: Neovim 0.11 or later is needed'
+  echohl None
+  finish
+endif
 
-" No user commands, no default place to open and no buffer names: your config
-" opens the buffer for a spec (User GodaFilerOpen, docs/details.md). Open with
-" goda_filer#open(spec) (Vim) or require('goda_filer').open(spec) (Lua), from a
-" map of your own:
+" No user commands and no global maps: open with goda_filer#open(spec)
+" (Vim) or require('goda_filer').open(spec) (Lua), or :edit
+" goda-filer://{spec}, from a map of your own:
 "   nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 
-" The actions, for the maps of the filer buffers (see ftplugin/goda_filer.vim):
-"   nmap <buffer> <Leader>. <Plug>(goda-filer-toggle-hidden)
-for s:action in ['select', 'parent', 'toggle', 'expand', 'expand_recursive', 'expand_all', 'collapse', 'collapse_all',
-      \ 'system_open', 'refresh', 'enter', 'toggle_hidden']
+" The buffers named goda-filer://{spec}: the filer reads them (a directory
+" or a file of a backend with no local path), when :edit opens one and
+" when a session restores them.
+augroup goda_filer
+  autocmd!
+  autocmd BufReadCmd goda-filer://* ++nested
+        \ call luaeval("require('goda_filer')._read(_A)", str2nr(expand('<abuf>')))
+  autocmd SessionLoadPost * ++nested lua require('goda_filer')._restore()
+augroup END
+
+" The actions, for the maps of the filer buffers (ftplugin/goda_filer.vim):
+"   nmap <buffer> g. <Plug>(goda-filer-toggle-hidden)
+for s:action in ['open', 'toggle_or_open', 'enter', 'parent', 'toggle', 'expand', 'expand_recursive',
+      \ 'expand_all', 'collapse', 'collapse_recursive', 'collapse_all', 'system_open', 'refresh',
+      \ 'toggle_hidden']
   execute printf('nnoremap <silent> <Plug>(goda-filer-%s) <Cmd>lua require(''goda_filer'').run(''%s'')<CR>',
         \ substitute(s:action, '_', '-', 'g'), s:action)
 endfor
 unlet s:action
+
+" The answers of the window that confirms a save
+" (ftplugin/goda_filer_confirm.vim).
+nnoremap <silent> <Plug>(goda-filer-confirm-yes) <Cmd>lua require('goda_filer.confirm').answer(true)<CR>
+nnoremap <silent> <Plug>(goda-filer-confirm-no) <Cmd>lua require('goda_filer.confirm').answer(false)<CR>

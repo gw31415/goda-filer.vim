@@ -1,7 +1,7 @@
 " Internal: the plugin "filer" of the binary built from the configuration.
 
 " Bump with godafiler.ScriptVersion (Go) when the requests change.
-let s:version = 4
+let s:version = 5
 let s:goda = v:null
 let s:root = expand('<sfile>:p:h:h:h:h')
 
@@ -29,15 +29,26 @@ function! goda_filer#internal#goda#build() abort
   call s:goda().register()
 endfunction
 
-" The binary built from the configuration (for a plugin that starts it for
-" something else, as lua/goda_filer_mount.lua does).
+" The binary built from the configuration (goda_filer#binary()).
 function! goda_filer#internal#goda#binary() abort
   return s:goda().binary()
 endfunction
 
-function! goda_filer#internal#goda#request(method, args) abort
+" A request of the Lua side; with wait, no g:goda#request_timeout (it reads
+" or writes a backend, which may be a slow remote).
+function! goda_filer#internal#goda#request(method, args, wait = v:false) abort
   call s:goda()
-  return call('goda#request', ['filer', a:method] + a:args)
+  return call(a:wait ? 'goda#request_wait' : 'goda#request', ['filer', a:method] + a:args)
+endfunction
+
+" How far the plan being applied is (filer.Options.Progress).
+function! goda_filer#internal#goda#progress(plan, done, total, op) abort
+  call luaeval("require('goda_filer')._progress(_A[1], _A[2], _A[3], _A[4])", [a:plan, a:done, a:total, a:op])
+endfunction
+
+" The plan is applied: what it did, or an error.
+function! goda_filer#internal#goda#applied(plan, result, error) abort
+  call luaeval("require('goda_filer')._applied(_A[1], _A[2], _A[3])", [a:plan, a:result, a:error])
 endfunction
 
 " The marks that a late marker of the Go side gave after the listing
