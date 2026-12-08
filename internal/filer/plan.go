@@ -413,7 +413,7 @@ func (s *Session) editOps(ctx context.Context, ev *editedView, ps *problems) []*
 		return nil // told already
 	}
 	e := s.editOf(ev)
-	changes, probs := s.backends[v.Key].(backend.Editor).Check(ctx, e, false)
+	changes, probs := editorOf(s.backends[v.Key]).Check(ctx, e, false)
 	job := &editJob{key: v.Key, edit: e}
 	var ops []*Op
 	refused := false
@@ -517,7 +517,7 @@ func (s *Session) diagnoseEdited(ctx context.Context, a *analysis, ps *problems)
 		if slices.ContainsFunc(ev.lines, func(pl *pline) bool { return pl.bad }) {
 			continue
 		}
-		_, probs := s.backends[ev.view.Key].(backend.Editor).Check(ctx, s.editOf(ev), true)
+		_, probs := editorOf(s.backends[ev.view.Key]).Check(ctx, s.editOf(ev), true)
 		for _, p := range probs {
 			if p.Warning {
 				ev.problem(p, "edit-warning", SeverityWarning, ps)
@@ -839,7 +839,7 @@ func (s *Session) writable(key, what string) error {
 
 // localPath is the path of (key, p) in the local file system, or "".
 func (s *Session) localPath(key, p string) string {
-	if l, ok := s.backends[key].(backend.Localizer); ok {
+	if l, ok := backend.As[backend.Localizer](s.backends[key]); ok {
 		if lp, ok := l.LocalPath(p); ok {
 			return lp
 		}
@@ -854,8 +854,8 @@ func (s *Session) canWrite(key string) bool {
 	if b.Info().ReadOnly {
 		return false
 	}
-	_, w := b.(backend.Writer)
-	_, e := b.(backend.Editor)
+	_, w := backend.As[backend.Writer](b)
+	_, e := backend.As[backend.Editor](b)
 	return w || e
 }
 
@@ -999,4 +999,10 @@ func states(edits []Edit, a *analysis) []BufStates {
 		out[i].States = by[out[i].Buf]
 	}
 	return out
+}
+
+// editorOf is the Editor of b, which the caller knows it has.
+func editorOf(b backend.Backend) backend.Editor {
+	e, _ := backend.As[backend.Editor](b)
+	return e
 }

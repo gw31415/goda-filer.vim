@@ -18,13 +18,22 @@ endif
 " The buffers named goda-filer://{spec}: the filer reads them (a directory
 " or a file of a backend with no local path), when :edit opens one and
 " when a session restores them (only then is lua/goda_filer loaded);
-" :read reads such a file.
+" :read reads such a file, and :write, :saveas and :write >> write one.
 augroup goda_filer
   autocmd!
   autocmd BufReadCmd goda-filer://* ++nested
         \ call luaeval("require('goda_filer')._read(_A)", str2nr(expand('<abuf>')))
   autocmd FileReadCmd goda-filer://* ++nested
-        \ call luaeval("require('goda_filer')._file_read(_A)", expand('<amatch>'))
+        \ call luaeval("require('goda_filer')._file_read(_A[1], _A[2])", [expand('<amatch>'), v:cmdarg])
+  autocmd BufWriteCmd goda-filer://* ++nested
+        \ call luaeval("require('goda_filer')._write(_A[1], _A[2], 1, _A[3])",
+        \ [str2nr(expand('<abuf>')), expand('<amatch>'), line('$')])
+  autocmd FileWriteCmd goda-filer://* ++nested
+        \ call luaeval("require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4])",
+        \ [str2nr(expand('<abuf>')), expand('<amatch>'), line("'["), line("']")])
+  autocmd FileAppendCmd goda-filer://* ++nested
+        \ call luaeval("require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4], true)",
+        \ [str2nr(expand('<abuf>')), expand('<amatch>'), line("'["), line("']")])
   autocmd SessionLoadPost * ++nested
         \ if !empty(filter(getwininfo(), {_, w -> bufname(w.bufnr) =~# '^goda-filer://'}))
         \ | call luaeval("require('goda_filer')._restore()") | endif

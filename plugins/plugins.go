@@ -65,7 +65,7 @@ func (f MarkerFunc) Marks(ctx context.Context, b backend.Backend, dir string, na
 // LocalPath is the path of p of b in the local file system, for a plugin
 // that works on local files (backend.Localizer).
 func LocalPath(b backend.Backend, p string) (string, bool) {
-	l, ok := b.(backend.Localizer)
+	l, ok := backend.As[backend.Localizer](b)
 	if !ok {
 		return "", false
 	}

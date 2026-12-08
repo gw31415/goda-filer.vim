@@ -22,6 +22,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -165,18 +166,56 @@ type Writer interface {
 // Writable is the Writer of b, when b can be changed now (it has one, and
 // is not Info.ReadOnly).
 func Writable(b Backend) (Writer, bool) {
-	w, ok := b.(Writer)
+	w, ok := As[Writer](b)
 	if !ok || b.Info().ReadOnly {
 		return nil, false
 	}
 	return w, true
 }
 
+// Wrapper is a backend made from another one (ReadOnly, or a wrapper of
+// your own that changes a few methods). As looks through it for the
+// capabilities it does not have itself, so a wrapper needs to forward none
+// of them.
+type Wrapper interface {
+	Unwrap() Backend
+}
+
+// As is the capability T (Writer, Neighbor, an interface of your own) of
+// b: b itself when it has it, else what b wraps (Wrapper), and so on. The
+// filer asks for every capability with As. A ReadOnly backend has none of
+// the capabilities that change it.
+func As[T any](b Backend) (T, bool) {
+	var zero T
+	for b != nil {
+		if t, ok := b.(T); ok {
+			return t, true
+		}
+		if _, ro := b.(readOnly); ro && changes[reflect.TypeFor[T]()] {
+			return zero, false
+		}
+		w, ok := b.(Wrapper)
+		if !ok {
+			break
+		}
+		b = w.Unwrap()
+	}
+	return zero, false
+}
+
+// The capabilities that change a backend.
+var changes = map[reflect.Type]bool{
+	reflect.TypeFor[Writer]():    true,
+	reflect.TypeFor[Mover]():     true,
+	reflect.TypeFor[Copier]():    true,
+	reflect.TypeFor[Purger]():    true,
+	reflect.TypeFor[Symlinker](): true,
+	reflect.TypeFor[Editor]():    true,
+}
+
 // ReadOnly is b as a backend that cannot be changed: Info.ReadOnly, and
-// none of its capabilities that change it (Writer, Mover, Copier, Purger,
-// Symlinker, Editor). Linker, Localizer, SelfMarker, Neighbor and the
-// descriptions of Guide are kept (with nothing to choose, as nothing can be
-// changed).
+// (through As) none of its capabilities that change it (Writer, Mover,
+// Copier, Purger, Symlinker, Editor). Every other capability is kept.
 func ReadOnly(b Backend) Backend { return readOnly{b} }
 
 type readOnly struct{ b Backend }
@@ -193,43 +232,7 @@ func (r readOnly) List(ctx context.Context, dir string) ([]Entry, error) {
 func (r readOnly) Open(ctx context.Context, p string) (io.ReadCloser, error) {
 	return r.b.Open(ctx, p)
 }
-func (r readOnly) LocalPath(p string) (string, bool) {
-	if l, ok := r.b.(Localizer); ok {
-		return l.LocalPath(p)
-	}
-	return "", false
-}
-func (r readOnly) Readlink(ctx context.Context, p string) (string, error) {
-	if l, ok := r.b.(Linker); ok {
-		return l.Readlink(ctx, p)
-	}
-	return "", ErrNotSupported
-}
-func (r readOnly) Marks(ctx context.Context, dir string, names []string) (map[string]Mark, error) {
-	if m, ok := r.b.(SelfMarker); ok {
-		return m.Marks(ctx, dir, names)
-	}
-	return nil, nil
-}
-func (r readOnly) Choices(context.Context, string) ([]Choice, error) { return nil, nil }
-func (r readOnly) Describe(ctx context.Context, p, text string) (string, error) {
-	if g, ok := r.b.(Guide); ok {
-		return g.Describe(ctx, p, text)
-	}
-	return "", nil
-}
-func (r readOnly) Enter(p string) (string, bool) {
-	if n, ok := r.b.(Neighbor); ok {
-		return n.Enter(p)
-	}
-	return "", false
-}
-func (r readOnly) Parent() (string, string, bool) {
-	if n, ok := r.b.(Neighbor); ok {
-		return n.Parent()
-	}
-	return "", "", false
-}
+func (r readOnly) Unwrap() Backend { return r.b }
 
 // Mover moves src to dst within the backend (a file or a directory with
 // its contents). dst does not exist and its parent does. Without it the

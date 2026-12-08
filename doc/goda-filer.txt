@@ -62,11 +62,7 @@ With lazy.nvim: >lua
 The binary is built in stdpath('cache')/goda-filer/ from the configuration
 module (|goda-filer-config|); goda.vim rebuilds it when its sources change.
 
-Lazy loading is fine: the functions load the plugin.
-
-Reading a directory or a file waits for the backend, as |:edit| waits for a
-file (a slow remote makes Neovim wait); a save is applied in the
-background (|goda-filer-save|). With a plugin manager
+Lazy loading is fine: the functions load the plugin. With a plugin manager
 that loads goda.vim only through Vim script (rsplug), call
 |goda_filer#open()| and not the Lua function first.
 
@@ -80,6 +76,10 @@ Open a directory in the current window, as |:edit| would: >vim
 Map a key of your own to it: >vim
 	nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 <
+Reading a directory or a file waits for the backend, as |:edit| waits for a
+file (a slow remote makes Neovim wait); a save is applied in the
+background (|goda-filer-save|).
+
 						*goda-filer-buffer-name*
 A filer buffer is named "goda-filer://{spec}"; a second buffer of the same
 spec (|goda_filer.open()| with "new") is "goda-filer://2/{spec}", a third
@@ -95,6 +95,18 @@ buffer named "goda-filer://{spec}" that |:write| writes back. A file with a
 local path is opened by that path, even through "goda-filer://". To name
 the buffers otherwise, set |g:goda_filer_bufname|.
 
+Such a name works as a file name with the commands that write, from any
+buffer: ":write goda-filer://{spec}", ":{range}write", ":write >>" and
+|:saveas| (the buffer then edits that file), with |++opt| (++enc, ++ff)
+as for a file. |:saveas| or |:file| of a file of a backend to a path makes
+it an ordinary buffer of that path. A file of a backend moved by a save
+keeps its buffer, under the new name.
+
+A session (|:mksession|) restores one window for each filer buffer: Vim
+cannot give one buffer that it does not read itself to two windows. For a
+second window that a session keeps, open a second buffer (|goda_filer.open()|
+with "new").
+
 A move inside the filer (<CR> on a directory, the parent) reads the new
 directory in the same buffer when it has no edits and no other window shows
 it; otherwise in a new buffer, so that a line cut from it can be put in the
@@ -108,13 +120,14 @@ read in it, so that the window keeps its alternate file and jumps. >lua
 	vim.g.loaded_netrwPlugin = 1
 	vim.api.nvim_create_autocmd('BufEnter', {
 	  callback = function(a)
-	    if vim.bo[a.buf].buftype ~= '' or vim.fn.isdirectory(a.file) == 0 then
+	    local dir = vim.fn.isdirectory(a.file) == 1
+	    if vim.bo[a.buf].buftype ~= '' or not dir then
 	      return
 	    end
 	    vim.schedule(function()
 	      if vim.api.nvim_get_current_buf() == a.buf then
-	        require('goda_filer').open(
-	          'local:' .. vim.fn.fnamemodify(a.file, ':p'), { replace = a.buf })
+	        local spec = 'local:' .. vim.fn.fnamemodify(a.file, ':p')
+	        require('goda_filer').open(spec, { replace = a.buf })
 	      end
 	    end)
 	  end,
@@ -160,7 +173,10 @@ EDITING AND SAVING				*goda-filer-edit*
 Each line is an entry: its indent says which directory it is in (two
 spaces a level), its text is the name. A hidden ID at the start of the line
 says which entry it is; it is concealed ('conceallevel' 2 in the filer's
-windows) and kept by yank and put.
+windows) and kept by yank and put. Insert starts after it (|I|, |gI|), and
+when a change rewrites it (|cc|, |S|, ":s/^/new_/", a ":s" on digits,
+<BS> into it) while no line comes or goes, the line gets its ID back: a
+name typed again is a rename.
 
 	rename		edit the name, |:write|
 	create		add a line; a name ending in "/" is a directory;
@@ -348,12 +364,20 @@ g:goda_filer_bufname		Lua function (default none)
 	(|goda-filer-buffer-name|). A name that is not "goda-filer://..."
 	is not read by the plugin's |BufReadCmd|: read it in your own with
 	|goda_filer.open()| and "buf". >lua
-	-- A file of a local path relative to the current directory.
+	-- gitstatus:{dir} named gitstatus://{dir, with ~}, and read so.
 	vim.g.goda_filer_bufname = function(t)
-	  if not t.dir and t.local_path then
-	    return vim.fn.fnamemodify(t.local_path, ':.')
+	  local dir = t.spec:match('^gitstatus:(.*)$')
+	  if dir and t.dir and t.n == 1 then
+	    return 'gitstatus://' .. vim.fn.fnamemodify(dir, ':~')
 	  end
 	end
+	vim.api.nvim_create_autocmd('BufReadCmd', {
+	  pattern = 'gitstatus://*',
+	  callback = function(a)
+	    local dir = vim.fn.expand(a.match:sub(#'gitstatus://' + 1))
+	    require('goda_filer').open('gitstatus:' .. dir, { buf = a.buf })
+	  end,
+	})
 <
 					*g:goda_filer#config_dir*
 g:goda_filer#config_dir		string
@@ -394,7 +418,8 @@ open({spec} [, {opts}])
 	  replace	the buffer of the current window that stands for
 			the directory (|goda-filer-netrw|)
 
-				*goda_filer#open_file()* *goda_filer.open_file()*
+							*goda_filer#open_file()*
+							*goda_filer.open_file()*
 goda_filer#open_file({spec} [, {opts}])
 open_file({spec} [, {opts}])
 	Open the file {spec} of a backend with no local path. |:edit| reads
@@ -589,7 +614,8 @@ gitlog:). Example, with mini.icons: >lua
 	return {
 	  icon = function(e)
 	    if e.kind == 'commit' then return '', 'MiniIconsOrange' end
-	    return require('mini.icons').get(e.dir and 'directory' or 'file', e.name)
+	    local cat = e.dir and 'directory' or 'file'
+	    return require('mini.icons').get(cat, e.name)
 	  end,
 	}
 <
@@ -625,7 +651,8 @@ For example, |gx| that mounts the entry when it has no local path: >lua
 	vim.keymap.set('n', 'gx', function()
 	  local e = require('goda_filer').entry()
 	  if e then
-	    require('goda_filer.mount').open(e, { root = e.spec, keep = 'nvim' })
+	    local mount = require('goda_filer.mount')
+	    mount.open(e, { root = e.spec, keep = 'nvim' })
 	  end
 	end, { buffer = true })
 <

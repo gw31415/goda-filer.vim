@@ -332,7 +332,7 @@ func (s *Session) Resolve(ctx context.Context, spec string) (Resolved, error) {
 	} else if !isNotExist(err) {
 		return Resolved{}, fmt.Errorf("%s: %w", spec, err)
 	}
-	if l, ok := r.B.(backend.Localizer); ok {
+	if l, ok := backend.As[backend.Localizer](r.B); ok {
 		if p, ok := l.LocalPath(r.Dir); ok {
 			out.LocalPath = p
 		}
@@ -363,7 +363,7 @@ func (s *Session) Open(ctx context.Context, buf int, spec string) (*View, error)
 	s.backends[r.Key] = r.B
 	root := s.node(r.Key, r.Dir, backend.Dir, e.LinkDir)
 	v := &View{Buf: buf, Spec: spec, Key: r.Key, Root: root.ID, Expanded: map[int]bool{}, Labeled: r.B.Info().Labeled}
-	_, v.Edited = r.B.(backend.Editor)
+	_, v.Edited = backend.As[backend.Editor](r.B)
 	s.views[buf] = v
 	return v, nil
 }
@@ -430,7 +430,7 @@ func (s *Session) marks(ctx context.Context, b backend.Backend, key, dir string,
 		names[i] = e.Name
 	}
 	var own map[string]backend.Mark
-	if m, ok := b.(backend.SelfMarker); ok {
+	if m, ok := backend.As[backend.SelfMarker](b); ok {
 		own, _ = m.Marks(ctx, dir, names)
 	}
 	if len(s.opts.Markers) == 0 {
@@ -787,12 +787,12 @@ func (s *Session) entry(id int) (EntryInfo, error) {
 	if b.Info().Labeled {
 		info.Label = n.Label
 	}
-	if nb, ok := b.(backend.Neighbor); ok {
+	if nb, ok := backend.As[backend.Neighbor](b); ok {
 		if spec, ok := nb.Enter(n.Path); ok {
 			info.Enter = spec
 		}
 	}
-	if l, ok := b.(backend.Localizer); ok {
+	if l, ok := backend.As[backend.Localizer](b); ok {
 		if p, ok := l.LocalPath(n.Path); ok {
 			info.LocalPath = p
 		}
@@ -832,14 +832,14 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 		// The name of the root in its parent, for the cursor there.
 		info["parent_name"] = backend.Base(n.Path)
 	}
-	if nb, ok := b.(backend.Neighbor); ok {
+	if nb, ok := backend.As[backend.Neighbor](b); ok {
 		if n.Path == "" {
 			if spec, name, ok := nb.Parent(); ok {
 				info["parent"], info["parent_name"] = spec, name
 			}
 		}
 	}
-	if l, ok := b.(backend.Localizer); ok {
+	if l, ok := backend.As[backend.Localizer](b); ok {
 		if p, ok := l.LocalPath(n.Path); ok {
 			info["local_path"] = p
 		}

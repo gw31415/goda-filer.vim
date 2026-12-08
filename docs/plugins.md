@@ -50,11 +50,11 @@ func main() {
 
 バックエンドを書くときは `backend.Opener` を実装する。`OpenRoot(ctx, path)` はドメインより後ろのパスを受け取り、`backend.Root{B, Key, Dir}` を返す。`Key` は spec のうち `Dir` より前の部分（local なら `/`、rclone なら `gdrive:`）で、バッファの名前は `ドメイン:` + `Key` + `Dir` になる。開けないパスにはエラーを返す。
 
-`backend.Backend` は読むための4つのメソッド（`Info`・`Stat`・`List`・`Open`）だけで、ほかは型アサーションで見つける任意の能力。core は形式ごとの特別扱いを持たず、どのバックエンドもこの能力だけで扱う。読むだけのバックエンドは4つだけを書けばよい。
+`backend.Backend` は読むための4つのメソッド（`Info`・`Stat`・`List`・`Open`）だけで、ほかは `backend.As[T](b)` で見つける任意の能力。`As` は b 自身に無ければ、b が包むバックエンド（`backend.Wrapper` の `Unwrap()`）を順に見る。だから一部のメソッドだけを変える自分のラッパーは、`Unwrap` を書けば能力を一つも転送しなくてよい（自分の能力のインターフェースも同じく見つかる）。能力を使うときも型アサーションでなく `As` で取る。core は形式ごとの特別扱いを持たず、どのバックエンドもこの能力だけで扱う。読むだけのバックエンドは4つだけを書けばよい。
 
 | 能力 | 何をするか |
 |---|---|
-| `Writer` | `Put`・`Mkdir`・`Remove`。これ（か `Editor`）が無いバックエンドは読み取り専用。`backend.Writable(b)` で取り出し、`backend.ReadOnly(b)` で書けるバックエンドを読み取り専用にして渡せる |
+| `Writer` | `Put`・`Mkdir`・`Remove`。これ（か `Editor`）が無いバックエンドは読み取り専用。`backend.Writable(b)` で取り出し、`backend.ReadOnly(b)` で書けるバックエンドを読み取り専用にして渡せる（`As` で変更の能力が見えなくなり、ほかの能力は残る） |
 | `Mover`・`Copier`・`Purger`・`Localizer` | 移動・コピー・中身ごとの削除・ローカルのパス。無ければ `Writer` で代える（コピーは `Open` と `Put`） |
 | `Linker`・`Symlinker` | シンボリックリンクの先を読む・作る |
 | `Editor` | バッファの保存を自分で行う（下） |

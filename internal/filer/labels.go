@@ -25,7 +25,7 @@ func (s *Session) guide(line string) (g backend.Guide, n Node, text string, col,
 	if !found {
 		return nil, Node{}, "", 0, 0, false
 	}
-	if g, ok = s.backends[p.Key].(backend.Guide); !ok {
+	if g, ok = backend.As[backend.Guide](s.backends[p.Key]); !ok {
 		return nil, Node{}, "", 0, 0, false
 	}
 	return g, *p, text, col, end, true

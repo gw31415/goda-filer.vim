@@ -29,7 +29,7 @@ func TestReadOnlyKeepsWhatDoesNotChange(t *testing.T) {
 	if _, ok := Writable(ro); ok || !ro.Info().ReadOnly {
 		t.Fatal("still writable")
 	}
-	n, ok := ro.(Neighbor)
+	n, ok := As[Neighbor](ro)
 	if !ok {
 		t.Fatal("no Neighbor")
 	}
@@ -39,11 +39,32 @@ func TestReadOnlyKeepsWhatDoesNotChange(t *testing.T) {
 	if s, name, ok := n.Parent(); !ok || s != "log:" || name != "x" {
 		t.Fatalf("Parent: %q %q %v", s, name, ok)
 	}
-	g := ro.(Guide)
-	if c, _ := g.Choices(context.Background(), "a"); len(c) != 0 {
-		t.Fatalf("Choices: %v", c)
-	}
+	g, _ := As[Guide](ro)
 	if d, _ := g.Describe(context.Background(), "a", ""); d != "about a" {
 		t.Fatalf("Describe: %q", d)
 	}
+	for _, ok := range []bool{has[Writer](ro), has[Mover](ro), has[Editor](ro)} {
+		if ok {
+			t.Fatal("a capability that changes it")
+		}
+	}
+	// A capability of your own, through a wrapper of your own.
+	if _, ok := As[sizer](wrap{ReadOnly(sized{})}); !ok {
+		t.Fatal("own capability lost")
+	}
+	if _, ok := As[Writer](wrap{nb{}}); !ok {
+		t.Fatal("Writer not found through a wrapper")
+	}
 }
+
+func has[T any](b Backend) bool { _, ok := As[T](b); return ok }
+
+type sizer interface{ Size() int64 }
+
+type sized struct{ nb }
+
+func (sized) Size() int64 { return 1 }
+
+type wrap struct{ Backend }
+
+func (w wrap) Unwrap() Backend { return w.Backend }

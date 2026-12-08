@@ -142,7 +142,7 @@ func (r *run) do(p *Plan) error {
 			continue
 		}
 		j.done = true
-		if err := s.backends[j.key].(backend.Editor).Apply(r.ctx, j.edit); err != nil {
+		if err := editorOf(s.backends[j.key]).Apply(r.ctx, j.edit); err != nil {
 			return fail(op, err)
 		}
 		for _, o := range p.Ops {
@@ -348,7 +348,7 @@ func (r *run) move(k1, p1, k2, p2 string) error {
 		return fmt.Errorf("cannot move %s into itself (%s)", r.s.display(k1, p1), r.s.display(k2, p2))
 	}
 	if k1 == k2 {
-		if m, ok := r.s.backends[k1].(backend.Mover); ok {
+		if m, ok := backend.As[backend.Mover](r.s.backends[k1]); ok {
 			err := m.Move(r.ctx, p1, p2)
 			if !errors.Is(err, backend.ErrNotSupported) {
 				return err
@@ -370,7 +370,7 @@ func (r *run) copyTree(k1, p1, k2, p2 string) error {
 		return err
 	}
 	if k1 == k2 {
-		if c, ok := b1.(backend.Copier); ok {
+		if c, ok := backend.As[backend.Copier](b1); ok {
 			err := c.Copy(r.ctx, p1, p2)
 			if !errors.Is(err, backend.ErrNotSupported) {
 				return err
@@ -397,8 +397,8 @@ func (r *run) copyTree(k1, p1, k2, p2 string) error {
 		}
 		return nil
 	case backend.Symlink:
-		l1, ok1 := b1.(backend.Linker)
-		l2, ok2 := b2.(backend.Symlinker)
+		l1, ok1 := backend.As[backend.Linker](b1)
+		l2, ok2 := backend.As[backend.Symlinker](b2)
 		if ok1 && ok2 {
 			t, err := l1.Readlink(r.ctx, p1)
 			if err != nil {
@@ -424,7 +424,7 @@ func (r *run) copyTree(k1, p1, k2, p2 string) error {
 // removeTree removes (k, p) with its contents, for good.
 func (r *run) removeTree(k, p string) error {
 	b := r.s.backends[k]
-	if pu, ok := b.(backend.Purger); ok {
+	if pu, ok := backend.As[backend.Purger](b); ok {
 		e, err := b.Stat(r.ctx, p)
 		if err != nil {
 			return err

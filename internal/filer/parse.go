@@ -121,7 +121,7 @@ func (s *Session) parseBuffer(v *View, lines []string, ps *problems) []*pline {
 			if ok {
 				pl.dir = n.isDir()
 			} else {
-				ps.at(pl, "unknown-entry", fmt.Sprintf("unknown entry /%d: type the line again without it", id))
+				ps.at(pl, "unknown-entry", fmt.Sprintf("unknown entry /%d: the hidden ID of this line was changed; undo the change", id))
 				pl.id = 0
 			}
 		}

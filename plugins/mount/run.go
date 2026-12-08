@@ -224,7 +224,7 @@ func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spe
 // read-only without one).
 func readOnly(b backend.Backend) bool {
 	_, w := backend.Writable(b)
-	_, editor := b.(backend.Editor)
+	_, editor := backend.As[backend.Editor](b)
 	return !w || b.Info().Labeled || editor
 }
 

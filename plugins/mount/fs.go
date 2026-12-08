@@ -279,7 +279,7 @@ func (f *bfs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object
 		return nil, fs.ErrorPermissionDenied
 	}
 	so, ok := src.(*object)
-	mv, can := f.b.(backend.Mover)
+	mv, can := backend.As[backend.Mover](f.b)
 	if !ok || so.f != f || !can {
 		return nil, fs.ErrorCantMove
 	}
@@ -319,7 +319,7 @@ func (f *bfs) DirMove(ctx context.Context, src fs.Fs, srcRemote, dstRemote strin
 	if f.readOnly(parentOf(srcRemote)) || f.readOnly(parentOf(dstRemote)) {
 		return fs.ErrorPermissionDenied
 	}
-	mv, can := f.b.(backend.Mover)
+	mv, can := backend.As[backend.Mover](f.b)
 	if sf, ok := src.(*bfs); !ok || sf != f || !can {
 		return fs.ErrorCantDirMove
 	}
