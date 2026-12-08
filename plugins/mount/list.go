@@ -20,7 +20,7 @@ import (
 )
 
 // Base is the directory of the state directories of the mounts (one for
-// each root): the same as lua/goda_filer_mount.lua makes them in.
+// each root): the same as lua/goda_filer/mount.lua makes them in.
 func Base() string {
 	return filepath.Join(os.TempDir(), "goda-filer-"+strconv.Itoa(os.Getuid()), "mnt")
 }
@@ -193,7 +193,7 @@ func (l *list) Check(_ context.Context, e backend.Edit, _ bool) ([]backend.Chang
 	for i, x := range e.Items {
 		switch {
 		case x.Path == "":
-			refuse(i, "a mount cannot be added here: mount with require('goda_filer_mount')")
+			refuse(i, "a mount cannot be added here: mount with require('goda_filer.mount')")
 		case seen[x.Path]:
 			refuse(i, "a mount cannot be copied: delete this line")
 		case x.Parent != -1:

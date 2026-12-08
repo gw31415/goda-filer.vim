@@ -26,7 +26,7 @@
 //
 // A conflict is marked resolved with an index letter (UU → M.). A discard
 // and a delete cannot be undone, so the filer always asks first; a stage
-// or an unstage alone may be saved without asking (auto_confirm_simple).
+// or an unstage alone makes a simple plan (g:goda_filer_confirm decides).
 // A file in the work tree has its local path, so the editor opens the file
 // itself; a deleted one is read (read-only) from the index or HEAD.
 //

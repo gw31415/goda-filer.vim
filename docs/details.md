@@ -11,10 +11,12 @@ README に書いていない細かい動きと、設定の仕方。UI は [fyler
 - 編集のあるバッファを消すには `!` が要る（`:bdelete!`）。`!` で消すと、そのバッファの編集は捨てる。そこから切り取って別のバッファに貼った行はコピーになり、元のファイルは残る。
 - 行の文字は項目のラベルで、ふつうはラベルが名前。書き換えると名前の変更になる。バックエンドが名前とは別のラベルを持つとき（`gitstatus:` の状態の2文字。[gitstatus](gitstatus.md)）は、名前は行の後ろに飾りの文字で出て、行の文字を書き換えるとそのバックエンドの操作になる。そのバッファでは行を足す・移す・複製することはできず（保存の前に診断で止める）、行を消すとそのバックエンドの削除になる。ディレクトリは最初から開いて出る。
 - 末尾に `/` を付けた名前はディレクトリになる。`a/b/c.txt` のように書くと途中のディレクトリも作る。
-- 小さなローカルの変更（作成 5 件・移動 1 件・コピー 1 件まで、削除なし）は確認なしで実行する。
-  それ以外は確認の窓が出て、`y` か `<CR>` で実行、`n`・`q`・`<Esc>` でやめる。
+- 保存の前に確認の窓が出て、`y` で実行、`n`・`q`・`<Esc>` でやめる（窓の filetype は `goda_filer_confirm`、キーは `<Plug>(goda-filer-confirm-yes)`・`<Plug>(goda-filer-confirm-no)`）。
+  聞かないようにするには `g:goda_filer_confirm` を偽にするか、計画を受けて聞くかどうかを返す Lua の関数にする（`:help g:goda_filer_confirm`）。
+  取り消せない変更（`gitstatus:` で変更を捨てる）とバックエンドの警告（push 済みのコミットの書き換え）は、いつも聞く。
+- 保存は裏で進む。その間ファイラのバッファは変えられず、`require('goda_filer').cancel()` で次の段の前に止められる。済むと `User GodaFilerSaved`（`data` は `{ok, ops, left}`）が出る。
 - 失敗したら、そこで止まる。何が済んで何が残ったかを知らせる。
-- rclone のリモートのファイルは、`open_file(spec, {buf = …})` で読んだバッファで開き、`:write` でリモートに書き戻す（どのバッファで開くかは設定が決める。下の「開くバッファと名前」）。
+- rclone のリモートのファイルは `goda-filer://spec` という名前のバッファで開き、`:write` でリモートに書き戻す（`BufWritePre`・`BufWritePost` も出る）。
 
 ### 貼り付け
 
@@ -41,19 +43,20 @@ README に書いていない細かい動きと、設定の仕方。UI は [fyler
 
 ### 組み込みの言語サーバー
 
-ファイラのバッファを開くと、goda-filer は自分の言語サーバー（`goda_filer`）を host のプロセスの中で立て、Neovim の LSP クライアント（`vim.lsp.start`）でそのバッファにつなぐ。設定は要らない。サーバーは最初のファイラのバッファで立ち、Unix のソケット（`$TMPDIR/goda-filer-<uid>/lsp-<pid>.sock`。Windows では `127.0.0.1` の TCP）で待つ。
+ファイラのバッファを開くと、goda-filer は自分の言語サーバー（クライアントの名前は `goda-filer`）を host のプロセスの中で立て、Neovim の LSP クライアント（`vim.lsp.start`）でそのバッファにつなぐ。設定は要らない。サーバーは最初のファイラのバッファで立ち、Unix のソケット（`$TMPDIR/goda-filer-<uid>/lsp-<pid>.sock`。Windows では `127.0.0.1` の TCP）で待つ。
 
 - 診断: 保存できない編集（`duplicate`・`exists`・`read-only`・`bad-edit` など。同じ場所のもう一方の行は `relatedInformation`）と、保存はできるが知っておくこと（`edit-warning`。Warning）。`]d`・`[d`、サイン、virtual text、float、`setloclist`、Trouble は `vim.diagnostic.config()` のとおり。保存のときにだけ分かる `exists`・`read-only` は、そのバッファが変わるまで出たまま。
 - 補完（`textDocument/completion`）: バックエンドが `backend.Guide`（[プラグイン](plugins.md)）のバッファ（`gitstatus:` など）で、項目の行に書けるラベルと、それぞれで何が起きるか（`detail`）、意味（`documentation`）。候補はラベル全体を置き換える（`textEdit`）。
 - ホバー（`textDocument/hover`）: カーソルの行の項目の説明（`backend.Guide` の `Describe`。コミットなら `git show`）。
 
-キーは割り当てないので、組み込みの補完（`vim.lsp.completion`、`<C-x><C-o>`）や ddc・nvim-cmp の LSP のソース、`K` など、クライアントのもので使う。goda-filer の分だけ見た目を変えるときは、`vim.lsp.get_clients({ name = 'goda_filer' })` のクライアントの namespace（`vim.lsp.diagnostic.get_namespace(client.id)`）に `vim.diagnostic.config(opts, ns)` する。位置は `positionEncoding` に utf-8 を挙げたクライアント（Neovim）にはバイトで、ほかには UTF-16 に直して送る。
+キーは割り当てないので、組み込みの補完（`vim.lsp.completion`、`<C-x><C-o>`）や ddc・nvim-cmp の LSP のソース、`K` など、クライアントのもので使う。goda-filer の分だけ見た目を変えるときは、`vim.lsp.get_clients({ name = 'goda-filer' })` のクライアントの namespace（`vim.lsp.diagnostic.get_namespace(client.id)`）に `vim.diagnostic.config(opts, ns)` する。位置は `positionEncoding` に utf-8 を挙げたクライアント（Neovim）にはバイトで、ほかには UTF-16 に直して送る。
+LSP につなぎたくなければ `let g:goda_filer_lsp = v:false`。診断は `vim.diagnostic` で出し、補完とホバーは無くなる。
 
 Vim で使えるようにするときは、同じサーバーに vim-lsp や yegappan/lsp から標準入出力（`nc -U`）でつなぐ形にする予定（まだ無い）。Vim 9 には組み込みの LSP クライアントが無い。
 
 ## undo
 
-undo は編集だけのもの。oil.nvim と同じく、undo は保存をまたがない。バッファがディスクを読むたび（開いたとき、`<C-l>` や `:edit` で読み直したとき、隠しファイルを切り替えたとき、保存のあと）に undo の履歴を消す。
+undo は編集だけのもの。oil.nvim と同じく、undo は保存をまたがない。バッファがディスクを読むたび（開いたとき、`<Plug>(goda-filer-refresh)` や `:edit` で読み直したとき、隠しファイルを切り替えたとき、保存のあと）に undo の履歴を消す。
 
 - 保存前の編集は `u` で戻せる。保存は `u` で取り消せない。消したものは、trash のプラグインを入れていれば（既定で入っている）ゴミ箱から手で戻す。
 - 保存すると、変更のなかったものも含めて全てのファイラのバッファがディスクを読み直す。
@@ -64,13 +67,13 @@ undo は編集だけのもの。oil.nvim と同じく、undo は保存をまた�
 - 消した行を打ち直しただけ（同じ場所・同じ名前・同じ種類）なら、元のものとして扱い、何もしない。
 - 編集を含むディレクトリは閉じられない。`zM` は編集のないディレクトリだけを閉じ、残したものを知らせる。
 - 編集のあるバッファからも `-` や別のディレクトリへ移れる。バッファはディレクトリ（開いた根）ごとに1つで、移っても元のバッファは隠れて残る。各バッファが自分の履歴を持ち、戻れば編集も履歴もそのまま。編集のないバッファは、戻ったときにディスクを読み直す（履歴は消える）。
-- ファイラの中での移動（`<CR>` でディレクトリに入る、親へ移る）は、今のバッファに編集が無ければ、設定が対応していれば（下の `reuse`）同じバッファに行き先を読み直し、バッファを増やさない。編集がある、ほかのウィンドウにも出ている、行き先が既に別のバッファで開いているときは新しいバッファに開く。`open()` で外から開くときはいつも別のバッファ（開いていればそれ）なので、そうして開いたディレクトリ同士は `<C-^>` で行き来できる。隠れたバッファを時間で消すことはしない。
-- 読み直し（`<C-l>`）と隠しファイルの切り替えは、編集を保存するか取り消してから行う。
+- ファイラの中での移動（`<CR>` でディレクトリに入る、親へ移る）は、今のバッファに編集が無ければ、同じバッファに行き先を読み直し、バッファを増やさない。編集がある、ほかのウィンドウにも出ている、行き先が既に別のバッファで開いているときは新しいバッファに開く。`open()` で外から開くときはいつも別のバッファ（開いていればそれ）なので、そうして開いたディレクトリ同士は `<C-^>` で行き来できる。隠れたバッファを時間で消すことはしない。
+- 読み直し（`<Plug>(goda-filer-refresh)`）と隠しファイルの切り替えは、編集を保存するか取り消してから行う。
 - 履歴はファイルに残さない（`undofile` は使わない）。
 
 ## 開き方とキー
 
-ユーザーコマンドも開くキーも用意しない。`goda_filer#open(spec [, opts])`（Lua では `require('goda_filer').open(spec, opts)`）で開く。
+ユーザーコマンドも開くキーも用意しない。`goda_filer#open(spec [, opts])`（Lua では `require('goda_filer').open(spec, opts)`）か、`:edit goda-filer://spec` で開く。
 
 spec は `ドメイン:パス` で、ドメインは省けない。
 
@@ -81,9 +84,9 @@ spec は `ドメイン:パス` で、ドメインは省けない。
 
 ドメインの名前は、設定の `main.go` がバックエンドを並べるときに付ける（下の「ドメインとバックエンドを選ぶ」）。
 設定に無いドメインやドメインの無い spec はエラーになり、何も開かない。
-spec は正規化される（`~` を展開し、`.` や末尾の `/` を取る）。どのバッファに開くか、その名前は設定が決める（下の「開くバッファと名前」）。
+spec は正規化される（`~` を展開し、`.` や末尾の `/` を取る）。項目やバッファの spec を `ドメイン`・`キー`（rclone のリモートや Git のリポジトリなど、バックエンドが root に持つもの）・`パス` に分けたものは `entry()`・`info()` が返す。
 
-`opts` の `new` を真にすると、開いていても新しいバッファで開くよう設定に頼む（`call goda_filer#open('local:~/src', #{new: v:true})`）。
+`opts.new` を真にすると、開いていても新しいバッファで開く（`call goda_filer#open('local:~/src', #{new: v:true})`）。
 
 ファイラの中のキーは Vim の普通の仕組みで決める。どの動作にも `<Plug>(goda-filer-…)` の割り当てがあり、README の既定のキーは `ftplugin/goda_filer.vim` の buffer-local な `nmap` にすぎない。
 既定のキーを使わないなら `let g:no_goda_filer_maps = 1`（`g:no_plugin_maps` でもよい）。
@@ -92,28 +95,31 @@ spec は正規化される（`~` を展開し、`.` や末尾の `/` を取る�
 ```vim
 " ~/.config/nvim/after/ftplugin/goda_filer.vim
 nmap <buffer> g. <Plug>(goda-filer-toggle-hidden)
-nmap <buffer> <C-]> <Plug>(goda-filer-enter)
+nmap <buffer> <C-l> <Plug>(goda-filer-refresh)
 ```
 
 | `<Plug>` | 動作 |
 |---|---|
-| `(goda-filer-select)` | ディレクトリなら開閉、ファイルなら開く |
+| `(goda-filer-open)` | ディレクトリなら入る（編集が無ければ同じバッファで）、ファイルなら開く（既定は `<CR>`） |
+| `(goda-filer-toggle-or-open)` | ディレクトリならその場で開閉、ファイルなら開く（既定のキーなし） |
 | `(goda-filer-parent)` | 親ディレクトリへ |
 | `(goda-filer-toggle)` / `(goda-filer-expand)` / `(goda-filer-collapse)` / `(goda-filer-collapse-all)` | 開閉 / 開く / 閉じる / 全部閉じる |
-| `(goda-filer-expand-recursive)` / `(goda-filer-expand-all)` | カーソルのディレクトリを下まで全部開く / 全部開く（既定は `zO` / `zR`） |
+| `(goda-filer-expand-recursive)` / `(goda-filer-collapse-recursive)` / `(goda-filer-expand-all)` | 下まで全部開く / 下まで全部閉じる / 全部開く（既定は `zO` / `zC` / `zR`） |
 | `(goda-filer-system-open)` | OS の既定のアプリで開く |
-| `(goda-filer-refresh)` | 読み直す |
+| `(goda-filer-refresh)` | 読み直す（既定のキーなし） |
 | `(goda-filer-enter)` | カーソルのディレクトリをルートにする（既定のキーなし） |
 | `(goda-filer-toggle-hidden)` | 隠しファイルの表示を切り替える（既定のキーなし） |
 
-ディレクトリは最初はどれも閉じて出る。バッファがディスクを読むたび（開いた・読み直した・保存した）に `User GodaFilerRead`（`data` は `{buf, spec}`）が出るので、最初から開いておきたいもの（Git の変更の一覧など）は設定がそこで開く。
+Lua からは `require('goda_filer').run('expand_all', buf)` のように、`<Plug>` の名前の `-` を `_` にして呼ぶ。
+
+ディレクトリは最初はどれも閉じて出る。バッファがディスクを読むたびに `User GodaFilerRead`（`data` は `{buf, spec, reason}`。reason は `open`・`reload`・`hidden`・`save`）が出るので、最初から開いておきたいもの（Git の変更の一覧など）は設定がそこで開く。
 
 ```lua
 vim.api.nvim_create_autocmd('User', {
   pattern = 'GodaFilerRead',
   callback = function(a)
     if a.data.spec:match('^gitstatus:') then
-      vim.api.nvim_buf_call(a.data.buf, function() require('goda_filer').run('expand_all') end)
+      require('goda_filer').run('expand_all', a.data.buf)
     end
   end,
 })
@@ -123,34 +129,36 @@ vim.api.nvim_create_autocmd('User', {
 
 ファイラは今のウィンドウに開き、ファイルも同じウィンドウで開く（netrw と同じ）。分割・タブ・浮動窓などのウィンドウの扱いはこのプラグインでは持たない。`:vsplit | call goda_filer#open('local:' .. getcwd())` のように Vim の操作や自分の設定で組む。戻るには `<C-^>` や `:b#` を使う。
 
-ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor` だけをウィンドウに設定する。`cursorline` や `wrap` などの見た目は `ftplugin/goda_filer.lua` などで自分で決める。
+ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor` だけをウィンドウに（ウィンドウのそのバッファだけに効く形で）設定する。`cursorline` や `wrap` などの見た目は `after/ftplugin/goda_filer.lua` などで自分で決める。
 
-## 開くバッファと名前
+## バッファの名前
 
-goda-filer はバッファの名前を決めない。ファイラで選んだファイルやディレクトリ、`open(spec)`・`open_file(spec)`（`opts.buf` 無し）を開くとき、`User GodaFilerOpen` を出して設定に頼むだけで、何で開くかは設定が決める。設定が無ければ何も開かず、そう知らせる。
+ディレクトリのバッファは `goda-filer://spec`（同じ spec の 2 つ目からは `goda-filer://spec (2)`）、ローカルのパスの無いファイル（リモートのファイル）も `goda-filer://spec`、ローカルのパスのあるファイルはそのパスの名前で開く。
+`goda-filer://` の名前はプラグインの `BufReadCmd` が読むので、`:edit`・`:split`・セッション（`:mksession`・`:restart`）でもそのまま開く。
 
-`data` は次のもの。
+名前を変えたいときは `g:goda_filer_bufname` に、`{spec, dir, local_path, n}` を受けて名前を返す Lua の関数を入れる（`nil` を返せば既定の名前）。`goda-filer://` で始まらない名前は、プラグインの `BufReadCmd` が読まないので、自分の `BufReadCmd` から `open(spec, {buf = バッファ})`・`open_file(spec, {buf = バッファ})` で読む。
 
-| キー | 中身 |
-|---|---|
-| `spec` | 正規化した spec |
-| `dir` | ディレクトリなら真 |
-| `new` | `open(spec, {new = true})` で、開いていても新しいバッファが欲しいとき真 |
-| `reuse` | 行き先を読み直してよい今のバッファ。ファイラの中での移動（`<CR>`、親へ）では編集の無い今のファイラのバッファ、`open(spec, {replace = buf})` ではその `buf`。無視すれば新しいバッファに開く |
-| `local_path` | ファイルにローカルのパスがあればそれ（選んだファイルのときだけ） |
-| `name` | 項目の名前（選んだファイルのときだけ） |
+```lua
+-- ローカルのファイルは作業ディレクトリからの相対パスで
+vim.g.goda_filer_bufname = function(t)
+  if not t.dir and t.local_path then
+    return vim.fn.fnamemodify(t.local_path, ':.')
+  end
+end
+```
 
-`reuse` に応えるには、`open(spec, {buf = reuse})` でそのバッファに読み（読めなければ元のまま `nil` が返る）、`:keepalt file` で名前を変える。`:file` は古い名前の読まれていないバッファを残すので、それは消す。
+ファイラが読んだバッファは、名前によらず `:edit` で読み直せ、`:write` で保存できる。編集のないファイラのバッファは、`open()` でまた見せたときにディスクを読み直す。
 
 ### ディレクトリのバッファから開く（`opts.replace`）
 
 `:edit dir` は、まず空のバッファ（ここでは「代わりのバッファ」）を作る。netrw の代わりにこれをファイラで開くとき（`BufEnter`・`FileType`・`BufReadCmd` などで横取りするとき）は、`open(spec, {replace = そのバッファ})` で開く。代わりのバッファを `:edit` で別のファイラに替えてから消すと、ウィンドウの `#` が消えたバッファを指し、`:edit dir` の前にいたバッファへ `<C-^>` で戻れなくなるため。
 
-- `replace` のバッファは `reuse` として設定に渡り、設定が応えればそのバッファにファイラを読む。ウィンドウのバッファは替わらないので、`#` もジャンプリストもそのまま残る。
-- 設定が別のバッファを出したとき（そのディレクトリが既に開いている、設定が `reuse` に応えない）は、goda-filer が代わりのバッファを消し、ウィンドウの `#` を代わりのバッファの前のもの（`:edit dir` の前にいたバッファ）に戻す。
+- 代わりのバッファにファイラを読む。ウィンドウのバッファは替わらないので、`#` もジャンプリストもそのまま残る。
+- そのディレクトリが既に別のバッファで開いているときは、そのバッファを見せて代わりのバッファを消し、ウィンドウの `#` を `:edit dir` の前にいたバッファに戻す。
 - 今のウィンドウのバッファでないもの、編集のあるもの、ほかのウィンドウにも出ているもの、ファイラのバッファは代わりにしない（`replace` が無いのと同じに開き、残す）。
 
 ```lua
+vim.g.loaded_netrwPlugin = 1
 vim.api.nvim_create_autocmd('BufEnter', {
   callback = function(a)
     if vim.bo[a.buf].buftype ~= '' or vim.fn.isdirectory(a.file) == 0 then return end
@@ -163,66 +171,12 @@ vim.api.nvim_create_autocmd('BufEnter', {
 })
 ```
 
-設定は今のウィンドウに開く。ディレクトリは `open(spec, {buf = …})`、ローカルのパスの無いファイルは `open_file(spec, {buf = …})` でバッファに読む。たとえば `goda-filer://spec` と `goda-filer-file://spec` の名前で開き、その名前の `BufReadCmd` で読む形にすれば、`:edit goda-filer://local:~/src` で開けて、セッションや `:restart` でも戻る。autocmd の中で `:edit` するので `nested = true` が要る。
-
-```lua
-local group = vim.api.nvim_create_augroup('my_goda_filer', {})
-vim.api.nvim_create_autocmd('User', {
-  group = group, pattern = 'GodaFilerOpen', nested = true,
-  callback = function(a)
-    local d = a.data
-    local name
-    if d.dir then
-      name = 'goda-filer://' .. d.spec
-      local n = 1
-      while d.new and vim.fn.bufexists(name) == 1 do
-        n = n + 1
-        name = ('goda-filer://%s (%d)'):format(d.spec, n)
-      end
-      if d.reuse and vim.fn.bufexists(name) == 0 then
-        local old = vim.api.nvim_buf_get_name(d.reuse)
-        if require('goda_filer').open(d.spec, { buf = d.reuse }) == d.reuse then
-          vim.api.nvim_buf_call(d.reuse, function() vim.cmd('keepalt file ' .. vim.fn.fnameescape(name)) end)
-          for _, b in ipairs(vim.api.nvim_list_bufs()) do
-            if b ~= d.reuse and vim.api.nvim_buf_get_name(b) == old and not vim.api.nvim_buf_is_loaded(b) then
-              vim.api.nvim_buf_delete(b, { force = true })
-            end
-          end
-          vim.cmd('buffer ' .. d.reuse)
-        end
-        return
-      end
-    elseif d.local_path then
-      name = vim.fn.fnamemodify(d.local_path, ':~:.') -- 作業ディレクトリからの相対パス
-    else
-      name = 'goda-filer-file://' .. d.spec
-    end
-    vim.cmd.edit(vim.fn.fnameescape(name))
-  end,
-})
-vim.api.nvim_create_autocmd('BufReadCmd', {
-  group = group, pattern = 'goda-filer://*',
-  callback = function(a)
-    local spec = a.match:gsub('^goda%-filer://', ''):gsub(' %(%d+%)$', '')
-    vim.fn['goda_filer#open'](spec, { buf = a.buf })
-  end,
-})
-vim.api.nvim_create_autocmd('BufReadCmd', {
-  group = group, pattern = 'goda-filer-file://*',
-  callback = function(a)
-    vim.fn['goda_filer#open_file'](a.match:gsub('^goda%-filer%-file://', ''), { buf = a.buf })
-  end,
-})
-```
-
-ファイラが読んだバッファは、名前によらず `:edit` で読み直せ、`:write` で保存できる（バッファごとの `BufReadCmd`・`BufWriteCmd` を持つ）。編集のないファイラのバッファは、`open()` でまた見せたときにディスクを読み直す。
-
 ## 同梱しないもの
 
 次のものは goda-filer に入っていない。要るなら自分の設定に書く。
 
-- **開くバッファと名前:** 上の `User GodaFilerOpen`。
-- **既定のファイラ:** `:edit .` などでディレクトリを開いたときに goda-filer で開く。`open()` に `replace` を渡す（上の「ディレクトリのバッファから開く」）。
+- **既定のファイラ:** `:edit .` などでディレクトリを開いたときに goda-filer で開く。上の `replace` の例。
+- **開くキー:** `nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>` など。
 
 ## 遅延読み込み
 
@@ -253,5 +207,9 @@ func main() {
 `stdpath('config')/goda-filer`（または `g:goda_filer#config_dir`）にコピーして `main.go` を書き換える。
 たとえば `"gd": rclonefs.Opener()` にすれば spec は `gd:gdrive:docs` になり、`Trashes` を消せば削除は完全な削除になる。
 自分で書いたバックエンドを足すのも同じ（[プラグイン](plugins.md)）。
-コピーした `go.mod` の `replace` は、このプラグインのディレクトリを指すように直す
-（プラグインはまだリリースしていないので、モジュールを取りに行けない）。
+
+コピーした `go.mod` の最後の `replace` の行（このプラグインの中でビルドするためのもの）は消し、そのディレクトリで
+`go get github.com/gw31415/goda-filer.vim@latest` する。goda.vim の `g:goda#workspace` が設定されていれば（goda.vim に対応したプラグインマネージャーが設定する）、
+go.mod の版によらず、入っているこのプラグインの Go のコードでビルドする。
+
+バックエンドの組み合わせは Go のコードでしか書けないので、既定の組み合わせはこのプラグインの `config/` に Go のモジュールとして持つ。

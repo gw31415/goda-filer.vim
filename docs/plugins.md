@@ -8,7 +8,7 @@ core はファイラの編集・計画・実行と描画だけを持ち、ロー
 |---|---|---|---|
 | Go | バックエンド（root を開く） | spec のドメインで選ぶ | local・rclone・gitstatus・gitlog |
 | Go | ゴミ箱（削除をゴミ箱へ） | 並べた順に聞き、最初に引き受けたもの。どれも引き受けなければ完全に削除 | trash |
-| Go | 印（項目の印） | 並べた全部。同じ項目は先に並べたもの。バックエンド自身の印（`backend.Marker`）が先 | git |
+| Go | 印（項目の印） | 並べた全部。同じ項目は先に並べたもの。バックエンド自身の印（`backend.SelfMarker`）が先 | git |
 | Lua | `icon`（項目のアイコン） | `order` の小さい順に聞き、最初に返したもの。どれも返さなければ ▸・▾ と空白 | （無し。下の例） |
 
 ## Go のプラグイン
@@ -17,20 +17,25 @@ Go のプラグインは値を作る関数を持つだけで、自分では入�
 
 ```go
 func main() {
-	host.Main(godafiler.Plugin(godafiler.Options{
+	opts := godafiler.Options{
 		Backends: map[string]backend.Opener{
-			"local":  local.Opener(),    // spec の local:/home/me
-			"rclone": rclonefs.Opener(), // spec の rclone:drive:photos
+			"local":     local.Opener(),     // spec の local:/home/me
+			"rclone":    rclonefs.Opener(),  // spec の rclone:drive:photos
+			"gitstatus": gitstatus.Opener(), // spec の gitstatus:~/src/proj
 		},
 		Trashes: []plugins.Trash{trash.New()},
 		Markers: []plugins.Marker{git.New()},
-	}))
+	}
+	// gitlog:・gittree:・gitdiff: の3つのドメイン
+	maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}.Openers())
+	mount.Run(opts.Backends, opts.Trashes...) // マウント役として起動されたときは、ここで戻らない
+	host.Main(godafiler.Plugin(opts))
 }
 ```
 
 - `Backends`: バックエンドをドメインの名前ごとに書く。spec の `ドメイン:` より後ろがそのバックエンドに渡る。名前は英小文字で始まり、英小文字・数字・`-`・`_` だけを使う。名前が正しくなければ、どの spec を開いてもそのことがエラーで出る。
 - `Trashes`: ゴミ箱を並べる。名前は要らない。
-- `Markers`: 印を並べる。名前は要らない。コマンドを走らせるなど時間のかかる印は `plugins.Late` を実装する（`Late()` が true を返す）。一覧はその印を少し（50ms）しか待たず、間に合わなければ前に付けた印のまま出して、印は答えが来てから付け足す（`git.New()` がそう。忙しいマシンで git を待って開くのが遅くならないように）。
+- `Markers`: 印を並べる。名前は要らない。コマンドを走らせるなど時間のかかる印は `plugins.Late(m)` で包む。一覧はその印を少し（50ms）しか待たず、間に合わなければ前に付けた印のまま出して、印は答えが来てから付け足す（`git.New()` がそう。忙しいマシンで git を待って開くのが遅くならないように）。
 
 | 関数 | 場所 | 何をするか |
 |---|---|---|
@@ -39,27 +44,29 @@ func main() {
 | `trash.New()` | `plugins/trash` | ローカルのファイルの削除をゴミ箱へ（macOS は `~/.Trash`、ほかは freedesktop.org のゴミ箱） |
 | `git.New()` | `plugins/git` | ローカルの Git の作業ツリーで、名前の後ろに状態（M・A・?・! など）を出す。git を待たない印（`plugins.Late`） |
 | `gitstatus.Opener()` | `plugins/gitstatus` | Git の変更の一覧を開く。行の文字は状態の2文字（`M.`・`.M`・`??` など）で、書き換えるとステージする・外す・変更を捨てる（[詳しい説明](gitstatus.md)） |
-| `gitlog.Domains{…}` の `LogOpener()`・`TreeOpener()`・`ChangesOpener()` | `plugins/gitlog` | Git の履歴を開く。コミットの一覧（編集すると履歴の書き換え）、コミットのツリー全体、コミットで変わったファイルだけの3つのドメイン（[詳しい説明](gitlog.md)） |
-| `mount.Run(backends, trashes...)` | `plugins/mount` | バックエンドではなく、`main.go` の最初で呼ぶ。バイナリをマウント役にもし、ローカルのパスの無い項目を OS のアプリで開けるようにする（[詳しい説明](mount.md)） |
+| `gitlog.Domains{…}.Openers()` | `plugins/gitlog` | Git の履歴を開く。コミットの一覧（編集すると履歴の書き換え）、コミットのツリー全体、コミットで変わったファイルだけの3つのドメイン（[詳しい説明](gitlog.md)） |
+| `mount.Run(backends, trashes...)` | `plugins/mount` | バックエンドではなく、`host.Main` の前で呼ぶ（マウント役として起動されたときは戻らない）。バイナリをマウント役にもし、ローカルのパスの無い項目を OS のアプリで開けるようにする（[詳しい説明](mount.md)） |
 | `mount.ListOpener()` | `plugins/mount` | マウントの一覧を開く。行を消して保存するとそのマウントを外し、行に入るとマウントした元の spec を開く（[詳しい説明](mount.md#マウントの一覧)） |
 
 バックエンドを書くときは `backend.Opener` を実装する。`OpenRoot(ctx, path)` はドメインより後ろのパスを受け取り、`backend.Root{B, Key, Dir}` を返す。`Key` は spec のうち `Dir` より前の部分（local なら `/`、rclone なら `gdrive:`）で、バッファの名前は `ドメイン:` + `Key` + `Dir` になる。開けないパスにはエラーを返す。
 
-`backend.Backend` の7つのメソッド（`Info`・`Stat`・`List`・`Open`・`Put`・`Mkdir`・`Remove`）が要るもので、ほかは型アサーションで見つける任意の能力。core は形式ごとの特別扱いを持たず、どのバックエンドもこの能力だけで扱う。
+`backend.Backend` は読むための4つのメソッド（`Info`・`Stat`・`List`・`Open`）だけで、ほかは型アサーションで見つける任意の能力。core は形式ごとの特別扱いを持たず、どのバックエンドもこの能力だけで扱う。読むだけのバックエンドは4つだけを書けばよい。
 
 | 能力 | 何をするか |
 |---|---|
-| `Mover`・`Copier`・`Purger`・`Linker`・`Localizer` | 移動・コピー・中身ごとの削除・シンボリックリンク・ローカルのパス。無ければ必須のメソッドで代える（コピーは `Open` と `Put`） |
+| `Writer` | `Put`・`Mkdir`・`Remove`。これ（か `Editor`）が無いバックエンドは読み取り専用。`backend.Writable(b)` で取り出し、`backend.ReadOnly(b)` で書けるバックエンドを読み取り専用にして渡せる |
+| `Mover`・`Copier`・`Purger`・`Localizer` | 移動・コピー・中身ごとの削除・ローカルのパス。無ければ `Writer` で代える（コピーは `Open` と `Put`） |
+| `Linker`・`Symlinker` | シンボリックリンクの先を読む・作る |
 | `Editor` | バッファの保存を自分で行う（下） |
-| `Marker` | 自分の項目の印（`backend.Mark`）。プラグインの印より先 |
+| `SelfMarker` | 自分の項目の印（`backend.Mark`）。プラグインの印より先 |
 | `Guide` | 項目に書けるラベルと説明。組み込みの言語サーバーの補完とホバーになる（[詳しい説明](details.md#組み込みの言語サーバー)） |
-| `Neighbor` | 項目や root が、ほかのバックエンドの root（spec）につながる。`Enter(p)` はその項目に入ったとき代わりに開く spec（`(goda-filer-enter)`。ファイルなら `<CR>`）、`Parent()` は root の親の spec とそこでの項目の名前（`(goda-filer-parent)` で移り、カーソルをその項目に置く）。無いものは `""` |
+| `Neighbor` | 項目や root が、ほかのバックエンドの root（spec）につながる。`Enter(p)` はその項目に入ったとき代わりに開く spec と `ok`（`(goda-filer-enter)`。ファイルなら `<CR>`）、`Parent()` は root の親の spec・そこでの項目の名前・`ok`（`(goda-filer-parent)` で移り、カーソルをその項目に置く） |
 
-`Info` はバックエンドの性質を言う。`ReadOnly`（書けない）、`Local`（ローカルのファイル。小さな変更を確認なしで保存してよい）、`Labeled`、`Ordered`（`List` の順のまま出す。ほかはディレクトリを先に名前順に並べる。`backend.Sort`）。`Entry.ReadOnly` は、書けるバックエンドの中の書けないファイル。
+`Info` はバックエンドの性質を言う。`ReadOnly`（書けない）、`Cheap`（変更を手で戻すのが安い。ローカルのファイル。保存の計画の `simple` に効き、確認するかどうかを利用者の `g:goda_filer_confirm` の関数が決めるのに使う）、`Labeled`、`Ordered`（`List` の順のまま出す。ほかはディレクトリを先に名前順に並べる。`backend.Sort`）。`Entry.ReadOnly` は、書けるバックエンドの中の書けないファイル。
 
 ### ラベルと Editor
 
-行の文字は項目のラベルで、ふつうはラベルが名前になる（書き換えると名前の変更）。`Info.Labeled` のバックエンドでは、項目は名前とは別のラベル（`Entry.Label`。状態の2文字、コミットのメッセージ）を持ち、行の文字はそのラベルになる。名前は行の後ろに飾りの文字で出る。ラベルは複数行でもよく、行には1行目が出て、行を書き換えると1行目が変わる。全体は Lua の `label(buf, lnum)` で読み、`set_label(buf, id, text)` で書く（編集の UI は利用者が作る。[Git の履歴](gitlog.md#履歴の書き換え)に例）。
+行の文字は項目のラベルで、ふつうはラベルが名前になる（書き換えると名前の変更）。`Info.Labeled` のバックエンドでは、項目は名前とは別のラベル（`Entry.Label`。状態の2文字、コミットのメッセージ）を持ち、行の文字はそのラベルになる。名前は行の後ろに飾りの文字で出る。ラベルは複数行でもよく、行には1行目が出て、行を書き換えると1行目が変わる。全体は Lua の `label(buf, lnum)` で読み、`set_label(buf, lnum, text)` で書く（編集の UI は利用者が作る。[Git の履歴](gitlog.md#履歴の書き換え)に例）。
 
 `Labeled` のバッファを保存できるのは、バックエンドが `backend.Editor` のときだけ（無ければ読むだけ）。`Editor` は、core が行ごとに `Put`・`Move`・`Remove` にする代わりに、バッファの行全体（`backend.Edit`: 各行の元のパス・今の位置 `At`・親の行・ラベル全体と元のラベル、行の無くなった項目、ゴミ箱）を一度に受け取る。
 
@@ -70,7 +77,9 @@ func main() {
 
 ### 印
 
-印（`backend.Mark`）は項目の飾り。`Text`・`Group`（行の後ろの文字）、`Prefix`・`PrefixGroup`（行の文字の前。コミットの日付）、`Spans`（行の文字のバイトの範囲とハイライト）、`NameGroup`（`Labeled` のバッファで後ろに出る名前の色）、`Icon`・`IconGroup`（アイコンのプラグインより先）。
+印（`backend.Mark`）は項目の飾り。`Text`・`Group`（行の後ろの文字）、`Prefix`・`PrefixGroup`（行の文字の前。コミットの日付）、`Spans`（行の文字のバイトの範囲とハイライト）、`NameGroup`（`Labeled` のバッファで後ろに出る名前の色）、`Kind`（項目の種類。`"commit"` など。Lua のアイコンのプラグインが `e.kind` で受け取り、アイコンを選ぶ）。
+
+使うハイライトのグループは、Lua の側のプラグインの `highlights` に既定のリンクとして書く（`lua/goda_filer/plugins/git.lua` が `GodaFilerGit*` をそうしている）。
 
 ## Lua のプラグイン
 
@@ -80,28 +89,30 @@ func main() {
 -- lua/goda_filer/plugins/mini_icons.lua
 return {
   order = 0,
-  -- e: {name, dir, open, type}。アイコンの文字列とハイライトを返す（nil なら次のプラグインへ）
+  -- e: {name, dir, open, type, kind, link, exec, label, root}。アイコンの文字列とハイライトを返す（nil なら次のプラグインへ）
   icon = function(e)
+    if e.kind == 'commit' then
+      return '', 'MiniIconsOrange'
+    end
     return require('mini.icons').get(e.dir and 'directory' or 'file', e.name)
   end,
+  -- このプラグインが使うハイライト（既定のリンク）
+  highlights = {},
 }
 ```
 
-バッファごとにすること（キー、プレビューなど）は能力にしない。`FileType goda_filer` の autocmd か ftplugin で、公開の関数を使う。
+バッファごとにすること（キー、プレビューなど）は能力にしない。`FileType goda_filer` の autocmd か ftplugin で、公開の関数を使う（一覧と引数は `:help goda-filer-functions`）。
 
-- `require('goda_filer').open(spec, opts)`: spec（`local:/home/me` や `rclone:gdrive:docs`）をファイラで開く（今のウィンドウに。バッファは設定が `User GodaFilerOpen` で決める）。`opts.new` で新しいバッファを頼み、`opts.buf` でそのバッファに読む（別のディレクトリを読んでいる編集の無いファイラのバッファなら、それに代えて読む）。`opts.replace` は、`:edit dir` が作ったバッファのように今のウィンドウでディレクトリの代わりになっているバッファ: それにファイラを読むか消すかして、ウィンドウの `#` を残す（[details.md](details.md) の「ディレクトリのバッファから開く」）
-- `require('goda_filer').open_file(spec, opts)`: ローカルのパスの無いファイル（`rclone:gdrive:docs/a.txt` などのリモートのファイル）を `opts.buf` のバッファに読む。`:edit` で読み直し、`:write` で書き戻す。`opts.buf` が無ければ `User GodaFilerOpen` で設定に頼む
-- `require('goda_filer').entry([buf, lnum])`: その行の項目（`{spec, name, dir, local_path}`）。保存前の新しい行なら nil
-- `require('goda_filer').root([buf])`: そのファイラのバッファの root の spec。ファイラのバッファでなければ nil
+- `open(spec, opts)`・`open_file(spec, opts)`: 開く。`opts.buf` で自分の `BufReadCmd` のバッファに読む
+- `resolve(spec)`: spec を正規化し、ディレクトリか、ローカルのパスがあるかを返す
+- `info([buf])`: バッファが見せているもの（`spec`・`domain`・`key`・`path`・`read_only`・`labeled` など）
+- `entry([buf, lnum])`・`entries([buf])`: 行の項目（`spec`・`domain`・`key`・`path`・`name`・`type`・`local_path`・`label` など）。保存前の新しい行は無い
+- `label(buf, lnum)`・`set_label(buf, lnum, text)`: 複数行のラベル全体
+- `run(action, buf)`: `<Plug>(goda-filer-…)` の動作
+- `saving()`・`cancel()`: 裏で進んでいる保存
+- イベント: `User GodaFilerRead`・`User GodaFilerSaved`（`:help goda-filer-events`）
 
 Vim からは `goda_filer#open()` と `goda_filer#open_file()` で同じものを呼べる。
-
-goda-filer はユーザーコマンドを持たず、次のものも同梱しない。どれも `open()` と `open_file()` を使う普通の設定やプラグインとして作る（[details.md](details.md) の「開くバッファと名前」）。
-
-- ディレクトリのバッファ（`:edit .`）を netrw の代わりに開く「既定のファイラ」
-- どのバッファに、どんな名前で開くか（`User GodaFilerOpen`）。`:edit goda-filer://local:~/src` のような URL 風の名前やローカルのパスで開くのも、これと自分の `BufReadCmd` で作る
-
-ファイラが自分で作ったバッファは、その名前でなくても `:edit` で読み直せる（バッファごとの `BufReadCmd` を持つ）。
 
 ## しくみ
 

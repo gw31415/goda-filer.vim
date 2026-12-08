@@ -1,0 +1,602 @@
+*goda-filer.txt*	Edit directories as buffers, local or remote
+
+Author:  gw31415
+License: MIT
+
+==============================================================================
+CONTENTS						*goda-filer-contents*
+
+  Introduction ............................ |goda-filer-introduction|
+  Install ................................. |goda-filer-install|
+  Opening ................................. |goda-filer-open|
+  Specs ................................... |goda-filer-spec|
+  Editing and saving ...................... |goda-filer-edit|
+  Undo .................................... |goda-filer-undo|
+  Maps .................................... |goda-filer-maps|
+  Options ................................. |goda-filer-options|
+  Functions ............................... |goda-filer-functions|
+  Events .................................. |goda-filer-events|
+  Language server ......................... |goda-filer-lsp|
+  Highlights .............................. |goda-filer-highlights|
+  Configuration module .................... |goda-filer-config|
+  Lua plugins ............................. |goda-filer-plugins|
+  Mount ................................... |goda-filer-mount|
+
+==============================================================================
+INTRODUCTION					*goda-filer-introduction*
+
+goda-filer shows a directory as a buffer of lines, one entry a line, the
+entries of an open directory indented below it. Edit the lines and |:write|:
+a renamed line renames the file, a new line creates one, a deleted line
+deletes it, a line cut with |dd| and put elsewhere with |p| moves it, a line
+yanked and put copies it.
+
+Every directory is read through a backend of the Go side: local files, any
+remote of rclone (Google Drive, S3, SFTP, ...), and the backends of your own
+(|goda-filer-config|). One save may span backends: a line cut from a local
+directory and put in a remote one moves the file there.
+
+It needs Neovim 0.11 or later, Go 1.26 or later, and goda.vim
+(https://github.com/Shougo/goda.vim), which builds and runs the Go side.
+It runs on Linux and macOS; Windows is not tested.
+
+The plugin defines no user command and no global map. It has only the maps
+of its own buffers, on keys whose meaning Vim already gives (|goda-filer-maps|),
+and |<Plug>| maps for the rest.
+
+==============================================================================
+INSTALL						*goda-filer-install*
+
+Install goda.vim and this plugin, then build the Go side once, and again
+after each update: >vim
+	:call goda_filer#build()
+<
+With lazy.nvim: >lua
+	{
+	  'gw31415/goda-filer.vim',
+	  dependencies = { 'Shougo/goda.vim' },
+	  build = ':call goda_filer#build()',
+	}
+<
+The binary is built in stdpath('cache')/goda-filer/ from the configuration
+module (|goda-filer-config|); goda.vim rebuilds it when its sources change.
+
+Lazy loading is fine: the functions load the plugin. With a plugin manager
+that loads goda.vim only through Vim script (rsplug), call
+|goda_filer#open()| and not the Lua function first.
+
+==============================================================================
+OPENING						*goda-filer-open*
+
+Open a directory in the current window, as |:edit| would: >vim
+	:call goda_filer#open('local:' .. getcwd())
+	:edit goda-filer://local:~/src
+<
+Map a key of your own to it: >vim
+	nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
+<
+						*goda-filer-buffer-name*
+A filer buffer is named "goda-filer://{spec}", with " (2)", " (3)", ...
+after it for a second buffer of the same spec (|goda_filer.open()| with
+"new"). The plugin reads such a name itself (a |BufReadCmd|), so |:edit|,
+|:split|, |:mksession| and |:restart| work with it. A file of a backend
+with no local path (a file of a remote) is opened the same way, in a buffer
+named "goda-filer://{spec}" that |:write| writes back; a file with a local
+path is opened by that path. To name the buffers otherwise, set
+|g:goda_filer_bufname|.
+
+A move inside the filer (<CR> on a directory, the parent) reads the new
+directory in the same buffer when it has no edits and no other window shows
+it; otherwise in a new buffer, so that a line cut from it can be put in the
+next. |goda_filer.open()| opens a buffer of its own for each directory, so
+|CTRL-^| goes back.
+
+						*goda-filer-netrw*
+To open directories with goda-filer in place of netrw (|:edit| .), pass the
+empty buffer that |:edit| made for the directory as "replace": the filer is
+read in it, so that the window keeps its alternate file and jumps. >lua
+	vim.g.loaded_netrwPlugin = 1
+	vim.api.nvim_create_autocmd('BufEnter', {
+	  callback = function(a)
+	    if vim.bo[a.buf].buftype ~= '' or vim.fn.isdirectory(a.file) == 0 then
+	      return
+	    end
+	    vim.schedule(function()
+	      if vim.api.nvim_get_current_buf() == a.buf then
+	        require('goda_filer').open(
+	          'local:' .. vim.fn.fnamemodify(a.file, ':p'), { replace = a.buf })
+	      end
+	    end)
+	  end,
+	})
+<
+The filer opens in the current window, as netrw does. Splits, tabs and
+floats are yours: >vim
+	:vsplit | call goda_filer#open('local:' .. getcwd())
+<
+==============================================================================
+SPECS						*goda-filer-spec*
+
+A place is a spec: "{domain}:{key}{path}". The domain names the backend, as
+the configuration module registers it; the default configuration has two:
+
+	local:/home/me  local:~/src		local directories
+	rclone:gdrive:docs			a remote of rclone
+	rclone::sftp,host=example.com:/srv	(an rclone path after
+						"rclone:")
+
+The key is the part of the spec that the backend keeps for the root (the
+remote "gdrive:" of rclone, the repository of Git), the path is the place
+below it, from "/"; |goda_filer.entry()| and |goda_filer.info()| give the
+three parts. |goda_filer.resolve()| writes a spec the one way ("~" and "."
+expanded, no trailing "/").
+
+A spec with no domain, or with a domain that the configuration does not
+have, is an error.
+
+==============================================================================
+EDITING AND SAVING				*goda-filer-edit*
+
+Each line is an entry: its indent says which directory it is in (two
+spaces a level), its text is the name. A hidden ID at the start of the line
+says which entry it is; it is concealed (|conceallevel| 3 in the filer's
+windows) and kept by yank and put.
+
+	rename		edit the name, |:write|
+	create		add a line; a name ending in "/" is a directory;
+			"a/b/c.txt" makes the directories between
+	delete		delete the line (to the trash, with one configured)
+	move		|dd| it and |p| it in another place or buffer
+	copy		|yy| it and |p| it
+
+A put line (|p|, |P|, |:put|) is indented to the depth where it lands: |p|
+on an open directory puts it first inside, |P| puts it beside the line.
+|o| on an open directory adds a line inside it (|goda-filer-indent|).
+
+						*goda-filer-save*
+|:write|, |:update|, |:wq|, |:x| and |ZZ| in any filer buffer save the edits
+of every filer buffer as one plan. The plan is shown in a window to confirm
+(|g:goda_filer_confirm|, |goda-filer-confirm|), then applied in the
+background: the filer buffers cannot be changed until it is done, and
+|goda_filer.cancel()| stops it before its next change. |:wq| and the like
+close the window when the save is done, not when it is refused.
+
+Nothing is overwritten: a name that is there already is an error
+("exists"). An edit that cannot be saved (two lines of one name in one
+directory, a line below a file, a name with "/", "." or "..", a directory
+moved into itself) is shown as a diagnostic while you edit, and |:write|
+refuses it (|goda-filer-lsp|).
+
+When a step fails, the save stops there and says what was done and what
+was not. After a save every filer buffer reads its directory again, and
+User |GodaFilerSaved| is fired.
+
+A buffer with edits needs "!" to be deleted (|:bdelete!|); its edits are
+dropped, and a line cut from it and put in another buffer is then a copy.
+
+						*goda-filer-labeled*
+Some backends show a label in place of the name (gitstatus: shows the
+status of a file, gitlog: the subject of a commit). The name is shown after
+the line, and editing the text of the line is an edit of that backend
+(stage a file, reword a commit), checked by the backend while you edit.
+A label may have more than one line: the line shows the first, and
+|goda_filer.label()| and |goda_filer.set_label()| get and set the whole.
+
+						*goda-filer-indent*
+The filer's 'indentexpr' (indent/goda_filer.vim) puts a line opened with
+|o| below an open directory inside it; |O|, and |o| elsewhere, keep
+'autoindent'. It sets 'expandtab' and 'shiftwidth' 2.
+
+==============================================================================
+UNDO						*goda-filer-undo*
+
+Undo is of the edits, not of the saves: each time a buffer reads its
+directory (opened, |:edit|, |goda-filer-refresh|, hidden files shown or
+hidden, after a save) its undo history is cleared. A deleted file is in the
+trash, when a trash is configured.
+
+Opening and closing a directory is not an edit: it is not undone with |u|
+and does not set 'modified'. Edits made before it can still be undone; an
+undo of an edit inside a closed directory opens it. A directory with edits
+inside cannot be closed.
+
+A line deleted and typed again (same place, name and kind) is the entry it
+was. A file made outside after the buffer read its directory is never
+deleted by a save.
+
+==============================================================================
+MAPS						*goda-filer-maps*
+
+The maps of a filer buffer (ftplugin/goda_filer.vim) use keys whose meaning
+Vim already has: <CR> and - of netrw, the z commands of folds, |gx|.
+
+	<CR>	|<Plug>(goda-filer-open)|
+	-	|<Plug>(goda-filer-parent)|
+	za	|<Plug>(goda-filer-toggle)|
+	zo	|<Plug>(goda-filer-expand)|
+	zO	|<Plug>(goda-filer-expand-recursive)|
+	zR	|<Plug>(goda-filer-expand-all)|
+	zc	|<Plug>(goda-filer-collapse)|
+	zC	|<Plug>(goda-filer-collapse-recursive)|
+	zM	|<Plug>(goda-filer-collapse-all)|
+	gx	|<Plug>(goda-filer-system-open)|
+
+						*g:no_goda_filer_maps*
+Set g:no_goda_filer_maps (or |g:no_plugin_maps|) to have none of them, and
+map the <Plug> maps yourself in after/ftplugin/goda_filer.vim or a
+|FileType| autocmd: >vim
+	nmap <buffer> g. <Plug>(goda-filer-toggle-hidden)
+	nmap <buffer> <C-l> <Plug>(goda-filer-refresh)
+<
+					*<Plug>(goda-filer-open)*
+<Plug>(goda-filer-open)
+	Go into the directory of the cursor line (in the same buffer when it
+	has no edits), or open the file.
+					*<Plug>(goda-filer-toggle-or-open)*
+<Plug>(goda-filer-toggle-or-open)
+	Open or close the directory of the cursor line in place, or open the
+	file.
+					*<Plug>(goda-filer-enter)*
+<Plug>(goda-filer-enter)
+	Make the directory of the cursor line the root; on an entry that the
+	backend links to another place (a commit of gitlog: to its tree),
+	open that place.
+					*<Plug>(goda-filer-parent)*
+<Plug>(goda-filer-parent)
+	Go to the parent directory, the cursor on the directory left.
+					*<Plug>(goda-filer-toggle)*
+					*<Plug>(goda-filer-expand)*
+					*<Plug>(goda-filer-collapse)*
+<Plug>(goda-filer-toggle)
+<Plug>(goda-filer-expand)
+<Plug>(goda-filer-collapse)
+	Open or close, open, close the directory of the cursor line (or the
+	one it is in).
+					*<Plug>(goda-filer-expand-recursive)*
+					*<Plug>(goda-filer-collapse-recursive)*
+<Plug>(goda-filer-expand-recursive)
+<Plug>(goda-filer-collapse-recursive)
+	The same, with every directory below it.
+					*<Plug>(goda-filer-expand-all)*
+					*<Plug>(goda-filer-collapse-all)*
+<Plug>(goda-filer-expand-all)
+<Plug>(goda-filer-collapse-all)
+	Open every directory, close every directory without edits.
+					*<Plug>(goda-filer-system-open)*
+<Plug>(goda-filer-system-open)
+	Open the entry with the application of the OS (|vim.ui.open()|). An
+	entry with no local path needs a mount: see |goda-filer-mount|.
+					*<Plug>(goda-filer-refresh)*
+<Plug>(goda-filer-refresh)
+	Read the directory again. The buffer must have no edits.
+					*<Plug>(goda-filer-toggle-hidden)*
+<Plug>(goda-filer-toggle-hidden)
+	Show or hide the dot files, in this buffer.
+
+						*goda-filer-confirm*
+The window that confirms a save has the filetype "goda_filer_confirm". Its
+maps (ftplugin/goda_filer_confirm.vim), off with |g:no_goda_filer_maps|:
+
+	y			|<Plug>(goda-filer-confirm-yes)|
+	n  q  <Esc>		|<Plug>(goda-filer-confirm-no)|
+
+				*<Plug>(goda-filer-confirm-yes)*
+				*<Plug>(goda-filer-confirm-no)*
+<Plug>(goda-filer-confirm-yes)
+<Plug>(goda-filer-confirm-no)
+	Save the plan, or not. Leaving the window is "no".
+
+==============================================================================
+OPTIONS						*goda-filer-options*
+
+Options are global variables, read when they are used: there is no setup()
+and a change takes effect at once. In Lua, `vim.g.goda_filer_confirm = ...`.
+
+					*g:goda_filer_show_hidden*
+g:goda_filer_show_hidden	boolean (default false)
+	Show the dot files when a directory is opened.
+
+					*g:goda_filer_confirm*
+g:goda_filer_confirm		boolean or function (default true)
+	Ask before a save. false never asks, but a change that cannot be
+	undone (discarding changes in gitstatus:) or that the backend warns
+	about (rewriting pushed commits) is always asked. A Lua function
+	gets the plan and returns whether to ask: >lua
+	-- Ask only for something else than a few creates and one move.
+	vim.g.goda_filer_confirm = function(plan)
+	  local c = plan.counts
+	  return not (plan.simple and (c.create or 0) <= 5
+	    and (c.move or 0) <= 1 and (c.copy or 0) == 0)
+	end
+<	The plan: {ops, counts, simple}. ops is the list of steps, each
+	{kind, src, dst, dir, src_local, dst_local, note}; kind is "create",
+	"move", "copy", "trash", "delete", "edit" or "warning". counts is
+	the number of ops of each kind. simple is true when the plan
+	deletes nothing and only touches backends that are cheap to undo by
+	hand (local files).
+
+					*g:goda_filer_lsp*
+g:goda_filer_lsp		boolean (default true)
+	Attach the filer buffers to the language server of the filer
+	(|goda-filer-lsp|). false shows the problems with |vim.diagnostic|
+	only, without completion and hover.
+
+					*g:goda_filer_bufname*
+g:goda_filer_bufname		function (default none)
+	A Lua function that names the buffer a spec opens in. It gets
+	{spec, dir, local_path, n} (n: the n-th buffer of the spec, from 1)
+	and returns a name, or nil for the default name
+	(|goda-filer-buffer-name|). A name that is not "goda-filer://..."
+	is not read by the plugin's |BufReadCmd|: read it in your own with
+	|goda_filer.open()| and "buf". >lua
+	-- A file of a local path relative to the current directory.
+	vim.g.goda_filer_bufname = function(t)
+	  if not t.dir and t.local_path then
+	    return vim.fn.fnamemodify(t.local_path, ':.')
+	  end
+	end
+<
+					*g:goda_filer#config_dir*
+g:goda_filer#config_dir		string
+	The configuration module (|goda-filer-config|). By default
+	stdpath('config')/goda-filer when it exists, else the config/ of
+	this plugin.
+
+					*g:goda_filer#binary*
+g:goda_filer#binary		string
+	A binary of the Go side you build yourself, used in place of the one
+	goda.vim builds.
+
+==============================================================================
+FUNCTIONS					*goda-filer-functions*
+
+The Vim functions call the Lua ones. In Lua: >lua
+	local filer = require('goda_filer')
+<
+						*goda_filer#build()*
+goda_filer#build()
+	Build the Go side from the configuration module.
+
+						*goda_filer#binary()*
+goda_filer#binary()
+	The path of the binary built from the configuration, for a plugin
+	that starts it for something else (|goda-filer-mount|).
+
+					*goda_filer#open()* *goda_filer.open()*
+goda_filer#open({spec} [, {opts}])
+open({spec} [, {opts}])
+	Open the directory {spec} in the current window. Returns the buffer,
+	or nil (v:null) when it cannot be opened (the error is notified).
+	{opts}:
+	  new		a new buffer even when {spec} is open in one
+	  buf		read {spec} in this buffer and leave the windows
+			alone, for a |BufReadCmd| of your own
+	  replace	the buffer of the current window that stands for
+			the directory (|goda-filer-netrw|)
+
+				*goda_filer#open_file()* *goda_filer.open_file()*
+goda_filer#open_file({spec} [, {opts}])
+open_file({spec} [, {opts}])
+	Open the file {spec} of a backend with no local path. |:edit| reads
+	it again, |:write| writes it back, |BufReadPre|, |BufReadPost|,
+	|BufWritePre| and |BufWritePost| are fired. {opts}.buf reads it in
+	that buffer. Returns the buffer, or nil.
+
+						*goda_filer.resolve()*
+resolve({spec})
+	{spec} written the one way, and what it names: {spec, dir,
+	local_path}, or nil and an error.
+
+						*goda_filer.info()*
+info([{buf}])
+	What the filer buffer {buf} (default: current) shows: {spec, domain,
+	key, path, backend, read_only, labeled, parent, parent_name,
+	local_path, hidden}. nil when {buf} is not a filer buffer.
+
+						*goda_filer.entry()*
+entry([{buf} [, {lnum}]])
+	The entry of line {lnum} (default: the cursor line): {id, spec,
+	domain, key, path, name, type, dir, local_path, label, enter, lnum}.
+	type is "file", "dir", "symlink" or "other"; enter is the spec the
+	entry leads to in another backend (|<Plug>(goda-filer-enter)|), if
+	any. nil for a line that is not an entry yet (a new line).
+
+						*goda_filer.entries()*
+entries([{buf}])
+	The entries of every line of {buf}, as entry() gives them, in the
+	order of the lines.
+
+						*goda_filer.label()*
+label([{buf} [, {lnum}]])
+	The whole label of the entry of line {lnum} of a labeled buffer
+	(|goda-filer-labeled|): the line's text, and the lines after the
+	first. nil and an error for a line that has none.
+
+						*goda_filer.set_label()*
+set_label({buf}, {lnum}, {text})
+	Set the whole label of the entry of line {lnum} to {text}, to be
+	saved with the buffer. The line shows the first line of {text}, an
+	undoable change. true, or nil and an error.
+
+						*goda_filer.run()*
+run({action} [, {buf}])
+	Run the action of the <Plug> map "<Plug>(goda-filer-{action})" with
+	"_" for "-" (run('expand_all')), in {buf} (default: current). An
+	unknown name is an error.
+
+						*goda_filer.saving()*
+						*goda_filer.cancel()*
+saving()
+cancel()
+	Whether a save is being applied; stop it before its next step (what
+	is done stays done). cancel() returns false when there is none.
+
+==============================================================================
+EVENTS						*goda-filer-events*
+
+User autocommands, with |nvim_create_autocmd()| and "pattern". The data is
+in the "data" of the callback's argument.
+
+						*GodaFilerRead*
+User GodaFilerRead
+	A filer buffer read its directory. data: {buf, spec, reason}; reason
+	is "open", "reload", "hidden" (dot files shown or hidden) or "save".
+	Directories are closed when read: open some here. >lua
+	vim.api.nvim_create_autocmd('User', {
+	  pattern = 'GodaFilerRead',
+	  callback = function(a)
+	    if a.data.spec:match('^gitstatus:') then
+	      require('goda_filer').run('expand_all', a.data.buf)
+	    end
+	  end,
+	})
+<
+						*GodaFilerSaved*
+User GodaFilerSaved
+	A save is done. data: {ok, ops, left}: whether every step was done,
+	the steps (as in |g:goda_filer_confirm|, with "status" done, failed
+	or not_run, and "error"), and the edits left in the buffers.
+
+						*GodaFilerMount*
+						*GodaFilerUnmount*
+User GodaFilerMount
+User GodaFilerUnmount
+	A root was mounted (data: {root, dir}) or unmounted (data: {root}),
+	|goda-filer-mount|.
+
+The filer buffers have the filetype "goda_filer": use |FileType| and
+ftplugin files for what each buffer needs.
+
+==============================================================================
+LANGUAGE SERVER					*goda-filer-lsp*
+
+The Go side has a language server of its own. A filer buffer is attached to
+it with |vim.lsp.start()|, as a client named "goda-filer"; nothing is to be
+configured. It gives:
+
+  diagnostics	the edits that cannot be saved (duplicate, exists,
+		read-only, bad-edit, ...) and warnings, as you edit
+  completion	in a labeled buffer: the labels a line can take, and what
+		each does
+  hover		what the entry of the line is (a commit: git show)
+
+Use them as for any language server: |]d|, |vim.lsp.completion|,
+|i_CTRL-X_CTRL-O|, |K|. To style only its diagnostics: >lua
+	local c = vim.lsp.get_clients({ name = 'goda-filer' })[1]
+	vim.diagnostic.config({ virtual_text = false },
+	  vim.lsp.diagnostic.get_namespace(c.id))
+<
+==============================================================================
+HIGHLIGHTS					*goda-filer-highlights*
+
+Defined as defaults (|:highlight-default|), so a colorscheme or your config
+wins.
+
+	GodaFilerDirectory	directory names		Directory
+	GodaFilerIcon		icons			Special
+	GodaFilerDirIcon	directory icons		Directory
+	GodaFilerLink		symlinks		Constant
+	GodaFilerLinkTarget	" -> target"		Comment
+	GodaFilerExecutable	executable files	Function
+	GodaFilerEmpty		"(empty)" of an open empty directory
+							Comment
+	GodaFilerLabelName	the name after a label	Normal
+	GodaFilerNew		a line to be created	DiffAdd
+	GodaFilerCopy		a line to be copied	DiffChange
+	GodaFilerMoved		a line to be moved	DiffText
+
+The confirmation: GodaFilerOpCreate, GodaFilerOpMove, GodaFilerOpCopy,
+GodaFilerOpTrash, GodaFilerOpDelete, GodaFilerOpWarning, GodaFilerOpFailed,
+GodaFilerOpNotRun. The Git marks: GodaFilerGitModified, GodaFilerGitAdded,
+GodaFilerGitStaged, GodaFilerGitDeleted, GodaFilerGitConflict,
+GodaFilerGitUntracked, GodaFilerGitIgnored, GodaFilerGitRefs,
+GodaFilerGitDate, GodaFilerGitHash, GodaFilerGitScope.
+
+==============================================================================
+CONFIGURATION MODULE				*goda-filer-config*
+
+What the domains are, which rclone backends are compiled in, the trash and
+the Git marks are set by a Go module, built into the binary of the Go side.
+The plugin's own, config/main.go, has the domains "local" and "rclone", the
+trash, and the Git status marks; it imports the rclone backends alias,
+crypt, drive, local, s3, sftp and webdav.
+
+To change it, copy config/ to stdpath('config')/goda-filer (or
+|g:goda_filer#config_dir|), remove its "replace" line, and run in it: >sh
+	go get github.com/gw31415/goda-filer.vim@latest
+<Then edit main.go and |goda_filer#build()|. With |g:goda#workspace| set (a
+plugin manager that knows goda.vim sets it), the Go code of the plugin
+installed is used, whatever version go.mod says.
+
+The packages, for main.go (see their Go documentation):
+
+	plugins/local		local files
+	plugins/rclonefs	the remotes of rclone
+	plugins/trash		the trash of the OS
+	plugins/git		Git status marks for local files
+	plugins/gitstatus	the changed files of a Git work tree,
+				editable to stage, unstage, discard
+	plugins/gitlog		the commits of a repository, editable to
+				rewrite history; a commit's tree; its changes
+	plugins/mount		mounts, for |goda-filer-mount|
+	backend			the API of a backend of your own
+
+==============================================================================
+LUA PLUGINS					*goda-filer-plugins*
+
+A Lua plugin is a file lua/goda_filer/plugins/{name}.lua on 'runtimepath'
+that returns a table; the filer finds it when it needs it. Its fields:
+
+	order		a number, lower first (0)
+	icon		function(entry) -> text, highlight group: the icon of
+			an entry {name, dir, open, type, kind, link, exec,
+			label, root}; nil to leave it to the next plugin
+	highlights	{group = group to link to}, defined as defaults
+
+kind is what the backend says the entry is beyond its type ("commit" in
+gitlog:). Example, with mini.icons: >lua
+	-- lua/goda_filer/plugins/mini_icons.lua
+	return {
+	  icon = function(e)
+	    if e.kind == 'commit' then return '', 'MiniIconsOrange' end
+	    return require('mini.icons').get(e.dir and 'directory' or 'file', e.name)
+	  end,
+	}
+<
+==============================================================================
+MOUNT						*goda-filer-mount*
+
+An entry with no local path (a file of a remote, of an archive, of a
+commit) can be opened by an application of the OS through a mount: the
+binary of the configuration serves it when its main calls mount.Run
+(plugins/mount; FUSE on Linux, a local NFS server on macOS, neither needs
+root). The Lua module only has functions: which root to mount and how long
+to keep it are always the caller's to say. >lua
+	local mount = require('goda_filer.mount')
+<
+mount.open({target}, {opts})
+	Mount, then |vim.ui.open()| the path of {target}.
+mount.path({target}, {opts}, {cb})
+	Mount, then cb(path) or cb(nil, err).
+	{target}: an entry (|goda_filer.entry()|) or a spec. An entry with
+	a local path is that path, with no mount.
+	{opts}.root: the spec to mount: {target} itself or a spec above it.
+	{opts}.keep: how long it stays: "nvim" (until this Neovim ends), a
+	time ("10m", or seconds: until nothing is open in it for that long)
+	or "unmount" (until unmount()). A root mounted more than once stays
+	for the longest.
+mount.list()
+	The mounts of every Neovim: {root, dir, pid, busy, last_used, holds}.
+mount.unmount({root})
+mount.unmount_all()
+	Unmount, open files or not.
+
+For example, |gx| that mounts the entry when it has no local path: >lua
+	vim.keymap.set('n', 'gx', function()
+	  local e = require('goda_filer').entry()
+	  if e then
+	    require('goda_filer.mount').open(e, { root = e.spec, keep = 'nvim' })
+	  end
+	end, { buffer = true })
+<
+ vim:tw=78:ts=8:noet:ft=help:norl:

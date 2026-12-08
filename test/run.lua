@@ -561,7 +561,7 @@ run('the maps are Vim maps', function()
   check('mapped', vim.fn.maparg('g.', 'n'), '<Plug>(goda-filer-toggle-hidden)')
   -- Out of a filer buffer, an action does nothing.
   vim.cmd('enew')
-  vim.cmd('execute "normal \\<Plug>(goda-filer-select)"')
+  vim.cmd('execute "normal \\<Plug>(goda-filer-open)"')
   check('no error', vim.api.nvim_buf_get_name(0), '')
 end)
 

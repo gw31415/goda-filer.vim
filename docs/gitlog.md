@@ -10,19 +10,15 @@
 
 ## 入れ方
 
-設定のモジュールの `main.go` で、`gitlog.Domains` に一覧とツリーのドメインの名前を書いて並べる。コミットの行からツリーへ、ツリーと変更だけの一覧の親から一覧へ移るのに、この名前を使う。変わったファイルの文字やコミットのブランチ・タグの名前は、バックエンドが自分で付ける（`backend.Marker`）。
+設定のモジュールの `main.go` で、`gitlog.Domains` に3つのドメインの名前を書き、`Openers()` を並べる（同梱の `config/main.go` はそうしてある）。コミットの行からツリーへ、ツリーと変更だけの一覧の親から一覧へ移るのに、この名前を使う。変わったファイルの文字やコミットのブランチ・タグの名前は、バックエンドが自分で付ける（`backend.SelfMarker`）。コミットの行の印は種類 `commit`（`Mark.Kind`）を持つので、Lua のアイコンのプラグインが `e.kind == 'commit'` でアイコンを選べる。
 
 ```go
-gl := gitlog.Domains{Log: "gitlog", Tree: "gittree"}
-host.Main(godafiler.Plugin(godafiler.Options{
-	Backends: map[string]backend.Opener{
-		"local":    local.Opener(),
-		gl.Log:     gl.LogOpener(),
-		gl.Tree:    gl.TreeOpener(),
-		"gitdiff":  gl.ChangesOpener(),
-	},
-	Markers: []plugins.Marker{git.New()},
-}))
+opts := godafiler.Options{
+	Backends: map[string]backend.Opener{"local": local.Opener()},
+	Markers:  []plugins.Marker{git.New()},
+}
+maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}.Openers())
+host.Main(godafiler.Plugin(opts))
 ```
 
 一覧に出すコミットは新しい方から 1000 個（`gitlog.DefaultMax`）。`Domains.Max` で変えられ、負の数なら全部。
@@ -31,7 +27,7 @@ host.Main(godafiler.Plugin(godafiler.Options{
 
 ## 見え方
 
-コミットの一覧は、1つのコミットが1行。行の文字はメッセージの1行目（件名）で、日付はその前に、短いハッシュは後ろに飾りで出る（ブランチやタグがあれば、その後ろに）。並びは `git log` の順のまま。コミットはディレクトリで、最初は閉じている。開く（`zo`、`(goda-filer-select)`）と、その下にそのコミットで変わったファイルが木で出る（`gitdiff` と同じもの）。
+コミットの一覧は、1つのコミットが1行。行の文字はメッセージの1行目（件名）で、日付はその前に、短いハッシュは後ろに飾りで出る（ブランチやタグがあれば、その後ろに）。並びは `git log` の順のまま。コミットはディレクトリで、最初は閉じている。開く（`zo`、`(goda-filer-toggle)`）と、その下にそのコミットで変わったファイルが木で出る（`gitdiff` と同じもの）。
 
 ```
 2026-12-07 Add the log      a1b2c3d/ (HEAD -> main)
@@ -96,7 +92,7 @@ push 済みのコミットの書き換えは、`gitlog.PushedRefuse` でなけ�
 | `gitlog.PushedRefuse` | エラー | 止める（確認の窓は出ない） |
 
 ```go
-gl := gitlog.Domains{Log: "gitlog", Tree: "gittree", Pushed: gitlog.PushedRefuse}
+gl := gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff", Pushed: gitlog.PushedRefuse}
 ```
 
 ほかの拒否（コンフリクトなど）は、保存するときに見つかる。
@@ -105,8 +101,8 @@ gl := gitlog.Domains{Log: "gitlog", Tree: "gittree", Pushed: gitlog.PushedRefuse
 
 一覧はメッセージの1行目だけを出す。メッセージ全体（複数行の件名や本文）を編集する仕組みはプラグインに無く、ファイラの Lua の2つの関数（どの `Labeled` のバックエンドにも使える）で自分で作る。
 
-- `require('goda_filer').label(buf, lnum)`: その行のコミットのメッセージ全体 `{id, text}`（`set_label` で書いてまだ保存していなければ、その文。行の1行目を書き換えていれば、それも入る）
-- `require('goda_filer').set_label(buf, id, text)`: メッセージ全体を `text` にする。一覧の行がその1行目になり、ファイラのバッファが変更ありになる（本文だけを変えて行が同じでも）
+- `require('goda_filer').label(buf, lnum)`: その行のコミットのメッセージ全体（`set_label` で書いてまだ保存していなければ、その文。行の1行目を書き換えていれば、それも入る）
+- `require('goda_filer').set_label(buf, lnum, text)`: メッセージ全体を `text` にする。一覧の行がその1行目になり（取り消せる変更）、ファイラのバッファが変更ありになる（本文だけを変えて行が同じでも）
 
 履歴はファイラの `:w` で、ほかの編集と一緒に確認の窓を通して書き換わる。メッセージは書いたとおりに残る（最後に改行が無ければ足す）。1行目の無い `text` は保存の前に診断で止まる。
 
@@ -115,19 +111,27 @@ gl := gitlog.Domains{Log: "gitlog", Tree: "gittree", Pushed: gitlog.PushedRefuse
 ```lua
 vim.keymap.set('n', 'cm', function()
   local filer, buf = require('goda_filer'), vim.api.nvim_get_current_buf()
-  local whole, err = filer.label(buf, vim.fn.line('.'))
+  local e = filer.entry()
+  local whole, err = filer.label(buf, e and e.lnum)
   if not whole then return vim.notify(err) end
   vim.cmd('split')
   local mb = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_win_set_buf(0, mb)
   vim.bo[mb].buftype, vim.bo[mb].bufhidden = 'acwrite', 'wipe'
-  vim.api.nvim_buf_set_name(mb, 'message://' .. whole.id)
-  vim.api.nvim_buf_set_lines(mb, 0, -1, false, vim.split(vim.trim(whole.text), '\n'))
+  vim.api.nvim_buf_set_name(mb, 'message://' .. e.spec)
+  vim.api.nvim_buf_set_lines(mb, 0, -1, false, vim.split(vim.trim(whole), '\n'))
   vim.bo[mb].filetype, vim.bo[mb].modified = 'gitcommit', false
   vim.api.nvim_create_autocmd('BufWriteCmd', { buffer = mb, callback = function()
-    local text = table.concat(vim.api.nvim_buf_get_lines(mb, 0, -1, false), '\n') .. '\n'
-    local ok, e = filer.set_label(buf, whole.id, text)
-    if ok then vim.bo[mb].modified = false else vim.notify(e) end
+    -- 一覧の行が動いていても、同じコミットの行に書く
+    for _, x in ipairs(filer.entries(buf)) do
+      if x.id == e.id then
+        local text = table.concat(vim.api.nvim_buf_get_lines(mb, 0, -1, false), '\n') .. '\n'
+        local ok, msg = filer.set_label(buf, x.lnum, text)
+        if ok then vim.bo[mb].modified = false else vim.notify(msg) end
+        return
+      end
+    end
+    vim.notify('the commit is not in the list any more')
   end })
 end, { buffer = true })
 ```

@@ -11,9 +11,7 @@
 
 ```go
 opts := godafiler.Options{ /* … */ }
-if mount.Run(opts.Backends, opts.Trashes...) {
-	return
-}
+mount.Run(opts.Backends, opts.Trashes...) // マウント役として起動されたときは、ここで戻らない
 host.Main(godafiler.Plugin(opts))
 ```
 
@@ -22,18 +20,19 @@ host.Main(godafiler.Plugin(opts))
 ## 関数
 
 ```lua
-local m = require('goda_filer_mount')
+local m = require('goda_filer.mount')
 m.open(target, { root = spec, keep = keep })        -- マウントして vim.ui.open で開く
 m.path(target, { root = spec, keep = keep }, function(path, err) end)  -- 開かずにパスだけ
-m.unmount(spec)                                      -- spec のマウントを外す（省くと全部）
+m.unmount(spec)                                      -- spec のマウントを外す
+m.unmount_all()                                      -- 全部のマウントを外す
 m.list()                                             -- {root, dir, pid, busy, last_used, holds} の一覧
 ```
 
 - `target`: `require('goda_filer').entry()` の項目か spec。`local_path` のある項目は、マウントせずにそのパス。
-- `root`（省けない）: マウントする spec。`target` そのものか、その上の spec（ファイラの root は `require('goda_filer').root()`）。ファイルを root にすると、そのファイルだけが見えるディレクトリになる（マウントの中で作ったファイルは見える。アプリが一時ファイルを作って置き換える保存のため）。
+- `root`（省けない）: マウントする spec。`target` そのものか、その上の spec（ファイラの root は `require('goda_filer').info().spec`）。ファイルを root にすると、そのファイルだけが見えるディレクトリになる（マウントの中で作ったファイルは見える。アプリが一時ファイルを作って置き換える保存のため）。
 - `keep`（省けない）: いつ外すか。
   - `'nvim'`: この Neovim が終わったら外す。
-  - `'10m'`・`'30s'`・`'2h'`: 使われなくなってその時間で外す。「使われている」は、マウントの中で読み書きしているファイルが開いているか、書いたものがまだ送られていないこと。stat や一覧は数えない。開いただけでまだ読んでいないファイルも数えない。
+  - `'10m'`・`'30s'`・`'2h'`（数なら秒）: 使われなくなってその時間で外す。「使われている」は、マウントの中で読み書きしているファイルが開いているか、書いたものがまだ送られていないこと。stat や一覧は数えない。開いただけでまだ読んでいないファイルも数えない。
     macOS（NFS）には開く・閉じるが無いので、最後にファイルを読み書きした時からその時間で外す。OS が読んだものを手元に持っているあいだはマウントまで読みに来ないので、開いたままのファイルがあっても外れることがある。
   - `'unmount'`: `unmount()` まで外さない（Neovim を閉じても残る）。
 
@@ -71,10 +70,10 @@ Backends: map[string]backend.Opener{
 ```
 
 - 行の文字はマウントの root の spec。後ろにいつ外すか（`nvim <pid>`・`10m0s`・`unmount`）と、使われていれば `in use` が出る。
-- 行に入る（`(goda-filer-enter)`。`<CR>` も）と、マウントした元の spec を開く（マウント先のディレクトリではない）。
+- 行に入る（`<CR>`・`(goda-filer-enter)`）と、マウントした元の spec を開く（マウント先のディレクトリではない）。
 - 行を消して `:w` すると、そのマウントを外す（開いているファイルがあっても）。確認の窓が出る。
 - 行を足す・書き換える・動かすことはできない（マウントは Lua の関数でする）。
-- 一覧はひとりでには読み直さない。`<C-l>` で読み直す。
+- 一覧はひとりでには読み直さない。`<Plug>(goda-filer-refresh)` か `:edit` で読み直す。
 
 ## イベント
 
@@ -89,7 +88,7 @@ Backends: map[string]backend.Opener{
 vim.keymap.set('n', 'gx', function()
   local e = require('goda_filer').entry()
   if not e then return end
-  local root = e.name:match('%.html?$') and require('goda_filer').root() or e.spec
-  require('goda_filer_mount').open(e, { root = root, keep = 'nvim' })
+  local root = e.name:match('%.html?$') and require('goda_filer').info().spec or e.spec
+  require('goda_filer.mount').open(e, { root = root, keep = 'nvim' })
 end, { buffer = true })
 ```
