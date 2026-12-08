@@ -30,7 +30,7 @@ func Run(backends map[string]backend.Opener, trashes ...plugins.Trash) bool {
 func Base() string { return "" }
 
 // ListOpener: mounting is not supported here.
-func ListOpener(local string) backend.Opener {
+func ListOpener() backend.Opener {
 	return backend.OpenerFunc(func(context.Context, string) (backend.Root, error) {
 		return backend.Root{}, fmt.Errorf("mounting is not supported on %s", runtime.GOOS)
 	})

@@ -1383,10 +1383,10 @@ run('mount: the local path of a spec, through a mount', function()
   local roots = shown(mounts)
   table.sort(roots)
   check('mounts shown', roots, { root, root .. '/a.txt' })
-  -- Entered: the mounted directory, with local paths.
+  -- Entered: the root spec that was mounted.
   vim.api.nvim_win_set_cursor(0, { find(mounts, root), 0 })
   local e = filer.entry(mounts)
-  check('mount entered', e and e.enter, 'local:' .. vim.fs.dirname(vim.fs.dirname(p)))
+  check('mount entered', e and e.enter, root)
   -- A line deleted and saved: unmounted.
   vim.api.nvim_buf_set_lines(mounts, find(mounts, root .. '/a.txt') - 1, find(mounts, root .. '/a.txt'), false, {})
   save()

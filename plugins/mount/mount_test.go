@@ -255,7 +255,7 @@ func TestList(t *testing.T) {
 	state := filepath.Join(Base(), "abc")
 	start(t, state, "local:"+src, "unmount")
 	ctx := context.Background()
-	r, err := ListOpener("local").OpenRoot(ctx, "")
+	r, err := ListOpener().OpenRoot(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestList(t *testing.T) {
 	if err != nil || len(es) != 1 || es[0].Name != "abc" || es[0].Label != "local:"+src {
 		t.Fatalf("list: %v %v", es, err)
 	}
-	if got := r.B.(backend.Neighbor).Enter("abc"); got != "local:"+filepath.Join(state, mountDir) {
+	if got := r.B.(backend.Neighbor).Enter("abc"); got != "local:"+src {
 		t.Fatalf("enter: %q", got)
 	}
 	if ms := r.B.(backend.Marker).Marks(ctx, "", []string{"abc"}); ms["abc"].Text != "unmount" {

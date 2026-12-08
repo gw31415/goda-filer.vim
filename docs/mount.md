@@ -17,7 +17,7 @@ if mount.Run(opts.Backends, opts.Trashes...) {
 host.Main(godafiler.Plugin(opts))
 ```
 
-マウントには rclone の VFS を使う。Linux は FUSE（`fusermount3` か `fusermount` と `/dev/fuse` が要る）、macOS は OS の NFS クライアント（macFUSE は要らない）。
+マウントには rclone の VFS を使う。VFS と OS の間には自前の層を挟み、項目ごとの権限（読み取り専用）を出す。Linux は FUSE（`fusermount3` か `fusermount` と `/dev/fuse` が要る）、macOS は localhost の NFS サーバーを OS の NFS クライアントでマウントする（sudo も macFUSE も要らない）。
 
 ## 関数
 
@@ -34,6 +34,7 @@ m.list()                                             -- {root, dir, pid, busy, l
 - `keep`（省けない）: いつ外すか。
   - `'nvim'`: この Neovim が終わったら外す。
   - `'10m'`・`'30s'`・`'2h'`: 使われなくなってその時間で外す。「使われている」は、マウントの中で読み書きしているファイルが開いているか、書いたものがまだ送られていないこと。stat や一覧は数えない。開いただけでまだ読んでいないファイルも数えない。
+    macOS（NFS）には開く・閉じるが無いので、最後にファイルを読み書きした時からその時間で外す。OS が読んだものを手元に持っているあいだはマウントまで読みに来ないので、開いたままのファイルがあっても外れることがある。
   - `'unmount'`: `unmount()` まで外さない（Neovim を閉じても残る）。
 
 同じ root をもう一度マウントすると、同じマウントを使い、`keep` を足す。マウントは全部の `keep` が終わるまで残る（いちばん長いもの）。
@@ -48,7 +49,9 @@ m.list()                                             -- {root, dir, pid, busy, l
 |---|---|
 | 書けないバックエンド（`Info.ReadOnly`。`gittree:`・`gitdiff:`・アーカイブ） | 読み取り専用でマウントする。書く・作る・消す・名前を変えるはその場でエラー |
 | ラベルのバックエンド（`Info.Labeled`。`gitstatus:`・`gitlog:`）と `backend.Editor` | ファイラは Editor の Check を通してしか保存しないので、読み取り専用でマウントする |
-| 書けないファイル（`Entry.ReadOnly`） | 書き込みは保存しない。ただしマウントのキャッシュが書き込みを受け取るので、アプリには保存できたように見える。保存できなかったものは状態のディレクトリの `failed` に書き、マウントの一覧に赤く出る。消す・名前を変えるはファイラと同じくできる |
+| 書けないファイル（`Entry.ReadOnly`） | 権限 0444 で見せ、書き込みはその場でエラー（Linux は書き込みで開くところで、macOS は書くところで）。消す・名前を変えるは、親が書けるならファイラと同じくできる |
+| 書けないディレクトリ（`Entry.ReadOnly`） | 権限 0555 で見せ、中に作る・消す・名前を変える・外へ動かすはその場でエラー。中のファイルの書き換えはそのファイルが書けるかによる |
+| それでも保存できなかったもの | 状態のディレクトリの `failed` に書き、マウントの一覧に赤く出る |
 | 削除 | ファイラと同じゴミ箱へ（`mount.Run` に渡したもの）。引き受けるものが無ければ完全に削除 |
 
 ファイラと違うところ:
@@ -58,17 +61,17 @@ m.list()                                             -- {root, dir, pid, busy, l
 
 ## マウントの一覧
 
-`mount.ListOpener(local)` は、マウントの一覧（どの Neovim がマウントしたものも）をファイラのバッファとして開くバックエンド。`main.go` でドメインの名前を付けて足す（同梱の `config/main.go` は `mounts`）。`local` はローカルのファイルのドメインの名前。
+`mount.ListOpener()` は、マウントの一覧（どの Neovim がマウントしたものも）をファイラのバッファとして開くバックエンド。`main.go` でドメインの名前を付けて足す（同梱の `config/main.go` は `mounts`）。
 
 ```go
 Backends: map[string]backend.Opener{
 	"local":  local.Opener(),
-	"mounts": mount.ListOpener("local"), // mounts: でマウントの一覧
+	"mounts": mount.ListOpener(), // mounts: でマウントの一覧
 },
 ```
 
 - 行の文字はマウントの root の spec。後ろにいつ外すか（`nvim <pid>`・`10m0s`・`unmount`）と、使われていれば `in use` が出る。
-- 行に入る（`(goda-filer-enter)`。`<CR>` も）と、マウント先のディレクトリを `local` のドメインで開く。中のファイルにはローカルのパスがあるので、そのまま `gx` で開ける。
+- 行に入る（`(goda-filer-enter)`。`<CR>` も）と、マウントした元の spec を開く（マウント先のディレクトリではない）。
 - 行を消して `:w` すると、そのマウントを外す（開いているファイルがあっても）。確認の窓が出る。
 - 行を足す・書き換える・動かすことはできない（マウントは Lua の関数でする）。
 - 一覧はひとりでには読み直さない。`<C-l>` で読み直す。

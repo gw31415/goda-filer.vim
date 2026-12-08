@@ -28,20 +28,19 @@ func Base() string {
 // ListOpener opens the list of the mounts (of every Neovim), as a filer
 // buffer: a line is a mount, its text the root spec. Deleting a line and
 // saving unmounts it (open files or not); a line cannot be added or
-// changed (mount with the Lua side). Entering a line opens the mounted
-// directory with the backend of the domain local (the domain of the local
-// files in godafiler.Options), so that its files have local paths. The
-// spec of the list is "<domain>:", with nothing after it.
-func ListOpener(local string) backend.Opener {
+// changed (mount with the Lua side). Entering a line opens the root spec
+// itself (what was mounted, not the mounted directory). The spec of the
+// list is "<domain>:", with nothing after it.
+func ListOpener() backend.Opener {
 	return backend.OpenerFunc(func(_ context.Context, p string) (backend.Root, error) {
 		if p != "" {
 			return backend.Root{}, fmt.Errorf("%q: the list of the mounts has no path", p)
 		}
-		return backend.Root{B: &list{local: local}}, nil
+		return backend.Root{B: &list{}}, nil
 	})
 }
 
-type list struct{ local string }
+type list struct{}
 
 // a mount of the list.
 type mounted struct {
@@ -179,13 +178,13 @@ func (l *list) Marks(_ context.Context, dir string, names []string) map[string]b
 	return out
 }
 
-// Enter: the mounted directory, as a local directory.
+// Enter: the root spec that was mounted.
 func (l *list) Enter(p string) string {
 	m, ok := find(p)
-	if !ok || l.local == "" {
+	if !ok {
 		return ""
 	}
-	return l.local + ":" + filepath.Join(m.state, mountDir)
+	return m.root
 }
 
 func (l *list) Parent() (string, string) { return "", "" }

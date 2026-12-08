@@ -31,7 +31,7 @@ func main() {
 			git.Log:   git.LogOpener(),
 			git.Tree:  git.TreeOpener(),
 			"gitdiff": git.ChangesOpener(),
-			"mounts":  mount.ListOpener("local"),
+			"mounts":  mount.ListOpener(),
 		},
 		Markers: []plugins.Marker{lateMarker{}},
 	}

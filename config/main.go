@@ -38,13 +38,13 @@ func main() {
 	opts := godafiler.Options{
 		// Backends: the specs "domain:path". Every spec names its backend.
 		Backends: map[string]backend.Opener{
-			"local":     local.Opener(),            // local:/home/me, local:~/src
-			"rclone":    rclonefs.Opener(),         // rclone:drive:photos
-			"gitstatus": gitstatus.Opener(),        // gitstatus:~/src/proj (the changes, as git status)
-			gl.Log:      gl.LogOpener(),            // gitlog:~/src/proj (the commits of HEAD)
-			gl.Tree:     gl.TreeOpener(),           // gittree:~/src/proj:main (the tree of a commit)
-			"gitdiff":   gl.ChangesOpener(),        // gitdiff:~/src/proj:main (the files it changed)
-			"mounts":    mount.ListOpener("local"), // mounts: (the mounts of goda_filer_mount; local: their directories)
+			"local":     local.Opener(),     // local:/home/me, local:~/src
+			"rclone":    rclonefs.Opener(),  // rclone:drive:photos
+			"gitstatus": gitstatus.Opener(), // gitstatus:~/src/proj (the changes, as git status)
+			gl.Log:      gl.LogOpener(),     // gitlog:~/src/proj (the commits of HEAD)
+			gl.Tree:     gl.TreeOpener(),    // gittree:~/src/proj:main (the tree of a commit)
+			"gitdiff":   gl.ChangesOpener(), // gitdiff:~/src/proj:main (the files it changed)
+			"mounts":    mount.ListOpener(), // mounts: (the mounts of goda_filer_mount)
 		},
 		// A delete of a local file goes to the trash (leave it out for
 		// deletes for good).
