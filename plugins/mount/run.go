@@ -40,8 +40,9 @@ import (
 
 	"github.com/gw31415/goda-filer.vim/backend"
 
-	_ "github.com/rclone/rclone/cmd/mount"    // FUSE (Linux)
-	_ "github.com/rclone/rclone/cmd/nfsmount" // NFS (macOS)
+	_ "github.com/rclone/rclone/backend/local" // the VFS cache is kept with it
+	_ "github.com/rclone/rclone/cmd/mount"     // FUSE (Linux)
+	_ "github.com/rclone/rclone/cmd/nfsmount"  // NFS (macOS)
 )
 
 // Command is the first argument of the binary when it is started for a
