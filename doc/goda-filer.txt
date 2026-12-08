@@ -238,7 +238,8 @@ undo of an edit inside a closed directory opens it. A directory with edits
 inside cannot be closed.
 
 A line deleted and typed again (same place, name and kind) is the entry it
-was. A file made outside after the buffer read its directory is never
+was. A line yanked and put in place of another, under that one's name,
+copies over it. A file made outside after the buffer read its directory is never
 deleted by a save.
 
 ==============================================================================

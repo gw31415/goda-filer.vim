@@ -1851,6 +1851,93 @@ run('round 5: E13 for a name just taken, a read-only file copied, a filer range 
   vim.api.nvim_buf_delete(rb, { force = true })
 end)
 
+run('round 6: the repair after :edit and :bdelete, lines put whole, a copy over a gone entry', function()
+  local dir = tmp .. '/r6'
+  write(dir, { 'a1', 'a2', 'a3', 'a4', 'a5', 'a6' })
+  local function feed(keys)
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), 'tx', false)
+  end
+  local b = filer.open('local:' .. dir)
+  local function at(name) vim.api.nvim_win_set_cursor(0, { find(b, name), 0 }) end
+  local ids = {}
+  for i = 1, 6 do ids['a' .. i] = view_id(line(b, find(b, 'a' .. i))) end
+  vim.cmd('edit')
+  at('a1')
+  feed('ccb1<Esc>')
+  check(':edit, then cc', view_id(line(b, find(b, 'b1'))), ids.a1)
+  vim.cmd('edit!')
+  vim.cmd('bdelete')
+  b = filer.open('local:' .. dir)
+  at('a2')
+  feed('ccb2<Esc>')
+  check(':bdelete and open, then cc', view_id(line(b, find(b, 'b2'))), ids.a2)
+  at('a3')
+  feed('ccb<CR><BS>3<Esc>')
+  check('<CR><BS> while typing', view_id(line(b, find(b, 'b3'))), ids.a3)
+  vim.api.nvim_buf_set_lines(b, find(b, 'a4') - 1, find(b, 'a4'), false, { 'b4' })
+  changed(b)
+  check('set_lines of a name', view_id(line(b, find(b, 'b4'))), ids.a4)
+  vim.fn.setreg('"', 'b5')
+  at('a5')
+  feed('Vp')
+  changed(b)
+  check('Vp of a name', view_id(line(b, find(b, 'b5'))), ids.a5)
+  save()
+  check('four renames (b1 was dropped by :edit!)', kinds(asked), { 'move', 'move', 'move', 'move' })
+  -- A copy put in place of a6, named a6: a copy over it.
+  at('b2')
+  feed('yy')
+  at('a6')
+  feed('Vp')
+  local i = find(b, 'b2')
+  local j = i
+  for k, l in ipairs(shown(b)) do if vim.trim(l) == 'b2' and k ~= i then j = k end end
+  set(b, j, (line(b, j):gsub('b2$', 'a6')))
+  changed(b)
+  save()
+  check('copy over', vim.fn.readfile(dir .. '/a6'), { 'content of a2' })
+  vim.cmd('enew')
+  vim.api.nvim_buf_delete(b, { force = true })
+end)
+
+run('round 6: :file then :write keeps the name; no List left in g:; BufWritePre of a path; no temp buffers', function()
+  local R = 'rclone::memory:r6/'
+  req('write', R .. 't.txt', 'template\n')
+  req('write', R .. 'b.txt', 'other\n')
+  vim.cmd('edit goda-filer://' .. R .. 't.txt')
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'copy' })
+  vim.cmd('file goda-filer://' .. R .. 'b.txt')
+  vim.wait(50, function() return false end) -- the next command
+  local _, e = pcall(vim.cmd, 'write')
+  check(':file then :write: E13', (tostring(e) .. vim.v.errmsg):find('E13') ~= nil, true)
+  check(':file then :write: name kept', vim.api.nvim_buf_get_name(0), 'goda-filer://' .. R .. 'b.txt')
+  vim.cmd('write!')
+  check(':write! writes the name', req('read', R .. 'b.txt').text, 'copy\n')
+  check('template kept', req('read', R .. 't.txt').text, 'template\n')
+  vim.cmd('enew!')
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'x' })
+  vim.cmd('file goda-filer://' .. R .. 'b.txt2')
+  vim.cmd('enew!')
+  local ok = pcall(vim.cmd, 'new | bwipeout')
+  check('bwipeout still works', ok, true)
+  check('g: not a List', type(vim.g['goda_filer#internal#renamed']) ~= 'table' or not vim.islist(vim.g['goda_filer#internal#renamed']) or vim.tbl_isempty(vim.g['goda_filer#internal#renamed']) == false, true)
+  -- A path written from the buffer of a remote file fires BufWritePre.
+  local pre = 0
+  local au = vim.api.nvim_create_autocmd('BufWritePre', { pattern = '*.out', callback = function() pre = pre + 1 end })
+  vim.cmd('edit goda-filer://' .. R .. 't.txt')
+  vim.cmd('write ' .. vim.fn.fnameescape(tmp .. '/r6.out'))
+  vim.api.nvim_del_autocmd(au)
+  check('BufWritePre of the path', pre, 1)
+  local temps = 0
+  for _, bb in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.startswith(vim.api.nvim_buf_get_name(bb), vim.fn.fnamemodify(vim.fn.tempname(), ':h')) then
+      temps = temps + 1
+    end
+  end
+  check('no temp buffers', temps, 0)
+  vim.cmd('enew!')
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

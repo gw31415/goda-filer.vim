@@ -34,17 +34,24 @@ augroup goda_filer
   autocmd FileAppendCmd goda-filer://* ++nested
         \ call luaeval("require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4], true)",
         \ [str2nr(expand('<abuf>')), expand('<amatch>'), line("'["), line("']")])
-  " The name a buffer had before the last :file or :saveas, to give it
-  " back when the write under the new name is refused (E13).
-  autocmd BufFilePre * let g:goda_filer#internal#renamed = extend(
-        \ get(g:, 'goda_filer#internal#renamed', {}),
-        \ {expand('<abuf>'): bufname(str2nr(expand('<abuf>')))})
-  autocmd BufWipeout * if has_key(get(g:, 'goda_filer#internal#renamed', {}), expand('<abuf>'))
-        \ | call remove(g:goda_filer#internal#renamed, expand('<abuf>')) | endif
+  " The name a buffer had before a :file or :saveas of this command, to
+  " give it back when :saveas is refused (E13): cleared once the command
+  " is done.
+  autocmd BufFilePre * call s:renamed(str2nr(expand('<abuf>')))
   autocmd SessionLoadPost * ++nested
         \ if !empty(filter(getwininfo(), {_, w -> bufname(w.bufnr) =~# '^goda-filer://'}))
         \ | call luaeval("require('goda_filer')._restore()") | endif
 augroup END
+
+function s:renamed(buf) abort
+  if !exists('g:goda_filer#internal#renamed')
+    let g:goda_filer#internal#renamed = {}
+    call timer_start(0, {-> execute('unlet! g:goda_filer#internal#renamed')})
+  endif
+  let g:goda_filer#internal#renamed[a:buf] = bufname(a:buf)
+  " Renamed by a command (not by 'cpoptions' F, which has no BufFilePre).
+  call setbufvar(a:buf, 'goda_filer_renamed', 1)
+endfunction
 
 " The actions, for the maps of the filer buffers (ftplugin/goda_filer.vim):
 "   nmap <buffer> g. <Plug>(goda-filer-toggle-hidden)

@@ -234,14 +234,11 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		}
 	}
 	a.gone = gone
-	// A new line, or a copy with nothing under it, that names such an entry
-	// (the same place, a directory or not alike) is that entry: a line typed
-	// again, not a delete and a create.
+	// A new line that names such an entry (the same place, a directory or
+	// not alike) is that entry: a line typed again, not a delete and a
+	// create. A copy put there is a copy over it (a delete, then the copy).
 	for _, pl := range a.lines {
-		if pl.kind != kNew && pl.kind != kCopy {
-			continue
-		}
-		if pl.kind == kCopy && hasChild(a.lines, pl) {
+		if pl.kind != kNew {
 			continue
 		}
 		match := func(id int, n *Node) bool {
