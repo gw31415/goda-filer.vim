@@ -2006,7 +2006,7 @@ run('round 8: a stopped Go side, seen by any request; a save it cut; one prefix'
   set(b, i, (line(b, i):gsub('a$', 'a2')))
   vim.fn['goda#stop']('filer')
   save()
-  check('write: told', save_err ~= nil and save_err:find('started again', 1, true) ~= nil, true)
+  check('write: told', save_err ~= nil and save_err:find('Go side stopped', 1, true) ~= nil, true)
   check('write: no doubled prefix', save_err and save_err:find('goda%-filer: goda%-filer') == nil, true)
   check('write: read again', vim.tbl_contains(shown(b), 'a'), true)
   check('write: not modified', vim.bo[b].modified, false)
@@ -2035,6 +2035,8 @@ run('round 8: a stopped Go side, seen by any request; a save it cut; one prefix'
   check('cut: modifiable', vim.bo[b].modifiable, true)
   local disk = vim.fn.filereadable(dir .. '/b2') == 1 and 'b2' or 'b'
   check('cut: shows the disk', vim.tbl_contains(shown(b), disk), true)
+  -- (The language client attaches in a callback: not to a buffer gone.)
+  vim.wait(100, function() return false end)
   vim.cmd('enew')
   pcall(vim.api.nvim_buf_delete, b, { force = true })
 end)
@@ -2052,6 +2054,42 @@ run('round 8: zO does not follow links; no folds; no textwidth', function()
   check('no folds', vim.wo.foldenable, false)
   vim.cmd('enew')
   vim.api.nvim_buf_delete(b, { force = true })
+end)
+
+run('round 9: after a stop, :edit works at once; a directory gone is no filer buffer', function()
+  local dir = tmp .. '/r9'
+  write(dir, { 'a', 'sub/x', 'gone/y' })
+  local b = filer.open('local:' .. dir)
+  vim.fn['goda#stop']('filer')
+  vim.v.errmsg = ''
+  local ok, e = pcall(vim.cmd, 'edit')
+  check(':edit: no error', ok and vim.v.errmsg or tostring(e), '')
+  check(':edit: read', vim.tbl_contains(shown(b), 'a'), true)
+  vim.fn['goda#stop']('filer')
+  ok, e = pcall(vim.cmd, 'edit goda-filer://local:' .. dir .. '/sub')
+  check(':edit name: no error', ok, true)
+  check(':edit name: read', vim.tbl_contains(shown(vim.api.nvim_get_current_buf()), 'x'), true)
+  -- A directory removed, then a stop: its buffer is left as no filer buffer.
+  local g = filer.open('local:' .. dir .. '/gone')
+  vim.fn.delete(dir .. '/gone', 'rf')
+  vim.fn['goda#stop']('filer')
+  vim.v.errmsg = ''
+  pcall(vim.cmd, 'edit')
+  check('gone: no traceback', (vim.v.errmsg):find('attempt to index', 1, true), nil)
+  check('gone: nofile', vim.bo[g].buftype, 'nofile')
+  pcall(vim.cmd, 'write')
+  check('gone: nothing written', vim.fn.filereadable(dir .. '/gone'), 0)
+  -- Made again: :edit reads it.
+  vim.fn.mkdir(dir .. '/gone', 'p')
+  vim.fn.writefile({}, dir .. '/gone/z')
+  pcall(vim.cmd, 'edit')
+  check('gone: read again', vim.tbl_contains(shown(g), 'z'), true)
+  check('gone: acwrite', vim.bo[g].buftype, 'acwrite')
+  vim.wait(100, function() return false end)
+  vim.cmd('enew')
+  for _, x in ipairs({ b, g }) do
+    pcall(vim.api.nvim_buf_delete, x, { force = true })
+  end
 end)
 
 if #failures > 0 then

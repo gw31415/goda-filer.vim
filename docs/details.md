@@ -128,7 +128,7 @@ vim.api.nvim_create_autocmd('User', {
 
 ファイラは今のウィンドウに開き、ファイルも同じウィンドウで開く（netrw と同じ）。分割・タブ・浮動窓などのウィンドウの扱いはこのプラグインでは持たない。`:vsplit | call goda_filer#open('local:' .. getcwd())` のように Vim の操作や自分の設定で組む。戻るには `<C-^>` や `:b#` を使う。
 
-ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor` だけをウィンドウに（ウィンドウのそのバッファだけに効く形で）設定する。`cursorline` や `wrap` などの見た目は `after/ftplugin/goda_filer.lua` などで自分で決める。
+ファイラのバッファの filetype は `goda_filer`。ID を隠すための `conceallevel` と `concealcursor`、ディレクトリを行として開け閉めするので折り畳みを切る `nofoldenable` だけをウィンドウに（ウィンドウのそのバッファだけに効く形で）設定する。`cursorline` や `wrap` などの見た目は `after/ftplugin/goda_filer.lua` などで自分で決める。
 
 ## バッファの名前
 

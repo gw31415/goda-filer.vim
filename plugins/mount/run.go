@@ -341,13 +341,13 @@ func validHold(h string) error {
 // died) and removes it. The mount directory is only removed empty (rmdir):
 // a mount that is still there is never removed through.
 func Clean(state string) error {
+	// Not os.Stat first: a mount whose process died answers it with
+	// ENOTCONN, and it is the one to unmount.
 	mp := filepath.Join(state, mountDir)
-	if _, err := os.Stat(mp); err == nil {
+	if err := os.Remove(mp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		forceUnmount(mp)
 		if err := os.Remove(mp); err != nil && !errors.Is(err, os.ErrNotExist) {
-			forceUnmount(mp)
-			if err := os.Remove(mp); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("%s is still mounted: %w", mp, err)
-			}
+			return fmt.Errorf("%s is still mounted (unmount it by hand): %w", mp, err)
 		}
 	}
 	if err := os.RemoveAll(filepath.Join(state, cacheDir)); err != nil {

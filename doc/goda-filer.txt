@@ -174,7 +174,8 @@ EDITING AND SAVING				*goda-filer-edit*
 Each line is an entry: its indent says which directory it is in (two
 spaces a level), its text is the name. A hidden ID at the start of the line
 says which entry it is; it is concealed ('conceallevel' 2 in the filer's
-windows) and kept by yank and put. Insert starts after it (|I|, |gI|), and
+windows, where 'foldenable' is off too: the directories open and close as
+lines) and kept by yank and put. Insert starts after it (|I|, |gI|), and
 when a change rewrites it (|cc|, |S|, ":s/^/new_/", a ":s" on digits,
 <BS> into it), the line gets its ID back, also among lines that come and
 go: a name typed again is a rename. A line deleted whole (|dd|) loses its
@@ -351,8 +352,10 @@ g:goda_filer_confirm		boolean or Lua function (default true)
 	    and (c.move or 0) <= 1 and (c.copy or 0) == 0)
 	end
 <	The plan: {ops, counts, simple}. ops is the list of steps, each
-	{kind, src, dst, dir, src_local, dst_local, note}; kind is "create",
-	"move", "copy", "trash", "delete", "edit" or "warning". counts is
+	{kind, src, dst, dir, src_local, dst_local, note, undoable}; kind
+	is "create", "move", "copy", "trash", "delete", "edit" or
+	"warning"; undoable (of an "edit") is true when the backend can undo
+	it. counts is
 	the number of ops of each kind. simple is true when the plan
 	deletes nothing and only touches backends that are cheap to undo by
 	hand (local files).

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Shougo/goda.vim/sdk"
 
@@ -104,6 +105,7 @@ func (p *plugin) listen() (map[string]any, error) {
 		} else {
 			var dir string
 			if dir, p.lspErr = userdir.Make(); p.lspErr == nil {
+				removeDeadSockets(dir)
 				sock := filepath.Join(dir, fmt.Sprintf("lsp-%d.sock", os.Getpid()))
 				l, p.lspErr = lsp.Listen("unix:" + sock)
 				p.lspAddr = map[string]any{"pipe": sock}
@@ -116,6 +118,20 @@ func (p *plugin) listen() (map[string]any, error) {
 		go p.lsp.Serve(l)
 	})
 	return p.lspAddr, p.lspErr
+}
+
+// removeDeadSockets removes the sockets of the language servers of
+// processes that ended without closing them (killed): nobody answers there.
+func removeDeadSockets(dir string) {
+	socks, _ := filepath.Glob(filepath.Join(dir, "lsp-*.sock"))
+	for _, s := range socks {
+		c, err := net.DialTimeout("unix", s, 200*time.Millisecond)
+		if err == nil {
+			c.Close()
+			continue
+		}
+		_ = os.Remove(s)
+	}
 }
 
 // marksLater sends the editor the marks of a late marker (plugins.Late),
