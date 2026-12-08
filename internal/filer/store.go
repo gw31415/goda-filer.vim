@@ -595,6 +595,10 @@ func sameMarks(a, b map[string]backend.Mark) bool {
 // (every directory in it, deep). Called with s.mu held; it unlocks around
 // the backend calls.
 func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out *[]Line, deadline time.Time, deep bool) error {
+	// Interrupted (<C-c>): stop going deeper.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	b := s.backends[dir.Key]
 	key, p := dir.Key, dir.Path
 	s.mu.Unlock()
@@ -619,7 +623,8 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	hidden, bad := 0, 0
 	defer func() { v.hiddenIn[dir.ID], v.badNames[dir.ID] = hidden, bad }()
 	for _, e := range es {
-		if !utf8.ValidString(e.Name) {
+		// A name a line cannot hold (not UTF-8, a newline): left out.
+		if !utf8.ValidString(e.Name) || strings.ContainsAny(e.Name, "\n\r\x00") {
 			bad++
 			continue
 		}
@@ -633,7 +638,9 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		if v.Labeled {
 			text = LabelText(depth, n.ID, e.Label)
 		}
-		if deep && n.isDir() {
+		// A deep expand opens directories, not links to them (a link can
+		// lead back up: a cycle).
+		if deep && n.Type == backend.Dir {
 			v.Expanded[n.ID] = true
 		}
 		l := Line{

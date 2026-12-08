@@ -61,7 +61,32 @@ local function describe(op)
   return text
 end
 
+-- The ops in the order they are done: the delete of an entry whose name
+-- another op takes (a line put in its place) comes before that op.
+local function in_order(ops)
+  local frees = {}
+  for _, op in ipairs(ops) do
+    if (op.kind == 'delete' or op.kind == 'trash') and op.src then
+      frees[op.src] = op
+    end
+  end
+  local out, done = {}, {}
+  for _, op in ipairs(ops) do
+    local first = op.dst and frees[op.dst]
+    if first and not done[first] then
+      table.insert(out, first)
+      done[first] = true
+    end
+    if not done[op] then
+      table.insert(out, op)
+      done[op] = true
+    end
+  end
+  return out
+end
+
 local function lines_of(ops, with_status)
+  ops = in_order(ops)
   local width = 0
   for _, op in ipairs(ops) do
     width = math.max(width, vim.fn.strdisplaywidth(label_of(op)[1]))

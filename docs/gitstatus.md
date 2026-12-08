@@ -4,7 +4,7 @@
 
 ## 入れ方
 
-設定のモジュールの `main.go` で、ドメインとして並べる。状態の文字の色はバックエンドが自分で付ける（`backend.Marker`。`git.New()` の印より先なので、同じ状態が二重に出ない）。
+設定のモジュールの `main.go` で、ドメインとして並べる。状態の文字の色はバックエンドが自分で付ける（`backend.SelfMarker`。`git.New()` の印より先なので、同じ状態が二重に出ない）。
 
 ```go
 Backends: map[string]backend.Opener{

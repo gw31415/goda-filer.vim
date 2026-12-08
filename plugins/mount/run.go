@@ -79,6 +79,7 @@ func Run(backends map[string]backend.Opener, trashes ...plugins.Trash) {
 // The files of a state directory.
 const (
 	pidFile     = "pid"     // the pid of the mount process
+	lockFile    = "lock"    // locked (flock) for the life of the mount process
 	rootFile    = "root"    // the root spec
 	topFile     = "top"     // the name of the root in the mount ("" for a directory)
 	readyFile   = "ready"   // made when mounted
@@ -104,9 +105,16 @@ func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spe
 	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
 		return err
 	}
+	var lock *os.File
 	for {
 		err := os.Mkdir(state, 0o700)
 		if err == nil {
+			// Held for the life of this process: a lock that can be taken
+			// is a mount whose process is gone (its pid may be another's).
+			if lock, err = takeLock(state); err != nil {
+				return err
+			}
+			defer lock.Close()
 			break
 		}
 		if !errors.Is(err, os.ErrExist) {
@@ -114,7 +122,7 @@ func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spe
 		}
 		// Another process has it: it serves the mount, if it is alive.
 		pid, ok := waitPid(state, 5*time.Second)
-		if ok && alive(pid) {
+		if ok && serving(state) {
 			if _, err := os.Stat(filepath.Join(state, closingFile)); err != nil {
 				if err := touch(filepath.Join(state, holdsDir, hold)); err != nil {
 					return err
@@ -419,6 +427,33 @@ func waitFile(p string, pid int, d time.Duration) bool {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	return false
+}
+
+// takeLock locks the lock file of state for this process.
+func takeLock(state string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(state, lockFile), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// serving: the mount process of state lives (it holds the lock).
+func serving(state string) bool {
+	f, err := os.Open(filepath.Join(state, lockFile))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.Is(err, syscall.EWOULDBLOCK)
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	return false
 }
 

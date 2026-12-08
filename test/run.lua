@@ -1938,6 +1938,65 @@ run('round 6: :file then :write keeps the name; no List left in g:; BufWritePre 
   vim.cmd('enew!')
 end)
 
+run('round 7: lines followed inside one change; cc, a name, <CR>', function()
+  local dir = tmp .. '/r7'
+  write(dir, { 'a1', 'a2', 'a3', 'a4', 'a5', 'a6' })
+  local function feed(keys)
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), 'tx', false)
+  end
+  local b = filer.open('local:' .. dir)
+  local ids = {}
+  for i = 1, 6 do ids['a' .. i] = view_id(line(b, find(b, 'a' .. i))) end
+  vim.cmd([[%s/$/.bak/ | 1m$]])
+  changed(b)
+  for i = 1, 6 do
+    check('.bak ' .. i, view_id(line(b, find(b, 'a' .. i .. '.bak'))), ids['a' .. i])
+  end
+  vim.cmd('edit!')
+  vim.cmd([[3normal! $xggddGp]])
+  changed(b)
+  check('x then dd p: a3 edited', view_id(line(b, find(b, 'a'))), ids.a3)
+  check('x then dd p: a1 moved', view_id(line(b, find(b, 'a1'))), ids.a1)
+  vim.cmd('edit!')
+  vim.api.nvim_win_set_cursor(0, { find(b, 'a2'), 0 })
+  feed('ccnew<CR><Esc>')
+  check('cc, name, <CR>', view_id(line(b, find(b, 'new'))), ids.a2)
+  vim.cmd('edit!')
+  vim.cmd('enew')
+  vim.api.nvim_buf_delete(b, { force = true })
+end)
+
+run('round 7: the Go side started again; a name ending with a space; a deep expand does not follow links', function()
+  local dir = tmp .. '/r7b'
+  write(dir, { 'plain', 'trail ', 'sub/x' })
+  vim.fn.mkdir(dir .. '/sub/deeper', 'p')
+  vim.uv.fs_symlink('..', dir .. '/sub/up')
+  local b = filer.open('local:' .. dir)
+  -- A rename of plain: "trail " untouched.
+  local i = find(b, 'plain')
+  set(b, i, (line(b, i):gsub('plain$', 'plain2')))
+  save()
+  check('only the rename', kinds(asked), { 'move' })
+  check('trail kept', vim.fn.filereadable(dir .. '/trail '), 1)
+  -- zR: sub opens, its link up does not.
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  act.expand_all()
+  check('deep, no link followed', #vim.api.nvim_buf_get_lines(b, 0, -1, false) < 10, true)
+  -- The Go side stopped (goda_filer#build() does): the buffer is read again.
+  vim.fn['goda#stop']('filer')
+  local ok, e = pcall(function()
+    vim.cmd('edit')
+  end)
+  vim.wait(200, function() return false end)
+  check('read again', vim.tbl_contains(shown(b), 'plain2'), true)
+  local j = find(b, 'plain2')
+  set(b, j, (line(b, j):gsub('plain2$', 'plain3')))
+  save()
+  check('saves on the new Go side', vim.fn.filereadable(dir .. '/plain3'), 1)
+  vim.cmd('enew')
+  vim.api.nvim_buf_delete(b, { force = true })
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

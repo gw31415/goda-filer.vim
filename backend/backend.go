@@ -3,7 +3,8 @@
 // the virtual trees of Git (the log, a commit, the index).
 //
 // A Backend must implement the four methods of Backend, which read it.
-// Everything else is an optional capability found with a type assertion:
+// Everything else is an optional capability found with As (not a type
+// assertion, so that it is found through a Wrapper):
 // Writer, which changes it (a backend without one is read-only); Mover,
 // Copier, Purger, Linker, Symlinker and Localizer, which the filer uses in place of
 // the methods of Writer when a backend has them; Editor, which saves the

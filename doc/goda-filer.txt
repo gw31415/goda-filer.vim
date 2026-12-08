@@ -198,10 +198,14 @@ background: the filer buffers cannot be changed until it is done, and
 |goda_filer.cancel()| stops it before its next change. |:wq| and the like
 close the window when the save is done, not when it is refused.
 
-Nothing is overwritten: a name that is there already is an error
-("exists"). An edit that cannot be saved (two lines of one name in one
-directory, a line below a file, a name with "/", "." or "..", a directory
-moved into itself) is shown as a diagnostic while you edit, and |:write|
+Nothing is overwritten that the buffers do not show: a name that is
+there already and is on no line is an error ("exists"). A line put in
+place of another and given its name replaces it: the old one is deleted
+first (to the trash, with one configured).
+
+An edit that cannot be saved (two lines of one name in one directory, a
+line below a file, a name with "/", "." or "..", a directory moved into
+itself) is shown as a diagnostic while you edit, and |:write|
 refuses it (|goda-filer-lsp|).
 
 When a step fails, the save stops there and says what was done and what
@@ -238,8 +242,7 @@ undo of an edit inside a closed directory opens it. A directory with edits
 inside cannot be closed.
 
 A line deleted and typed again (same place, name and kind) is the entry it
-was. A line yanked and put in place of another, under that one's name,
-copies over it. A file made outside after the buffer read its directory is never
+was. A file made outside after the buffer read its directory is never
 deleted by a save.
 
 ==============================================================================
@@ -291,7 +294,8 @@ other actions have no key: >vim
 				*<Plug>(goda-filer-collapse-recursive)*
 <Plug>(goda-filer-expand-recursive)
 <Plug>(goda-filer-collapse-recursive)
-	The same, with every directory below it.
+	The same, with every directory below it (directories, not links to
+	them: a link can lead back up; open one with the keys above).
 					*<Plug>(goda-filer-expand-all)*
 					*<Plug>(goda-filer-collapse-all)*
 <Plug>(goda-filer-expand-all)
@@ -459,8 +463,8 @@ info([{buf}])
 	local_path, show_hidden, hidden_count, bad_names}. show_hidden: the
 	hidden entries are shown; hidden_count: how many entries of the root
 	are hidden; bad_names: how many entries are not shown because their
-	names are not UTF-8 (a line cannot name them). nil when {buf} is not
-	a filer buffer.
+	names are not UTF-8 or hold a line break (a line cannot name them).
+	nil when {buf} is not a filer buffer.
 
 						*goda_filer.entry()*
 entry([{buf} [, {lnum}]])

@@ -30,11 +30,25 @@ local saving
 
 -- A request to the Go side. wait: with no time limit (it reads or writes a
 -- backend, which may be a slow remote); else g:goda#request_timeout.
+local rehosting = false
 local function call(wait, method, args)
   if saving and method ~= 'cancel' then
     error('goda-filer: saving, wait for it or cancel it (require("goda_filer").cancel())', 0)
   end
-  return vim.fn['goda_filer#internal#goda#request'](method, args, wait)
+  local ok, res = pcall(vim.fn['goda_filer#internal#goda#request'], method, args, wait)
+  if ok then
+    return res
+  end
+  -- A new Go side (goda_filer#build() stops the running one) knows none
+  -- of the buffers: read them all again on it.
+  if not rehosting and tostring(res):find('is not a filer buffer', 1, true) then
+    rehosting = true
+    local rok, rerr = pcall(M._rehost)
+    rehosting = false
+    error('goda-filer: the Go side was started again (goda_filer#build()): the filer buffers were read again'
+      .. (rok and '' or ' (' .. tostring(rerr) .. ')'), 0)
+  end
+  error(res, 0)
 end
 
 local function req(method, ...)
@@ -173,7 +187,10 @@ local function settle(buf)
     return
   end
   st.prev = lines_of(buf)
-  st.touched = {}
+  st.rows = {}
+  for i = 1, #st.prev do
+    st.rows[i] = { o = i }
+  end
   watch(buf)
   st.prev_seq = vim.api.nvim_buf_call(buf, function() return vim.fn.undotree().seq_last end)
   if vim.api.nvim_get_current_buf() == buf then
@@ -240,30 +257,33 @@ local function reindent_put(buf)
   end
 end
 
--- The lines changed since settle(), told by on_bytes: row (from 0) ->
--- 'inline' (text changed inside the line: cc, :s, <C-a>, <BS>, I) or
--- 'replaced' (the line put whole, in place of another: Vp, a filter).
-local function touch(st, row, old_rows, new_rows)
-  if not st.touched then
+-- Where each line of buf came from since settle(), told by on_bytes:
+-- st.rows[i] = {o = the index of the line in st.prev it is (nil for a line
+-- put in), inline = true when text changed inside it (cc, :s, <C-a>,
+-- <BS>, I)}. A change of whole lines (dd, p, Vp, O) removes and puts in
+-- lines; a change inside lines (J, <CR> in a name, o) keeps the first.
+local function touch(st, row, col, old_rows, old_col, new_rows, new_col)
+  local rows = st.rows
+  if not rows then
     return
   end
   if old_rows == 0 and new_rows == 0 then
-    st.touched[row] = st.touched[row] or 'inline'
+    if rows[row + 1] then
+      rows[row + 1].inline = true
+    end
     return
   end
-  -- The marks below follow their lines.
-  local moved = {}
-  for r, how in pairs(st.touched) do
-    if r > row + old_rows then
-      moved[r + new_rows - old_rows] = how
-    elseif r < row then
-      moved[r] = how
-    end
+  local whole = col == 0 and old_col == 0 and new_col == 0
+  local first = whole and row + 1 or row + 2
+  if not whole and rows[row + 1] then
+    rows[row + 1].inline = true
   end
-  for r = row, row + new_rows do
-    moved[r] = 'replaced'
+  for _ = 1, old_rows do
+    table.remove(rows, first)
   end
-  st.touched = moved
+  for _ = 1, new_rows do
+    table.insert(rows, math.min(first, #rows + 1), {})
+  end
 end
 
 -- Watch the changes of buf (touch), again after :edit or :bdelete, which
@@ -274,10 +294,10 @@ watch = function(buf)
     return
   end
   watching[buf] = vim.api.nvim_buf_attach(buf, false, {
-    on_bytes = function(_, b, _, row, _, _, old_rows, _, _, new_rows)
+    on_bytes = function(_, b, _, row, col, _, old_rows, old_col, _, new_rows, new_col)
       local st = bufs[b]
       if st then
-        touch(st, row, old_rows, new_rows)
+        touch(st, row, col, old_rows, old_col, new_rows, new_col)
       end
     end,
     on_detach = function(_, b)
@@ -295,11 +315,12 @@ end
 -- The hidden ID is text, and standard commands reach it: cc, S and :s
 -- rewrite it away, :s/^/x/ and :normal I put text before it, a :s on
 -- digits or <C-a> changes it, <BS> and X at the start of the name eat into
--- it. When no line came or went, a line changed inside itself gets back
--- the ID it had (in front, the rest of the line as its name): a rename
--- stays a rename. A line put whole in place of another (Vp) keeps the ID
--- it was put with. A line emptied (S<Esc>) gets it back when text is typed
--- on it again.
+-- it. A line changed inside itself gets back the ID it had (in front, the
+-- rest of the line as its name), wherever it moved in the same change: a
+-- rename stays a rename. A line put whole in place of another (Vp) keeps
+-- the ID it was put with; one put with no ID (a name put from text) gets
+-- the ID of the line it replaced, when no line has it. A line emptied
+-- (S<Esc>) gets it back when text is typed on it again.
 local function keep_ids(buf)
   local st = bufs[buf]
   if not (st and st.prev) or not vim.bo[buf].modifiable then
@@ -311,42 +332,51 @@ local function keep_ids(buf)
     return
   end
   local new = lines_of(buf)
-  if #new ~= #st.prev then
+  local rows = watching[buf] and st.rows and #st.rows == #new and st.rows or nil
+  local same = #new == #st.prev
+  if not same then
     st.lost = nil
-    return
   end
   st.lost = st.lost or {}
-  local touched = st.touched or {}
+  local has = {}
+  for _, l in ipairs(new) do
+    local id = view.parse(l).id
+    if id then
+      has[id] = true
+    end
+  end
   local fix = {}
   for i, l in ipairs(new) do
-    local prev = st.prev[i]
-    local was = view.parse(prev)
-    local lost = st.lost[i]
+    -- The line it was, and how it changed.
+    local o, inline
+    if rows then
+      o, inline = rows[i].o, rows[i].inline
+    elseif same then
+      o = i
+    end
+    local prev = o and st.prev[o]
+    if not prev and same and not view.parse(l).id then
+      -- Put whole with no ID in place of the line there.
+      o, prev = i, st.prev[i]
+    end
+    local was = view.parse(prev or '')
+    local lost = o and st.lost[o]
     if not was.id and lost and vim.trim(prev) == '' then
       was = { id = lost.id, col = #lost.prefix }
       prev = lost.prefix
+      inline = true
     end
-    local how = watching[buf] and touched[i - 1] or 'replaced'
-    if was.id and l ~= st.prev[i] and how == 'replaced' and not view.parse(l).id then
-      -- Put whole, with no ID (a line typed again, a name put from text):
-      -- the ID back, when no line has it.
-      how = 'inline'
-      for _, o in ipairs(new) do
-        if view.parse(o).id == was.id then
-          how = nil
-          break
-        end
-      end
-    end
-    if was.id and l ~= st.prev[i] and how == 'inline' then
+    local now = view.parse(l)
+    if was.id and l ~= prev and (inline or (not now.id and not has[was.id])) then
       local tag = '/' .. was.id .. ' '
       local indent = l:match('^[ \t]*')
       local rest = l:sub(#indent + 1)
-      local now = view.parse(l)
       local name
       if vim.trim(l) == '' then
         -- Emptied: given back when typed again.
-        st.lost[i] = { id = was.id, prefix = prev:sub(1, was.col) }
+        if same then
+          st.lost[i] = { id = was.id, prefix = prev:sub(1, was.col) }
+        end
       elseif now.id then
         if now.id ~= was.id then
           name = l:sub(now.col + 1)
@@ -367,6 +397,7 @@ local function keep_ids(buf)
       end
       if name then
         fix[i] = prev:sub(1, was.col - #tag) .. tag .. name
+        has[was.id] = true
         st.lost[i] = nil
       end
     end
@@ -847,10 +878,34 @@ local function load(buf, spec, reason)
   attach_lsp(buf)
   bufs[buf].name = vim.api.nvim_buf_get_name(buf)
   if (page.root.bad_names or 0) > 0 then
-    notify(('%d entries are not shown: their names are not UTF-8'):format(page.root.bad_names), vim.log.levels.WARN)
+    notify(('%d entries are not shown: their names are not UTF-8 or hold a line break'):format(page.root.bad_names), vim.log.levels.WARN)
   end
   read_event(buf, reason or 'open')
   return buf
+end
+
+-- Every filer buffer read again on a Go side that does not know them (it
+-- was started again), and the language server joined again. Edits are
+-- dropped, and told.
+function M._rehost()
+  lsp_addr = nil
+  for _, c in ipairs(vim.lsp.get_clients({ name = 'goda-filer' })) do
+    c:stop(true)
+  end
+  local lost = {}
+  for b, st in pairs(bufs) do
+    if vim.api.nvim_buf_is_valid(b) and vim.api.nvim_buf_is_loaded(b) and st.spec then
+      if vim.bo[b].modified then
+        table.insert(lost, vim.api.nvim_buf_get_name(b))
+      end
+      load(b, st.spec, 'reload')
+    else
+      bufs[b] = nil
+    end
+  end
+  if #lost > 0 then
+    notify('the edits of ' .. table.concat(lost, ', ') .. ' are dropped: make them again', vim.log.levels.WARN)
+  end
 end
 
 -- The spec written the one way ("local:~/src" -> "local:/home/me/src"),
@@ -2273,7 +2328,7 @@ local renamed = {}
 -- or 'cpoptions' F for a buffer with no name): as Vim does for a path, the
 -- buffer keeps the name it had, and :saveas leaves the name tried as the
 -- alternate file. A name taken earlier with :file stays (:write! writes
--- it). Returns a note for the message, or nil when the name stays.
+-- it). Returns '' when the name was given back, nil when it stays.
 local function name_back(buf, tried)
   local was = vim.g['goda_filer#internal#renamed']
   local old = type(was) == 'table' and was[tostring(buf)]
@@ -2290,13 +2345,12 @@ local function name_back(buf, tried)
   if saveas then
     vim.api.nvim_buf_delete(alt, { force = true })
   end
-  local modified = vim.bo[buf].modified
   renaming[buf] = true
   vim.api.nvim_buf_call(buf, function()
     if old == '' then
-      pcall(vim.cmd, 'keepalt 0file')
+      pcall(vim.cmd, 'silent keepalt 0file')
     else
-      pcall(vim.cmd, 'keepalt file ' .. vim.fn.fnameescape(old))
+      pcall(vim.cmd, 'silent keepalt file ' .. vim.fn.fnameescape(old))
     end
   end)
   renaming[buf] = nil
@@ -2313,15 +2367,6 @@ local function name_back(buf, tried)
   end
   if saveas then
     vim.fn.setreg('#', vim.fn.bufadd(tried))
-  end
-  -- :file marks an ordinary buffer "not edited", which a plain :write of
-  -- its own file then refuses: read again when that changes nothing.
-  if old ~= '' and vim.bo[buf].buftype == '' then
-    if not modified and vim.fn.filereadable(old) == 1 then
-      vim.api.nvim_buf_call(buf, function() pcall(vim.cmd, 'silent keepalt keepjumps edit') end)
-    elseif modified then
-      return ' (the buffer has its own name again: :write! to write it there)'
-    end
   end
   return ''
 end
@@ -2531,7 +2576,17 @@ function M._write(buf, name, l1, l2, append)
         error('E13: File exists (add ! to override)' .. (note or ''), 0)
       end
     end
+    -- The autocommands of the write it stands for, as for a path.
+    local whole = l1 == 1 and l2 == vim.api.nvim_buf_line_count(buf)
+    local kind = append and 'FileAppend' or whole and 'BufWrite' or 'FileWrite'
+    local function event(when)
+      vim.api.nvim_buf_call(buf, function()
+        vim.cmd(('silent doautocmd <nomodeline> %s%s %s'):format(kind, when, vim.fn.fnameescape(name)))
+      end)
+    end
+    event('Pre')
     local r = write_to(buf, spec, l1, l2, append)
+    event('Post')
     if mine and not append and l1 == 1 and l2 == vim.api.nvim_buf_line_count(buf) then
       files[buf] = r.spec
       vim.bo[buf].buftype = 'acwrite'

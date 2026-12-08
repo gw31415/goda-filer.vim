@@ -2,6 +2,7 @@ package filer
 
 import (
 	"fmt"
+	"path"
 	"strconv"
 	"strings"
 
@@ -112,6 +113,15 @@ func (s *Session) parseBuffer(v *View, lines []string, ps *problems) []*pline {
 			continue
 		}
 		indent, id, name, dir, col, endCol := parseLine(text)
+		// A line of an entry as it was read is that name, spaces at its
+		// end too ("trail "): only typed text is trimmed.
+		if n, ok := s.nodes[id]; ok && id != 0 && !v.Labeled {
+			raw := strings.TrimRight(text, "\r")[col:]
+			base := path.Base(n.Path)
+			if raw == base || n.isDir() && raw == base+"/" {
+				name, endCol = base, col+len(base)
+			}
+		}
 		pl := &pline{buf: v.Buf, view: v, lnum: i + 1, id: id, name: name, dir: dir, indent: indent, col: col, endCol: endCol}
 		if err := checkName(name); err != nil {
 			ps.at(pl, "bad-name", err.Error())

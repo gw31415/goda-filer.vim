@@ -52,8 +52,23 @@ local function exists(p)
   return uv.fs_stat(p) ~= nil
 end
 
-local function alive(pid)
-  return pid ~= nil and uv.kill(pid, 0) == 0
+local ffi = require('ffi')
+pcall(ffi.cdef, 'int flock(int fd, int operation);')
+local LOCK_EX, LOCK_NB, LOCK_UN = 2, 4, 8
+
+-- The mount process of state lives: it holds the lock of state for its
+-- life (a pid alone may be another process's after it died).
+local function serving(state)
+  local fd = uv.fs_open(vim.fs.joinpath(state, 'lock'), 'r', 0)
+  if not fd then
+    return false
+  end
+  local free = ffi.C.flock(fd, LOCK_EX + LOCK_NB) == 0
+  if free then
+    ffi.C.flock(fd, LOCK_UN)
+  end
+  uv.fs_close(fd)
+  return not free
 end
 
 local function pid_of(state)
@@ -167,9 +182,8 @@ end
 
 -- start mounts root (or joins its mount) with hold; cb(err).
 local function start(state, root, hold, cb)
-  local pid = pid_of(state)
   if
-    alive(pid)
+    serving(state)
     and exists(vim.fs.joinpath(state, 'ready'))
     and not exists(vim.fs.joinpath(state, 'closing'))
     and touch(vim.fs.joinpath(state, 'holds', hold))
@@ -325,7 +339,7 @@ function M.list()
   for name, kind in vim.fs.dir(base()) do
     local state = vim.fs.joinpath(base(), name)
     local pid = kind == 'directory' and pid_of(state)
-    if pid and alive(pid) and exists(vim.fs.joinpath(state, 'ready')) then
+    if pid and serving(state) and exists(vim.fs.joinpath(state, 'ready')) then
       local busy, last = (read(vim.fs.joinpath(state, 'status')) or ''):match('^busy (%d) (%d+)')
       local holds = {}
       local names = {}
@@ -351,7 +365,7 @@ end
 
 local function stop(state)
   local pid = pid_of(state)
-  if alive(pid) then
+  if pid and serving(state) then
     uv.kill(pid, 'sigterm')
   end
 end

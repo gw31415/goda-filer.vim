@@ -68,7 +68,7 @@ func mounts() []mounted {
 	for _, e := range es {
 		state := filepath.Join(Base(), e.Name())
 		pid, ok := readPid(state)
-		if !e.IsDir() || !ok || !alive(pid) {
+		if !e.IsDir() || !ok || !serving(state) {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(state, readyFile)); err != nil {
@@ -238,6 +238,9 @@ func (l *list) Apply(ctx context.Context, e backend.Edit) error {
 		if !ok {
 			continue
 		}
+		if !serving(m.state) {
+			continue // its process is gone (the pid may be another's)
+		}
 		if err := syscall.Kill(m.pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 			errs = append(errs, fmt.Errorf("unmount %s: %w", m.root, err))
 			continue
@@ -254,7 +257,7 @@ func (l *list) Apply(ctx context.Context, e backend.Edit) error {
 func waitGone(state string, pid int, d time.Duration) bool {
 	end := time.Now().Add(d)
 	for time.Now().Before(end) {
-		if _, err := os.Stat(filepath.Join(state, pidFile)); errors.Is(err, os.ErrNotExist) || !alive(pid) {
+		if _, err := os.Stat(filepath.Join(state, pidFile)); errors.Is(err, os.ErrNotExist) || !serving(state) {
 			return true
 		}
 		time.Sleep(100 * time.Millisecond)
