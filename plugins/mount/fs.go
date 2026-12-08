@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/fserrors"
 	"github.com/rclone/rclone/fs/hash"
 
 	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // bfs shows a backend as an rclone file system, for the VFS of a mount: the
@@ -31,6 +33,8 @@ type bfs struct {
 	only     string
 	since    time.Time
 	features *fs.Features
+	trashes  []plugins.Trash
+	failed   func(remote string, err error) // a write that could not be saved
 
 	mu   sync.Mutex
 	made map[string]bool // with only: the names made in base through the mount
@@ -38,8 +42,8 @@ type bfs struct {
 	readers atomic.Int64 // files open for reading
 }
 
-func newFs(ctx context.Context, b backend.Backend, spec, base, only string) *bfs {
-	f := &bfs{b: b, spec: spec, base: base, only: only, since: time.Now(), made: map[string]bool{}}
+func newFs(ctx context.Context, b backend.Backend, spec, base, only string, trashes []plugins.Trash, failed func(string, error)) *bfs {
+	f := &bfs{b: b, spec: spec, base: base, only: only, since: time.Now(), made: map[string]bool{}, trashes: trashes, failed: failed}
 	f.features = (&fs.Features{CanHaveEmptyDirectories: true}).Fill(ctx, f)
 	return f
 }
@@ -174,11 +178,25 @@ func (f *bfs) Mkdir(ctx context.Context, dir string) error {
 	return nil
 }
 
+// remove deletes p of the backend as the filer does: to the first trash
+// that takes it, else for good.
+func (f *bfs) remove(ctx context.Context, p string) error {
+	for _, t := range f.trashes {
+		if t.Takes(f.b, p) {
+			return t.Trash(ctx, f.b, p)
+		}
+	}
+	return f.b.Remove(ctx, p)
+}
+
 func (f *bfs) Rmdir(ctx context.Context, dir string) error {
 	if f.hidden(dir) {
 		return fs.ErrorDirNotFound
 	}
-	err := f.b.Remove(ctx, f.path(dir))
+	if es, err := f.b.List(ctx, f.path(dir)); err == nil && len(es) > 0 {
+		return fs.ErrorDirectoryNotEmpty
+	}
+	err := f.remove(ctx, f.path(dir))
 	if errors.Is(err, iofs.ErrNotExist) {
 		return fs.ErrorDirNotFound
 	}
@@ -202,6 +220,9 @@ func (f *bfs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object
 	if e, err := f.b.Stat(ctx, dst); err == nil {
 		if isDir(e) || f.hidden(remote) {
 			return nil, fmt.Errorf("%s: %w", remote, iofs.ErrExist)
+		}
+		if e.ReadOnly {
+			return nil, fmt.Errorf("%s: %w", remote, backend.ErrReadOnly)
 		}
 		if err := f.b.Remove(ctx, dst); err != nil {
 			return nil, err
@@ -306,11 +327,27 @@ func (r *reader) Close() error {
 
 // Update writes the file (made, or over itself).
 func (o *object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) error {
+	err := o.update(ctx, in, src)
+	if err != nil && o.f.failed != nil {
+		o.f.failed(o.remote, err)
+	}
+	return err
+}
+
+// errRefused: a write the backend refuses, not tried again.
+func errRefused(err error) error { return fserrors.NoRetryError(err) }
+
+func (o *object) update(ctx context.Context, in io.Reader, src fs.ObjectInfo) error {
 	p := o.f.path(o.remote)
-	if o.f.hidden(o.remote) {
-		// Not over a hidden entry of base.
-		if _, err := o.f.b.Stat(ctx, p); err == nil {
-			return fmt.Errorf("%s: %w", o.remote, iofs.ErrExist)
+	old, err := o.f.b.Stat(ctx, p)
+	if err == nil {
+		if o.f.hidden(o.remote) {
+			// Not over a hidden entry of base.
+			return errRefused(fmt.Errorf("%s: %w", o.remote, iofs.ErrExist))
+		}
+		if old.ReadOnly {
+			// A file that cannot be written (as the filer has it).
+			return errRefused(fmt.Errorf("%s: %w", o.remote, backend.ErrReadOnly))
 		}
 	}
 	e, err := o.f.b.Put(ctx, p, in, backend.PutHint{
@@ -335,7 +372,7 @@ func (o *object) Remove(ctx context.Context) error {
 	if o.f.hidden(o.remote) {
 		return fs.ErrorObjectNotFound
 	}
-	return o.f.b.Remove(ctx, o.f.path(o.remote))
+	return o.f.remove(ctx, o.f.path(o.remote))
 }
 
 var (

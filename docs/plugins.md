@@ -40,7 +40,7 @@ func main() {
 | `git.New()` | `plugins/git` | ローカルの Git の作業ツリーで、名前の後ろに状態（M・A・?・! など）を出す。git を待たない印（`plugins.Late`） |
 | `gitstatus.Opener()` | `plugins/gitstatus` | Git の変更の一覧を開く。行の文字は状態の2文字（`M.`・`.M`・`??` など）で、書き換えるとステージする・外す・変更を捨てる（[詳しい説明](gitstatus.md)） |
 | `gitlog.Domains{…}` の `LogOpener()`・`TreeOpener()`・`ChangesOpener()` | `plugins/gitlog` | Git の履歴を開く。コミットの一覧（編集すると履歴の書き換え）、コミットのツリー全体、コミットで変わったファイルだけの3つのドメイン（[詳しい説明](gitlog.md)） |
-| `mount.Run(backends)` | `plugins/mount` | バックエンドではなく、`main.go` の最初で呼ぶ。バイナリをマウント役にもし、ローカルのパスの無い項目を OS のアプリで開けるようにする（[詳しい説明](mount.md)） |
+| `mount.Run(backends, trashes...)` | `plugins/mount` | バックエンドではなく、`main.go` の最初で呼ぶ。バイナリをマウント役にもし、ローカルのパスの無い項目を OS のアプリで開けるようにする（[詳しい説明](mount.md)） |
 | `mount.ListOpener(local)` | `plugins/mount` | マウントの一覧を開く。行を消して保存するとそのマウントを外し、行に入るとマウント先をドメイン `local` で開く（[詳しい説明](mount.md#マウントの一覧)） |
 
 バックエンドを書くときは `backend.Opener` を実装する。`OpenRoot(ctx, path)` はドメインより後ろのパスを受け取り、`backend.Root{B, Key, Dir}` を返す。`Key` は spec のうち `Dir` より前の部分（local なら `/`、rclone なら `gdrive:`）で、バッファの名前は `ドメイン:` + `Key` + `Dir` になる。開けないパスにはエラーを返す。

@@ -29,6 +29,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -39,6 +40,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/plugins"
 
 	_ "github.com/rclone/rclone/backend/local" // the VFS cache is kept with it
 	_ "github.com/rclone/rclone/cmd/mount"     // FUSE (Linux)
@@ -53,11 +55,14 @@ const Command = "goda-filer-mount"
 // returns false when the binary is started for something else (by
 // goda.vim). Call it first in main, with the backends of godafiler.Options:
 //
-//	if mount.Run(opts.Backends) {
+//	if mount.Run(opts.Backends, opts.Trashes...) {
 //		return
 //	}
 //	host.Main(godafiler.Plugin(opts))
-func Run(backends map[string]backend.Opener) bool {
+//
+// trashes are those of godafiler.Options: a file or directory deleted in a
+// mount goes to the first that takes it, as a delete in the filer does.
+func Run(backends map[string]backend.Opener, trashes ...plugins.Trash) bool {
 	if len(os.Args) < 2 || os.Args[1] != Command {
 		return false
 	}
@@ -65,7 +70,7 @@ func Run(backends map[string]backend.Opener) bool {
 		fmt.Fprintf(os.Stderr, "usage: %s %s <state dir> <root spec> <hold>\n", os.Args[0], Command)
 		os.Exit(2)
 	}
-	if err := run(backends, os.Args[2], os.Args[3], os.Args[4]); err != nil {
+	if err := run(backends, trashes, os.Args[2], os.Args[3], os.Args[4]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -82,12 +87,13 @@ const (
 	closingFile = "closing" // made when it unmounts
 	statusFile  = "status"  // "busy <0|1> <last used, unix seconds>"
 	logFile     = "log"
+	failedFile  = "failed" // the writes that could not be saved, one a line
 	holdsDir    = "holds"
 	mountDir    = "m"
 	cacheDir    = "cache"
 )
 
-func run(backends map[string]backend.Opener, state, spec, hold string) error {
+func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spec, hold string) error {
 	if err := validHold(hold); err != nil {
 		return err
 	}
@@ -159,7 +165,22 @@ func run(backends map[string]backend.Opener, state, spec, hold string) error {
 	if err := os.WriteFile(filepath.Join(state, topFile), []byte(only), 0o600); err != nil {
 		return err
 	}
-	f := newFs(ctx, r.B, spec, base, only)
+	failed := map[string]bool{}
+	var failedMu sync.Mutex
+	f := newFs(ctx, r.B, spec, base, only, trashes, func(remote string, err error) {
+		// For the list of the mounts (and the log), once a file (the
+		// cache tries it again).
+		failedMu.Lock()
+		defer failedMu.Unlock()
+		if failed[remote] {
+			return
+		}
+		failed[remote] = true
+		if l, ferr := os.OpenFile(filepath.Join(state, failedFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); ferr == nil {
+			fmt.Fprintf(l, "%s %s: %v\n", time.Now().Format(time.RFC3339), remote, err)
+			l.Close()
+		}
+	})
 
 	if err := config.SetCacheDir(filepath.Join(state, cacheDir)); err != nil {
 		return err
@@ -173,9 +194,7 @@ func run(backends map[string]backend.Opener, state, spec, hold string) error {
 	// and an open file is "in use" (VFS.Busy), read only or not.
 	vopt.CacheMode = vfscommon.CacheModeFull
 	vopt.DirCacheTime = fs.Duration(5 * time.Second)
-	info := r.B.Info()
-	// A labeled backend is saved only through its Editor: not by files.
-	vopt.ReadOnly = info.ReadOnly || info.Labeled
+	vopt.ReadOnly = readOnly(r.B)
 	mopt := mountlib.Opt
 	mopt.VolumeName = "goda-filer"
 	mp := filepath.Join(state, mountDir)
@@ -201,6 +220,15 @@ func run(backends map[string]backend.Opener, state, spec, hold string) error {
 	}
 	serve(state, m, f)
 	return nil
+}
+
+// readOnly: b is not changed through files: it cannot be changed, or the
+// filer saves its buffers only through its Editor (a labeled backend is
+// read-only without one).
+func readOnly(b backend.Backend) bool {
+	info := b.Info()
+	_, editor := b.(backend.Editor)
+	return info.ReadOnly || info.Labeled || editor
 }
 
 // serve keeps the mount until its holds are released, a signal comes, or
@@ -320,7 +348,7 @@ func Clean(state string) error {
 	if err := os.RemoveAll(filepath.Join(state, holdsDir)); err != nil {
 		return err
 	}
-	for _, f := range []string{pidFile, rootFile, topFile, readyFile, closingFile, statusFile, logFile} {
+	for _, f := range []string{pidFile, rootFile, topFile, readyFile, closingFile, statusFile, logFile, failedFile} {
 		_ = os.Remove(filepath.Join(state, f))
 	}
 	if err := os.Remove(state); err != nil && !errors.Is(err, os.ErrNotExist) {

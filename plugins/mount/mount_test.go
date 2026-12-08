@@ -17,12 +17,11 @@ import (
 	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/plugins/local"
 )
 
 // The test binary is the mount binary too.
 func TestMain(m *testing.M) {
-	if Run(map[string]backend.Opener{"local": local.Opener()}) {
+	if Run(testBackends(), testTrash{}) {
 		return
 	}
 	os.Exit(m.Run())

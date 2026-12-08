@@ -55,7 +55,7 @@ func main() {
 	}
 	// The binary serves the mounts of lua/goda_filer_mount.lua too (leave
 	// it out if you do not mount).
-	if mount.Run(opts.Backends) {
+	if mount.Run(opts.Backends, opts.Trashes...) {
 		return
 	}
 	host.Main(godafiler.Plugin(opts))

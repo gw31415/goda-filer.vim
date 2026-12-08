@@ -48,6 +48,7 @@ type mounted struct {
 	name, state, root string
 	pid               int
 	busy              bool
+	failed            int // writes that could not be saved
 	holds             []string
 }
 
@@ -74,6 +75,9 @@ func mounts() []mounted {
 		m := mounted{name: e.Name(), state: state, root: string(root), pid: pid}
 		if s, err := os.ReadFile(filepath.Join(state, statusFile)); err == nil {
 			m.busy = strings.HasPrefix(string(s), "busy 1")
+		}
+		if b, err := os.ReadFile(filepath.Join(state, failedFile)); err == nil {
+			m.failed = strings.Count(string(b), "\n")
 		}
 		if hs, err := os.ReadDir(filepath.Join(state, holdsDir)); err == nil {
 			for _, h := range hs {
@@ -165,7 +169,12 @@ func (l *list) Marks(_ context.Context, dir string, names []string) map[string]b
 		if m.busy {
 			text = "in use " + text
 		}
-		out[m.name] = backend.Mark{Text: text, Group: "Comment"}
+		group := "Comment"
+		if m.failed > 0 {
+			text = fmt.Sprintf("%d not saved (see %s) %s", m.failed, filepath.Join(m.state, failedFile), text)
+			group = "DiagnosticError"
+		}
+		out[m.name] = backend.Mark{Text: text, Group: group}
 	}
 	return out
 }

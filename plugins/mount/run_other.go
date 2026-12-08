@@ -9,6 +9,7 @@ import (
 	"runtime"
 
 	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // Command is the first argument of the binary when it is started for a
@@ -16,7 +17,7 @@ import (
 const Command = "goda-filer-mount"
 
 // Run: mounting is not supported here.
-func Run(backends map[string]backend.Opener) bool {
+func Run(backends map[string]backend.Opener, trashes ...plugins.Trash) bool {
 	if len(os.Args) < 2 || os.Args[1] != Command {
 		return false
 	}
