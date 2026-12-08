@@ -946,6 +946,49 @@ run('a move inside the filer reads the same buffer; open() makes another', funct
   check('nothing wiped', vim.api.nvim_buf_is_valid(b1) and vim.api.nvim_buf_is_valid(b2), true)
 end)
 
+run('open() in place of the buffer of a directory keeps the window\'s #', function()
+  vim.cmd('silent! only')
+  local r = tmp .. '/REPL'
+  write(r, { 'x.txt', 'd/a.txt', 'e/b.txt' })
+  -- What a "default filer" of a config does: :edit dir makes an empty
+  -- buffer, which open() replaces.
+  local function hijack(dir)
+    vim.cmd('edit ' .. vim.fn.fnameescape(dir))
+    local stand = vim.api.nvim_get_current_buf()
+    check('a plain buffer for ' .. dir, vim.bo[stand].buftype, '')
+    return stand, vim.fn['goda_filer#open']('local:' .. dir, { replace = stand })
+  end
+  vim.cmd('edit ' .. vim.fn.fnameescape(r .. '/x.txt'))
+  local fbuf = vim.api.nvim_get_current_buf()
+  local stand = hijack(r .. '/d')
+  local buf = vim.api.nvim_get_current_buf()
+  check('read in the stand-in', buf, stand)
+  check('named by the config', vim.api.nvim_buf_get_name(buf), 'goda-filer://local:' .. r .. '/d')
+  check('shows d', shown(buf), { 'a.txt' })
+  check('# is the file', vim.fn.bufnr('#'), fbuf)
+  local olds = vim.tbl_filter(function(b)
+    return vim.api.nvim_buf_get_name(b) == r .. '/d'
+  end, vim.api.nvim_list_bufs())
+  check('no buffer of the old name', olds, {})
+  vim.cmd('buffer #')
+  check('<C-^> back to the file', vim.api.nvim_get_current_buf(), fbuf)
+  -- Open already in a hidden buffer: that one is shown, the stand-in goes,
+  -- and # is still the file.
+  stand = hijack(r .. '/d')
+  check('the same filer', vim.api.nvim_get_current_buf(), buf)
+  check('stand-in wiped', vim.api.nvim_buf_is_valid(stand), false)
+  check('# is the file again', vim.fn.bufnr('#'), fbuf)
+  -- A stand-in shown in another window too is not taken, and stays as #.
+  vim.cmd('buffer ' .. fbuf)
+  vim.cmd('edit ' .. vim.fn.fnameescape(r .. '/e'))
+  stand = vim.api.nvim_get_current_buf()
+  vim.cmd('split')
+  local other = filer.open('local:' .. r .. '/e', { replace = stand })
+  check('another buffer', other ~= stand and other ~= nil, true)
+  check('the stand-in stays as #', vim.fn.bufnr('#'), stand)
+  vim.cmd('only')
+end)
+
 run('shown again after :bdelete, the IDs stay hidden', function()
   local dir = tmp .. '/BD'
   write(dir, { 'a.txt' })

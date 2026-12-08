@@ -582,13 +582,49 @@ local function reusable(spec)
   return buf
 end
 
+-- opts.replace of open(): a buffer that only stands for a directory in the
+-- current window (the empty buffer that :edit dir, or a hijack of a
+-- FileType or BufReadCmd, made). Opening a filer with :edit name from it
+-- makes the stand-in the window's #, and wiping it then leaves no # at all:
+-- the buffer the person was in before :edit dir is lost from <C-^>. So the
+-- stand-in goes to your config as reuse (the filer is read in it: the
+-- window keeps its buffer, # and jumps), and when your config shows another
+-- buffer (spec is open already, or it ignores reuse) the stand-in is wiped
+-- and the window gets back the # it had. Returns the stand-in and that #,
+-- or nil when buf is not one: not the current buffer, a filer, edited, or
+-- shown in another window too (then it stays, as the window's #).
+local function standin(buf)
+  if not buf or buf == 0 or buf ~= vim.api.nvim_get_current_buf() or is_filer(buf)
+      or vim.bo[buf].modified or #vim.fn.win_findbuf(buf) ~= 1 then
+    return nil
+  end
+  return buf, vim.fn.bufnr('#')
+end
+
+-- After the router: wipe the stand-in when no window shows it any more (a
+-- buffer with edits stays), and give the current window back the # the
+-- stand-in had in place of the stand-in itself.
+local function drop_standin(stand, alt)
+  if not vim.api.nvim_buf_is_valid(stand) or is_filer(stand) or #vim.fn.win_findbuf(stand) > 0
+      or vim.bo[stand].modified then
+    return
+  end
+  local was = vim.fn.bufnr('#') == stand
+  vim.api.nvim_buf_delete(stand, { force = true })
+  if was and alt > 0 and alt ~= vim.api.nvim_get_current_buf() and vim.api.nvim_buf_is_valid(alt) then
+    vim.fn.setreg('#', alt)
+  end
+end
+
 -- Open the directory spec ("local:/home/me", "rclone:drive:photos": the
 -- backends are the ones the configuration module registers) in the current
 -- window, through your config (User GodaFilerOpen, above). opts: new (a new
 -- buffer even when spec is open, told to your config); buf (load into this
 -- buffer and leave the windows alone, for a BufReadCmd of your own: a filer
 -- buffer of the same spec is left as it is, as it reads itself; one of
--- another spec, with no edits, reads spec in place of its own).
+-- another spec, with no edits, reads spec in place of its own); replace
+-- (the buffer of the current window that stands for spec, such as the
+-- buffer of a directory that :edit made: see replace_with).
 -- Returns the filer buffer shown, or nil.
 local function open_dir(spec, opts, moving)
   opts = opts or {}
@@ -622,8 +658,13 @@ local function open_dir(spec, opts, moving)
   if opts.buf then
     return load(opts.buf, spec)
   end
-  local reuse = moving and not opts.new and reusable(spec) or nil
-  if not route({ spec = spec, dir = true, new = opts.new and true or false, reuse = reuse }) then
+  local stand, alt = standin(opts.replace)
+  local reuse = stand or moving and not opts.new and reusable(spec) or nil
+  local routed = route({ spec = spec, dir = true, new = opts.new and true or false, reuse = reuse })
+  if stand then
+    drop_standin(stand, alt)
+  end
+  if not routed then
     return nil
   end
   local buf = vim.api.nvim_get_current_buf()

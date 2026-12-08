@@ -11,7 +11,9 @@ endfunction
 " opens for it (User GodaFilerOpen). A spec names its backend:
 " "local:/home/me", "local:~/src", "rclone:drive:photos". opts: new (ask for
 " a new buffer even when spec is open); buf (load into this buffer, for a
-" BufReadCmd of your own). Same as require('goda_filer').open().
+" BufReadCmd of your own); replace (the buffer of the current window that
+" stands for spec, such as the one :edit dir made: read spec in it, or wipe
+" it, so that the window keeps its #). Same as require('goda_filer').open().
 function! goda_filer#open(spec, opts = {}) abort
   call luaeval("require('goda_filer').open(_A[1], _A[2])", [a:spec, a:opts])
 endfunction

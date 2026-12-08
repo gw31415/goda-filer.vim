@@ -136,11 +136,32 @@ goda-filer はバッファの名前を決めない。ファイラで選んだフ
 | `spec` | 正規化した spec |
 | `dir` | ディレクトリなら真 |
 | `new` | `open(spec, {new = true})` で、開いていても新しいバッファが欲しいとき真 |
-| `reuse` | ファイラの中での移動（`<CR>`、親へ）で、行き先を読み直してよい今のバッファ（編集が無いもの）。無視すれば新しいバッファに開く |
+| `reuse` | 行き先を読み直してよい今のバッファ。ファイラの中での移動（`<CR>`、親へ）では編集の無い今のファイラのバッファ、`open(spec, {replace = buf})` ではその `buf`。無視すれば新しいバッファに開く |
 | `local_path` | ファイルにローカルのパスがあればそれ（選んだファイルのときだけ） |
 | `name` | 項目の名前（選んだファイルのときだけ） |
 
 `reuse` に応えるには、`open(spec, {buf = reuse})` でそのバッファに読み（読めなければ元のまま `nil` が返る）、`:keepalt file` で名前を変える。`:file` は古い名前の読まれていないバッファを残すので、それは消す。
+
+### ディレクトリのバッファから開く（`opts.replace`）
+
+`:edit dir` は、まず空のバッファ（ここでは「代わりのバッファ」）を作る。netrw の代わりにこれをファイラで開くとき（`BufEnter`・`FileType`・`BufReadCmd` などで横取りするとき）は、`open(spec, {replace = そのバッファ})` で開く。代わりのバッファを `:edit` で別のファイラに替えてから消すと、ウィンドウの `#` が消えたバッファを指し、`:edit dir` の前にいたバッファへ `<C-^>` で戻れなくなるため。
+
+- `replace` のバッファは `reuse` として設定に渡り、設定が応えればそのバッファにファイラを読む。ウィンドウのバッファは替わらないので、`#` もジャンプリストもそのまま残る。
+- 設定が別のバッファを出したとき（そのディレクトリが既に開いている、設定が `reuse` に応えない）は、goda-filer が代わりのバッファを消し、ウィンドウの `#` を代わりのバッファの前のもの（`:edit dir` の前にいたバッファ）に戻す。
+- 今のウィンドウのバッファでないもの、編集のあるもの、ほかのウィンドウにも出ているもの、ファイラのバッファは代わりにしない（`replace` が無いのと同じに開き、残す）。
+
+```lua
+vim.api.nvim_create_autocmd('BufEnter', {
+  callback = function(a)
+    if vim.bo[a.buf].buftype ~= '' or vim.fn.isdirectory(a.file) == 0 then return end
+    vim.schedule(function()
+      if vim.api.nvim_get_current_buf() == a.buf then
+        require('goda_filer').open('local:' .. vim.fn.fnamemodify(a.file, ':p'), { replace = a.buf })
+      end
+    end)
+  end,
+})
+```
 
 設定は今のウィンドウに開く。ディレクトリは `open(spec, {buf = …})`、ローカルのパスの無いファイルは `open_file(spec, {buf = …})` でバッファに読む。たとえば `goda-filer://spec` と `goda-filer-file://spec` の名前で開き、その名前の `BufReadCmd` で読む形にすれば、`:edit goda-filer://local:~/src` で開けて、セッションや `:restart` でも戻る。autocmd の中で `:edit` するので `nested = true` が要る。
 
@@ -201,7 +222,7 @@ vim.api.nvim_create_autocmd('BufReadCmd', {
 次のものは goda-filer に入っていない。要るなら自分の設定に書く。
 
 - **開くバッファと名前:** 上の `User GodaFilerOpen`。
-- **既定のファイラ:** `:edit .` などでディレクトリを開いたときに goda-filer で開く。
+- **既定のファイラ:** `:edit .` などでディレクトリを開いたときに goda-filer で開く。`open()` に `replace` を渡す（上の「ディレクトリのバッファから開く」）。
 
 ## 遅延読み込み
 
