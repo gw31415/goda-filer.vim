@@ -436,11 +436,18 @@ func takeLock(state string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		return nil, err
+	// serving() of another process takes it for a moment to test it.
+	for i := 0; ; i++ {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) || i == 20 {
+			f.Close()
+			return nil, err
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	return f, nil
 }
 
 // serving: the mount process of state lives (it holds the lock).
