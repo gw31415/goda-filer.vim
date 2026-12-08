@@ -2092,6 +2092,44 @@ run('round 9: after a stop, :edit works at once; a directory gone is no filer bu
   end
 end)
 
+run('round 10: the first key after a stop does nothing; saving() in a statusline; names', function()
+  local dir = tmp .. '/r10'
+  write(dir, { 'a', 'sub/x' })
+  local b = filer.open('local:' .. dir)
+  vim.api.nvim_win_set_cursor(0, { find(b, 'sub/'), 0 })
+  act.expand()
+  local i = find(b, 'x')
+  vim.api.nvim_win_set_cursor(0, { i, 0 })
+  vim.fn['goda#stop']('filer')
+  -- A statusline asks: no error, nothing read again.
+  vim.v.errmsg = ''
+  local ok, e = pcall(vim.api.nvim_eval_statusline, [[%{luaeval('require("goda_filer").saving()')}]], {})
+  check('statusline: no error', ok and vim.v.errmsg or tostring(e), '')
+  local e1, err = filer.entry(b, i)
+  check('entry: refused', e1 == nil and err ~= nil and err:find('Go side stopped', 1, true) ~= nil, true)
+  -- The key: read again, and nothing opened.
+  act.open()
+  check('key: still here', vim.api.nvim_get_current_buf(), b)
+  vim.wait(100, function() return false end)
+  -- The help's recipe: a buffer given to open() of an unreadable spec stays.
+  local mine = vim.api.nvim_create_buf(true, false)
+  pcall(filer.open, 'local:' .. dir .. '/nope', { buf = mine })
+  check('given buffer: buftype', vim.bo[mine].buftype, '')
+  check('given buffer: modifiable', vim.bo[mine].modifiable, true)
+  -- A bufname with no scheme, and new = true.
+  vim.g.goda_filer_bufname = function(t)
+    return t.n == 1 and ('filer ' .. t.spec) or ('filer ' .. t.n .. ' ' .. t.spec)
+  end
+  local c1 = filer.open('local:' .. dir .. '/sub')
+  ok, e = pcall(filer.open, 'local:' .. dir .. '/sub', { new = true })
+  vim.g.goda_filer_bufname = nil
+  check('new: no E95', ok and e ~= nil and e ~= c1, true)
+  vim.cmd('enew')
+  for _, x in ipairs({ b, mine, c1, ok and e or nil }) do
+    pcall(vim.api.nvim_buf_delete, x, { force = true })
+  end
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

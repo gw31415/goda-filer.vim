@@ -33,14 +33,16 @@ local saving
 -- next one knows none of them.
 local hosted = false
 local rehosting = false
+-- The Go side stopped, and the filer buffers are not read again yet.
+local stale = false
 
--- The Go side was stopped: read the filer buffers again on a new one, end
--- the save it was doing, and say so. true when it was.
-local function host_gone()
-  if rehosting or not hosted or vim.fn['goda#is_running']('filer') == 1 then
+-- Read the filer buffers again on a new Go side, and end the save the old
+-- one was doing. true when it was to be done.
+local function rehost_now()
+  if not stale or rehosting then
     return false
   end
-  hosted = false
+  stale = false
   rehosting = true
   local ok, err = pcall(M._rehost)
   rehosting = false
@@ -48,6 +50,25 @@ local function host_gone()
     vim.notify('goda-filer: ' .. tostring(err), vim.log.levels.ERROR)
   end
   return true
+end
+
+-- Whether the Go side stopped and the buffers are to be read again. It
+-- changes no buffer (a 'statusline' may ask): host_gone() reads them, at
+-- the next request or key. (Not in a callback of vim.schedule: one may run
+-- while goda.vim waits for the new Go side to start.)
+local function seen_gone()
+  if not stale and hosted and not rehosting and vim.fn['goda#is_running']('filer') == 0 then
+    stale = true
+    hosted = false
+  end
+  return stale
+end
+
+-- The Go side stopped: read the filer buffers again now (from a request,
+-- a command or a key; not where the text cannot change). true when it had.
+local function host_gone()
+  seen_gone()
+  return rehost_now()
 end
 M._host_gone = host_gone
 
@@ -885,15 +906,18 @@ end
 
 -- Open spec in buf, with no undo history. Returns the buffer or nil.
 local function load(buf, spec, reason)
+  local was = bufs[buf] ~= nil
   local st = { meta = {} }
   bufs[buf] = st
   local hidden = config.get('show_hidden')
   local ok, page = pcall(req_wait, 'open', buf, spec, { hidden = hidden, expanded = {} })
   if not ok then
     bufs[buf] = nil
-    -- Not a filer buffer (any more: gone, or out of reach): nothing in it is
-    -- written anywhere, and :edit tries again.
-    if vim.api.nvim_buf_is_valid(buf) then
+    -- A filer buffer that cannot be read (any more: gone, or out of
+    -- reach) is not one: nothing in it is written anywhere, and :edit
+    -- tries again. (A buffer the user gave to open() is left as it is.)
+    if vim.api.nvim_buf_is_valid(buf)
+      and (was or vim.startswith(vim.api.nvim_buf_get_name(buf), 'goda-filer://')) then
       pcall(vim.api.nvim_del_augroup_by_name, 'goda_filer_buf_' .. buf)
       vim.bo[buf].buftype = 'nofile'
       vim.bo[buf].modifiable = false
@@ -977,8 +1001,11 @@ end
 -- The buffer named name exactly (bufnr() would take a part of a name), or
 -- nil.
 local function buf_named(name)
+  -- A name with no scheme ("filer local:/x") is kept by Vim as a path.
+  local full = name:match('^%a[%w+.-]*://') and name or vim.fn.fnamemodify(name, ':p')
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_get_name(b) == name then
+    local n = vim.api.nvim_buf_get_name(b)
+    if n == name or n == full then
       return b
     end
   end
@@ -1667,7 +1694,10 @@ function M.entry(buf, lnum)
   if not is_filer(buf) then
     return nil
   end
-  if M.saving() then
+  if seen_gone() then
+    return nil, (restarted:gsub('^goda%-filer: ', ''))
+  end
+  if saving then
     return nil, 'a save is being done'
   end
   lnum = lnum or cursor_line(buf)
@@ -1692,7 +1722,10 @@ function M.entries(buf)
   if not is_filer(buf) then
     return {}
   end
-  if M.saving() then
+  if seen_gone() then
+    return {}, (restarted:gsub('^goda%-filer: ', ''))
+  end
+  if saving then
     return {}, 'a save is being done'
   end
   local lnums, ids = {}, {}
@@ -2232,8 +2265,8 @@ end
 
 -- Whether a save is being done in the background.
 function M.saving()
-  host_gone()
-  return saving ~= nil
+  -- A save of a Go side that stopped is over (it is ended in a moment).
+  return saving ~= nil and not seen_gone()
 end
 
 -- Files of a backend without a local path, in buffers of their own: buf ->
@@ -2911,7 +2944,10 @@ function M.run(name, buf)
   if not is_filer(buf) then
     return
   end
-  if M.saving() then
+  if host_gone() then
+    return warn((restarted:gsub('^goda%-filer: ', '')))
+  end
+  if saving then
     return warn('a save is being done: wait for it, or cancel it (require("goda_filer").cancel())')
   end
   if buf == vim.api.nvim_get_current_buf() then
