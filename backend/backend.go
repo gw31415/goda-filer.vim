@@ -73,8 +73,11 @@ type Entry struct {
 	// the line changes the first (the whole is read and set apart, see
 	// lua/goda_filer).
 	Label string
-	// ReadOnly: the file cannot be written (in a backend that is not
-	// read-only as a whole).
+	// ReadOnly, in a backend that is not read-only as a whole: a file
+	// whose content cannot be written; a directory whose entries cannot be
+	// added, removed or renamed (the filer refuses to save such an edit,
+	// and a mount shows it and refuses it). The entry itself may still be
+	// renamed or removed, as its parent allows (a directory only empty).
 	ReadOnly bool
 }
 

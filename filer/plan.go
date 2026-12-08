@@ -329,12 +329,12 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			op.node = s.nodes[pl.id]
 			op.Src = s.display(op.node.Key, op.node.Path)
 			if op.Kind == "move" {
-				if err := s.writable(op.node.Key, op.Src); err != nil {
+				if err := s.dirWritable(ctx, op.node.Key, backend.Parent(op.node.Path), op.Src); err != nil {
 					ps.at(pl, "read-only", err.Error())
 				}
 			}
 		}
-		if err := s.writable(pl.view.Key, op.Dst); err != nil {
+		if err := s.dirWritable(ctx, pl.view.Key, backend.Parent(pl.final), op.Dst); err != nil {
 			ps.at(pl, "read-only", err.Error())
 		} else if s.taken(ctx, a, pl, op.node) {
 			ps.at(pl, "exists", op.Dst+" already exists (not shown in the buffers)")
@@ -346,8 +346,18 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		p.Ops = append(p.Ops, op)
 	}
 	for _, n := range a.deletes {
-		if err := s.writable(n.Key, s.display(n.Key, n.Path)); err != nil {
+		src := s.display(n.Key, n.Path)
+		if err := s.dirWritable(ctx, n.Key, backend.Parent(n.Path), src); err != nil {
 			return nil, err
+		}
+		if n.isDir() {
+			// What is in a read-only directory is not deleted with it.
+			b := s.backends[n.Key]
+			if e, err := b.Stat(ctx, n.Path); err == nil && e.ReadOnly {
+				if es, err := b.List(ctx, n.Path); err == nil && len(es) > 0 {
+					return nil, fmt.Errorf("%s: %w: what is in it cannot be deleted", src, backend.ErrReadOnly)
+				}
+			}
 		}
 		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), Dir: n.isDir(), node: n}
 		for _, t := range s.opts.Trashes {
@@ -788,6 +798,21 @@ func (s *Session) taken(ctx context.Context, a *analysis, pl *pline, self *Node)
 	}
 	_, err := s.backends[key].Stat(ctx, p)
 	return err == nil
+}
+
+// dirWritable: the entries of the directory dir of key can be added,
+// removed and renamed: the backend can be changed, and dir is not a
+// read-only directory (backend.Entry.ReadOnly). A directory that does not
+// exist yet (made by the same save) can.
+func (s *Session) dirWritable(ctx context.Context, key, dir, what string) error {
+	if err := s.writable(key, what); err != nil {
+		return err
+	}
+	e, err := s.backends[key].Stat(ctx, dir)
+	if err == nil && e.ReadOnly && (e.Type == backend.Dir || e.LinkDir) {
+		return fmt.Errorf("%s: %w (in %s)", what, backend.ErrReadOnly, s.display(key, dir))
+	}
+	return nil
 }
 
 func (s *Session) writable(key, what string) error {
