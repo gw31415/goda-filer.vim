@@ -15,9 +15,11 @@ package gitlog
 // The rest is refused before it is saved: a line copied or added (but a
 // directory), a file at the top, a commit that would have no change left,
 // a date changed, a merge in the commits to rewrite, a commit already
-// pushed (in a remote-tracking branch) when Domains.Pushed says so, a
-// rebase or a merge going on. By default a rewrite of pushed commits is
-// asked with a warning.
+// pushed (in a remote-tracking branch) when Domains.Pushed is
+// PushedRefuse, a rebase or a merge going on. Otherwise a rewrite of
+// pushed commits is asked with a warning, whatever the setting; the setting
+// says whether the diagnostics warn while the log is edited
+// (DiagnoseArrange).
 //
 // The new commits are made in memory (git merge-tree), from the oldest
 // changed one up, before anything is asked: a conflict refuses the save and
@@ -381,20 +383,60 @@ func (b *Log) rewriteOf(ctx context.Context, a backend.Arrangement) (*rewrite, e
 			return rw, nil
 		}
 	}
-	first := rw.old[rw.from]
-	out, err := b.r.git(ctx, "for-each-ref", "--contains", first.hash, "--format=%(refname:short)", "refs/remotes")
+	ref, err := b.pushed(ctx, rw)
 	if err != nil {
 		return nil, err
 	}
-	if refs := strings.Fields(string(out)); len(refs) > 0 {
-		switch b.d.Pushed {
-		case PushedRefuse:
-			rw.refuse(rw.lineOf(first), "%s is pushed already (in %s): pushed commits are not rewritten", first.short, refs[0])
-		case PushedWarn:
-			rw.step(rw.lineOf(first), "warning: %s is pushed already (in %s): the new history needs a force push", first.short, refs[0])
+	if ref != "" {
+		first := rw.old[rw.from]
+		if b.d.Pushed == PushedRefuse {
+			rw.refuse(rw.lineOf(first), "%s is pushed already (in %s): pushed commits are not rewritten", first.short, ref)
+		} else {
+			// Whatever the setting: the confirmation says it.
+			rw.step(rw.lineOf(first), "warning: %s is pushed already (in %s): the new history needs a force push", first.short, ref)
 		}
 	}
 	return rw, nil
+}
+
+// pushed is a remote-tracking branch that has the first commit rw makes
+// anew ("" for none).
+func (b *Log) pushed(ctx context.Context, rw *rewrite) (string, error) {
+	out, err := b.r.git(ctx, "for-each-ref", "--contains", rw.old[rw.from].hash, "--format=%(refname:short)", "refs/remotes")
+	if err != nil {
+		return "", err
+	}
+	if refs := strings.Fields(string(out)); len(refs) > 0 {
+		return refs[0], nil
+	}
+	return "", nil
+}
+
+// DiagnoseArrange: while the log is edited, whether the lines rewrite
+// commits already pushed, as Domains.Pushed says: an error (PushedRefuse),
+// a warning (PushedWarn), or nothing. The rest is found on saving.
+func (b *Log) DiagnoseArrange(ctx context.Context, a backend.Arrangement) []backend.LineProblem {
+	if b.d.Pushed == PushedAllow {
+		return nil
+	}
+	h, err := b.r.history(ctx, b.d.max())
+	if err != nil {
+		return nil
+	}
+	rw := b.analyze(ctx, h, a)
+	if len(rw.problems) > 0 || len(rw.steps) == 0 || rw.from >= len(rw.old) {
+		return nil
+	}
+	ref, err := b.pushed(ctx, rw)
+	if err != nil || ref == "" {
+		return nil
+	}
+	first := rw.old[rw.from]
+	if b.d.Pushed == PushedRefuse {
+		return []backend.LineProblem{{Line: rw.lineOf(first), Msg: fmt.Sprintf("%s is pushed already (in %s): pushed commits are not rewritten", first.short, ref)}}
+	}
+	return []backend.LineProblem{{Line: rw.lineOf(first), Warning: true,
+		Msg: fmt.Sprintf("%s is pushed already (in %s): the new history needs a force push", first.short, ref)}}
 }
 
 // lineOf is the line of the new commit that c is in (-1 for none).

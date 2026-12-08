@@ -70,8 +70,10 @@ type Domains struct {
 	// them when negative.
 	Max int
 	// Pushed is what a rewrite of commits already pushed (in a
-	// remote-tracking branch) does: PushedWarn (the default) asks with a
-	// warning, PushedRefuse refuses it, PushedAllow says nothing.
+	// remote-tracking branch) does: PushedWarn (the default) warns in the
+	// diagnostics while the log is edited, PushedAllow does not, and
+	// PushedRefuse refuses it (an error there, and on saving). Saving
+	// asks with a warning but for PushedRefuse.
 	Pushed Pushed
 }
 
@@ -79,9 +81,9 @@ type Domains struct {
 type Pushed int
 
 const (
-	PushedWarn   Pushed = iota // asked with a warning (a force push is needed)
-	PushedRefuse               // refused before it is saved
-	PushedAllow                // nothing said
+	PushedWarn   Pushed = iota // a warning in the diagnostics
+	PushedRefuse               // an error: refused before it is saved
+	PushedAllow                // no diagnostic
 )
 
 func (d Domains) max() int {
@@ -866,15 +868,16 @@ func mark(ch *change) plugins.Mark {
 
 // The backends are of these capabilities.
 var (
-	_ backend.Labeler    = (*Log)(nil)
-	_ backend.Arranger   = (*Log)(nil)
-	_ backend.LabelGuide = (*Log)(nil)
-	_ backend.Ordered    = (*Log)(nil)
-	_ backend.Folded     = (*Log)(nil)
-	_ backend.Linker     = (*Log)(nil)
-	_ backend.Neighbor   = (*Log)(nil)
-	_ backend.Neighbor   = (*Tree)(nil)
-	_ backend.Neighbor   = (*Changes)(nil)
-	_ backend.Linker     = (*Tree)(nil)
-	_ backend.Linker     = (*Changes)(nil)
+	_ backend.Labeler          = (*Log)(nil)
+	_ backend.Arranger         = (*Log)(nil)
+	_ backend.ArrangeDiagnoser = (*Log)(nil)
+	_ backend.LabelGuide       = (*Log)(nil)
+	_ backend.Ordered          = (*Log)(nil)
+	_ backend.Folded           = (*Log)(nil)
+	_ backend.Linker           = (*Log)(nil)
+	_ backend.Neighbor         = (*Log)(nil)
+	_ backend.Neighbor         = (*Tree)(nil)
+	_ backend.Neighbor         = (*Changes)(nil)
+	_ backend.Linker           = (*Tree)(nil)
+	_ backend.Linker           = (*Changes)(nil)
 )

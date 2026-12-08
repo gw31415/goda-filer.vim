@@ -1,5 +1,6 @@
 -- How the problems that keep the edits from being saved (two lines of one
--- path, a line under a file, ...) are shown while you edit. The Go side
+-- path, a line under a file, ...), and the warnings of a backend (which do
+-- not), are shown while you edit. The Go side
 -- finds them (check, and plan for what only the backend knows) as a list in
 -- the shape of LSP diagnostics; this side only draws it, in the mode of
 -- g:goda_filer_diagnostics (config.lua):

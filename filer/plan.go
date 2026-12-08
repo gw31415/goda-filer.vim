@@ -402,24 +402,7 @@ func (s *Session) arrangeOps(ctx context.Context, av *arrangedView, ps *problems
 			return nil, nil // told already
 		}
 	}
-	arr := backend.Arrangement{Root: root.Path, Lines: make([]backend.Placed, len(av.lines))}
-	index := map[*pline]int{}
-	for i, pl := range av.lines {
-		index[pl] = i
-	}
-	for i, pl := range av.lines {
-		pc := backend.Placed{At: pl.final, Parent: -1, Label: pl.label, Dir: pl.dir}
-		if pl.id != 0 {
-			pc.Path = s.nodes[pl.id].Path
-		}
-		if pl.parent != nil {
-			pc.Parent = index[pl.parent]
-		}
-		arr.Lines[i] = pc
-	}
-	for _, n := range av.gone {
-		arr.Gone = append(arr.Gone, n.Path)
-	}
+	arr := s.arrangement(av)
 	steps, lps := b.(backend.Arranger).CheckArrange(ctx, arr)
 	if len(lps) > 0 {
 		for _, lp := range lps {
@@ -441,6 +424,57 @@ func (s *Session) arrangeOps(ctx context.Context, av *arrangedView, ps *problems
 		ops = append(ops, op)
 	}
 	return ops, nil
+}
+
+// arrangement is the backend.Arrangement of the lines of av.
+func (s *Session) arrangement(av *arrangedView) backend.Arrangement {
+	root := s.nodes[av.view.Root]
+	arr := backend.Arrangement{Root: root.Path, Lines: make([]backend.Placed, len(av.lines))}
+	index := map[*pline]int{}
+	for i, pl := range av.lines {
+		index[pl] = i
+	}
+	for i, pl := range av.lines {
+		pc := backend.Placed{At: pl.final, Parent: -1, Label: pl.label, Dir: pl.dir}
+		if pl.id != 0 {
+			pc.Path = s.nodes[pl.id].Path
+		}
+		if pl.parent != nil {
+			pc.Parent = index[pl.parent]
+		}
+		arr.Lines[i] = pc
+	}
+	for _, n := range av.gone {
+		arr.Gone = append(arr.Gone, n.Path)
+	}
+	return arr
+}
+
+// diagnoseArranged asks the backends that are ArrangeDiagnosers what they
+// will say of the lines of a when they are saved (warnings with the rest).
+func (s *Session) diagnoseArranged(ctx context.Context, a *analysis, ps *problems) {
+	for _, av := range a.arranged {
+		d, ok := s.backends[av.view.Key].(backend.ArrangeDiagnoser)
+		if !ok || slices.ContainsFunc(av.lines, func(pl *pline) bool { return pl.bad }) {
+			continue
+		}
+		for _, lp := range d.DiagnoseArrange(ctx, s.arrangement(av)) {
+			sev, code := SeverityError, "bad-arrange"
+			if lp.Warning {
+				sev, code = SeverityWarning, "arrange-warning"
+			}
+			p := Problem{Buf: av.view.Buf, Severity: sev, Code: code, Message: lp.Msg}
+			if lp.Line >= 0 && lp.Line < len(av.lines) {
+				pl := av.lines[lp.Line]
+				p.Line, p.Col, p.EndCol = pl.lnum-1, pl.col, pl.endCol
+			}
+			if !slices.ContainsFunc(*ps, func(q Problem) bool {
+				return q.Buf == p.Buf && q.Line == p.Line && q.Message == p.Message
+			}) {
+				*ps = append(*ps, p)
+			}
+		}
+	}
 }
 
 // arrangeJob is an arrangement to make (backend.Arranger), shared by the
@@ -751,10 +785,12 @@ type BufStates struct {
 	States []string `json:"states"`
 }
 
-// Check is what saving the edits would do, without asking the backends:
+// Check is what saving the edits would do, without asking the backends
+// (but an ArrangeDiagnoser, which is quick):
 // for each line, its state ("new", "copy", "moved" (moved or renamed) or ""
 // (in place, or carried with its directory), "" too on a line with a
-// problem), and the problems that keep the edits from being saved. Plan
+// problem), and the problems that keep the edits from being saved (and
+// the warnings, which do not). Plan
 // finds more, as it asks the backends ("exists", "read-only",
 // "bad-label"). It changes nothing.
 type Check struct {
@@ -791,6 +827,7 @@ func (s *Session) check(edits []Edit) Check {
 			delete(s.found, buf)
 		}
 	}
+	s.diagnoseArranged(context.Background(), a, &ps)
 	for i := range ps {
 		for j := range ps[i].Related {
 			ps[i].Related[j].Name = names[ps[i].Related[j].Buf]
@@ -842,7 +879,7 @@ func (s *Session) report(edits []Edit, ps problems) {
 // States is Check's states, nothing when the edits cannot be saved.
 func (s *Session) States(edits []Edit) []BufStates {
 	c := s.Check(edits)
-	if len(c.Problems) > 0 {
+	if slices.ContainsFunc(c.Problems, func(p Problem) bool { return p.Severity == SeverityError }) {
 		return []BufStates{}
 	}
 	return c.States

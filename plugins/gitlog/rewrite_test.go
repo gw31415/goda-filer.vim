@@ -324,22 +324,41 @@ func TestRewriteRefused(t *testing.T) {
 	ls = lines(sv)
 	ls[0], ls[1] = ls[1], ls[0]
 	save(t, strict, sv.edited(ls))
-	// By default, asked with a warning; or nothing said.
+	// Saving asks with a warning, whatever the setting; the setting says
+	// whether the diagnostics warn while it is edited.
 	for _, c := range []struct {
 		p    gitlog.Pushed
-		warn bool
-	}{{gitlog.PushedWarn, true}, {gitlog.PushedAllow, false}} {
+		diag int // the severity of the diagnostic, 0 for none
+	}{{gitlog.PushedWarn, filer.SeverityWarning}, {gitlog.PushedAllow, 0}, {gitlog.PushedRefuse, filer.SeverityError}} {
 		ws := sessionOf(gitlog.Domains{Log: "gitlog", Tree: "gittree", Pushed: c.p})
 		wv := logView(t, ws, 1, dir)
 		ls = lines(wv)
 		i = wv.at(t, "two")
 		ls[i] = strings.TrimSuffix(ls[i], "two") + "deux"
+		ck := ws.Check([]filer.Edit{wv.edited(ls)})
+		diag := 0
+		for _, p := range ck.Problems {
+			if strings.Contains(p.Message, "pushed") {
+				diag = p.Severity
+				if p.Line != i {
+					t.Fatalf("pushed %v: the diagnostic is at line %d", c.p, p.Line)
+				}
+			}
+		}
+		if diag != c.diag {
+			t.Fatalf("pushed %v: diagnostics %+v", c.p, ck.Problems)
+		}
+		if c.p == gitlog.PushedRefuse {
+			continue
+		}
+		if len(ck.States) == 0 {
+			t.Fatalf("pushed %v: no states", c.p)
+		}
 		p, err := ws.Plan(ctx, []filer.Edit{wv.edited(ls)})
 		if err != nil {
 			t.Fatalf("pushed %v: %v", c.p, err)
 		}
-		warned := slices.ContainsFunc(notes(p), func(n string) bool { return strings.HasPrefix(n, "warning: ") && strings.Contains(n, "pushed") })
-		if warned != c.warn {
+		if !slices.ContainsFunc(notes(p), func(n string) bool { return strings.HasPrefix(n, "warning: ") && strings.Contains(n, "pushed") }) {
 			t.Fatalf("pushed %v: notes %q", c.p, notes(p))
 		}
 		ws.Discard(p.ID)

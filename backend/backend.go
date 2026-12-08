@@ -248,10 +248,22 @@ type Step struct {
 }
 
 // LineProblem is why an Arrangement cannot be saved, at a line (an index
-// in Lines; -1 for the whole buffer).
+// in Lines; -1 for the whole buffer), or, a Warning, what it does that the
+// user should know (it is saved all the same).
 type LineProblem struct {
-	Line int
-	Msg  string
+	Line    int
+	Msg     string
+	Warning bool
+}
+
+// ArrangeDiagnoser is an Arranger that tells, while its buffer is edited,
+// what it will say of the lines when they are saved (a warning, or a
+// problem CheckArrange will refuse), for the diagnostics. It is asked at
+// each change: it must be quick, and leave what takes long (finding the
+// conflicts) to CheckArrange. It changes nothing.
+type ArrangeDiagnoser interface {
+	Arranger
+	DiagnoseArrange(ctx context.Context, a Arrangement) []LineProblem
 }
 
 // LabelGuide is a Labeler that helps to write its labels: which labels an
