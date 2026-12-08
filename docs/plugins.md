@@ -60,7 +60,7 @@ func main() {
 | `Editor` | バッファの保存を自分で行う（下） |
 | `SelfMarker` | 自分の項目の印（`backend.Mark`）。プラグインの印より先 |
 | `Guide` | 項目に書けるラベルと説明。組み込みの言語サーバーの補完とホバーになる（[詳しい説明](details.md#組み込みの言語サーバー)） |
-| `Neighbor` | 項目や root が、ほかのバックエンドの root（spec）につながる。`Enter(p)` はその項目に入ったとき代わりに開く spec と `ok`（`(goda-filer-enter)`。ファイルなら `<CR>`）、`Parent()` は root の親の spec・そこでの項目の名前・`ok`（`(goda-filer-parent)` で移り、カーソルをその項目に置く） |
+| `Neighbor` | 項目や root が、ほかのバックエンドの root（spec）につながる。`Enter(p)` はその項目に入ったとき代わりに開く spec と `ok`（`(goda-filer-open)`。既定は `<CR>`）、`Parent()` は root の親の spec・そこでの項目の名前・`ok`（`(goda-filer-parent)` で移り、カーソルをその項目に置く） |
 
 `Info` はバックエンドの性質を言う。`ReadOnly`（書けない）、`Cheap`（変更を手で戻すのが安い。ローカルのファイル。保存の計画の `simple` に効き、確認するかどうかを利用者の `g:goda_filer_confirm` の関数が決めるのに使う）、`Labeled`、`Ordered`（`List` の順のまま出す。ほかはディレクトリを先に名前順に並べる。`backend.Sort`）。`Entry.ReadOnly` は、書けるバックエンドの中の書けないファイル。
 

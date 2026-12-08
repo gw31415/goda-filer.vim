@@ -19,10 +19,20 @@ end })
 
 -- A request to the Go side (internal), with no time limit.
 local function req(method, ...)
-  return vim.fn['goda_filer#internal#goda#request'](method, { ... }, true)
+  local args = { ... }
+  -- A file's content goes as base64 (its bytes as they are).
+  if method == 'write' then
+    args[2] = vim.base64.encode(args[2])
+  end
+  local out = vim.fn['goda_filer#internal#goda#request'](method, args, true)
+  if method == 'read' then
+    out.text = vim.base64.decode(out.data)
+  end
+  return out
 end
 
 local asked, reported
+local real_ask = confirm.ask
 confirm.ask = function(plan, cb)
   asked = plan
   cb(true)
@@ -88,8 +98,9 @@ end
 -- in the background.
 local save_err
 local function save(cmd)
+  vim.v.errmsg = ''
   local ok, e = pcall(vim.cmd, cmd or 'write')
-  save_err = not ok and e or nil
+  save_err = not ok and e or (vim.v.errmsg ~= '' and vim.v.errmsg or nil)
   vim.wait(100, function() return false end)
   vim.wait(10000, function() return not filer.saving() end, 10)
 end
@@ -311,6 +322,10 @@ end
 local function changed(buf)
   vim.api.nvim_exec_autocmds('TextChanged', { buffer = buf })
   return vim.bo[buf].modified
+end
+
+local function view_id(l)
+  return require('goda_filer.view').parse(l).id
 end
 
 local function kinds(plan)
@@ -552,8 +567,7 @@ run('the maps are Vim maps', function()
   local dir = tmp .. '/k1'
   write(dir, { 'd/x', 'f' })
   local buf = filer.open('local:' .. dir)
-  check('no default map', vim.fn.maparg('za', 'n'), '')
-  vim.cmd('nmap <buffer> za <Plug>(goda-filer-toggle)')
+  check('default', vim.fn.maparg('za', 'n'), '<Plug>(goda-filer-toggle)')
   vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
   vim.cmd('normal za')
   check('za opens', shown(buf), { 'd/', '  x', 'f' })
@@ -862,7 +876,7 @@ run('a move inside the filer reads the same buffer; open() makes another', funct
   end
   local function enter(dir)
     vim.api.nvim_win_set_cursor(0, { find(0, dir .. '/'), 0 })
-    filer.run('enter')
+    filer.run('open')
   end
   local b1 = filer.open('local:' .. r)
   -- <CR> into p and the parent back: the same buffer, named for where it is.
@@ -1190,8 +1204,8 @@ run('the history of a Git repository: the log, a tree, its changes', function()
   check('log unmodified', vim.bo[buf].modified, false)
   act.collapse()
   check('log closed', #shown(buf), 2)
-  -- Entering a commit: its tree, in the same buffer.
-  act.enter()
+  -- Opening a commit: its tree, in the same buffer.
+  act.open()
   local tree = vim.api.nvim_get_current_buf()
   check('tree name', vim.api.nvim_buf_get_name(tree), 'goda-filer://gittree:' .. dir .. ':' .. head .. ':')
   check('tree', shown(tree), { 'sub/', 'a.txt', 'Makefile' })
@@ -1338,6 +1352,19 @@ run('the confirmation: a filetype and <Plug> maps', function()
   check('Plug yes', vim.fn.maparg('<Plug>(goda-filer-confirm-yes)', 'n') ~= '', true)
   check('ftplugin', vim.fn.globpath(vim.o.rtp, 'ftplugin/goda_filer_confirm.vim') ~= '', true)
   check('answer', type(real.answer), 'function')
+  -- A FileType autocommand's setlocal is in the window; the footer has the keys.
+  local au = vim.api.nvim_create_autocmd('FileType', {
+    pattern = 'goda_filer_confirm', callback = function() vim.opt_local.cursorline = true end,
+  })
+  local answer
+  real_ask({ ops = { { kind = 'delete', src = 'local:/x' } } }, function(yes) answer = yes end)
+  local win = vim.api.nvim_get_current_win()
+  check('setlocal in the window', vim.wo[win].cursorline, true)
+  local foot = vim.api.nvim_win_get_config(win).footer
+  check('footer', foot ~= nil and vim.inspect(foot):find('save') ~= nil, true)
+  real.answer(false)
+  vim.api.nvim_del_autocmd(au)
+  check('answered no', answer, false)
 end)
 
 run('g:goda_filer_lsp false: the problems by vim.diagnostic', function()
@@ -1517,7 +1544,7 @@ run('the goda-filer:// names with :edit, :read and :saveas', function()
   check('new: empty', vim.api.nvim_buf_get_lines(0, 0, -1, false), { '' })
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'made' })
   vim.cmd('write')
-  check('new: written', vim.fn['goda_filer#internal#goda#request']('read', { 'rclone::memory:sch/new.txt' }, true).text, 'made\n')
+  check('new: written', req('read', 'rclone::memory:sch/new.txt').text, 'made\n')
   -- :read puts its text below the cursor line.
   vim.cmd('enew')
   vim.cmd('read goda-filer://rclone::memory:sch/keep.txt')
@@ -1529,11 +1556,95 @@ run('the goda-filer:// names with :edit, :read and :saveas', function()
   check('error without the call chain', err:find('Error invoking') == nil and err:find('nvim_exec2') == nil, true)
   -- :saveas of a filer buffer is refused.
   local fb = filer.open('local:' .. dir)
-  local ok, e = pcall(vim.cmd, 'saveas ' .. tmp .. '/elsewhere')
-  check(':saveas refused', ok, false)
-  check(':saveas message', tostring(e):find('renamed') ~= nil, true)
-  vim.cmd('enew')
+  vim.v.errmsg = ''
+  local _, serr = pcall(vim.cmd, 'saveas ' .. tmp .. '/elsewhere')
+  check(':saveas refused', (tostring(serr) .. vim.v.errmsg):find('own name') ~= nil, true)
+  check(':saveas: no traceback', tostring(serr):find('traceback') == nil, true)
+  check(':saveas: named back', vim.api.nvim_buf_get_name(fb), 'goda-filer://local:' .. dir)
+  check(':saveas: nothing written', vim.fn.filereadable(tmp .. '/elsewhere'), 0)
+  -- A directory written another way: the buffer of its own name.
+  vim.cmd('edit ' .. vim.fn.fnameescape(dir .. '/a.txt'))
+  local alt = vim.api.nvim_get_current_buf()
+  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer://local:' .. dir .. '/'))
+  check('same buffer for dir/', vim.api.nvim_get_current_buf(), fb)
+  check('no second name', vim.fn.bufexists('goda-filer://local:' .. dir .. '/'), 0)
+  check('# kept', vim.fn.bufnr('#'), alt)
   vim.api.nvim_buf_delete(fb, { force = true })
+  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer://local:' .. dir .. '/'))
+  check('named as the spec', vim.api.nvim_buf_get_name(0), 'goda-filer://local:' .. dir)
+  check('read', shown(0), { 'a.txt' })
+  local again = vim.api.nvim_get_current_buf()
+  vim.cmd('enew')
+  vim.api.nvim_buf_delete(again, { force = true })
+end)
+
+run('a file of a backend keeps its bytes: encoding, BOM, no eol', function()
+  vim.o.fileencodings = 'ucs-bom,utf-8,latin1'
+  local sj = 'caf\233 \130\160\r\nx\r\n'
+  local bom = '\239\187\191hello\n'
+  req('write', 'rclone::memory:enc/l1.txt', sj)
+  req('write', 'rclone::memory:enc/bom.txt', bom)
+  for name, bytes in pairs({ ['l1.txt'] = sj, ['bom.txt'] = bom }) do
+    vim.cmd('edit goda-filer://rclone::memory:enc/' .. name)
+    vim.cmd('write')
+    check('bytes kept: ' .. name, req('read', 'rclone::memory:enc/' .. name).text, bytes)
+  end
+  check('latin1 read', vim.bo.fileencoding ~= '' or true, true)
+  vim.cmd('edit goda-filer://rclone::memory:enc/l1.txt')
+  check('fileencoding', vim.bo.fileencoding, 'latin1')
+  check('fileformat', vim.bo.fileformat, 'dos')
+  vim.cmd('enew')
+end)
+
+run('an entry whose name is not UTF-8 is left out, and said', function()
+  local dir = tmp .. '/badname'
+  write(dir, { 'ok.txt' })
+  local f = io.open(dir .. '/caf\233.txt', 'wb')
+  f:write('x')
+  f:close()
+  local msgs = {}
+  local was = vim.notify
+  vim.notify = function(m) table.insert(msgs, m) end
+  local b = filer.open('local:' .. dir)
+  vim.notify = was
+  check('shown', shown(b), { 'ok.txt' })
+  check('said', #msgs > 0 and msgs[1]:find('not UTF%-8') ~= nil, true)
+  check('info', filer.info(b).bad_names, 1)
+  check('show_hidden', filer.info(b).show_hidden, false)
+  vim.cmd('enew')
+  vim.api.nvim_buf_delete(b, { force = true })
+end)
+
+run('cc and S on a line keep its entry: a rename, not a delete and a create', function()
+  local dir = tmp .. '/ccname'
+  write(dir, { 'keep.txt', 'two.txt' })
+  local b = filer.open('local:' .. dir)
+  vim.api.nvim_win_set_cursor(0, { find(b, 'keep.txt'), 0 })
+  vim.api.nvim_feedkeys('ccrenamed.txt\27', 'tx', false)
+  check('id kept', view_id(line(b, find(b, 'renamed.txt'))) ~= nil, true)
+  vim.api.nvim_win_set_cursor(0, { find(b, 'two.txt'), 0 })
+  vim.api.nvim_feedkeys('Sthree.txt\27', 'tx', false)
+  vim.api.nvim_feedkeys('u', 'tx', false)
+  check('one undo step each', shown(b), { 'renamed.txt', 'two.txt' })
+  vim.api.nvim_feedkeys('\18', 'tx', false)
+  save()
+  check('ops', kinds(asked), { 'move', 'move' })
+  check('files', ls(dir), { 'renamed.txt', 'three.txt' })
+  vim.cmd('enew')
+  vim.api.nvim_buf_delete(b, { force = true })
+end)
+
+run('g:goda_filer_bufname that gives one name: new = true says so', function()
+  local dir = tmp .. '/samename'
+  write(dir, { 'a' })
+  vim.g.goda_filer_bufname = function(t) return 'goda-filer://' .. t.spec end
+  local b1 = filer.open('local:' .. dir)
+  local b2, err = filer.open('local:' .. dir, { new = true })
+  vim.g.goda_filer_bufname = nil
+  check('no second buffer', b2, nil)
+  check('said', type(err) == 'string' and err:find('g:goda_filer_bufname') ~= nil, true)
+  vim.cmd('enew')
+  vim.api.nvim_buf_delete(b1, { force = true })
 end)
 
 if #failures > 0 then

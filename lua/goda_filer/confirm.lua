@@ -111,8 +111,6 @@ local function float(title, lines, marks, footer)
   end
   vim.bo[buf].modifiable = false
   vim.bo[buf].bufhidden = 'wipe'
-  vim.bo[buf].filetype = 'goda_filer_confirm'
-  local foot = footer and footer(buf)
   local width = #title + 4
   for _, l in ipairs(lines) do
     width = math.max(width, vim.fn.strdisplaywidth(l) + 2)
@@ -125,9 +123,15 @@ local function float(title, lines, marks, footer)
     -- 'winborder' when it is set; a title needs a border.
     border = (vim.o.winborder or '') == '' and 'rounded' or nil, style = 'minimal',
     title = ' ' .. title .. ' ', title_pos = 'center',
-    footer = (foot or '') ~= '' and (' ' .. foot .. ' ') or nil, footer_pos = (foot or '') ~= '' and 'center' or nil,
   })
   vim.wo[win].wrap = false
+  -- In the window, so that a FileType autocommand's setlocal is in it; the
+  -- footer names the keys the ftplugin maps.
+  vim.bo[buf].filetype = 'goda_filer_confirm'
+  local foot = footer and footer(buf)
+  if (foot or '') ~= '' and vim.api.nvim_win_is_valid(win) then
+    vim.api.nvim_win_set_config(win, { footer = ' ' .. foot .. ' ', footer_pos = 'center' })
+  end
   return buf, win
 end
 

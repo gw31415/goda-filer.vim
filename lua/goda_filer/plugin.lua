@@ -23,7 +23,7 @@
 --
 -- What a plugin does for each buffer (maps, a preview) needs no
 -- capability: a FileType goda_filer autocmd or an ftplugin, with the
--- public functions of require('goda_filer') (:help goda-filer-lua).
+-- public functions of require('goda_filer') (:help goda-filer-functions).
 local M = {}
 
 local cache = { rtp = nil, list = {} }

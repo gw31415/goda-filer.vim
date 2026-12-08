@@ -198,7 +198,7 @@ func TestLog(t *testing.T) {
 	// A file in it reads as it is in the commit; one it deleted, as it was.
 	for p, want := range map[string]string{"/a.txt": "a2\n", "/old/d.txt": "old/d.txt\n"} {
 		f, err := s.Read(ctx, e.Spec+p)
-		if err != nil || f.Text != want || !f.ReadOnly {
+		if err != nil || string(f.Data) != want || !f.ReadOnly {
 			t.Fatalf("read %s: %+v %v", p, f, err)
 		}
 	}
@@ -253,7 +253,7 @@ func TestRead(t *testing.T) {
 	read := func(spec, want string) {
 		t.Helper()
 		f, err := s.Read(ctx, spec)
-		if err != nil || f.Text != want || !f.ReadOnly {
+		if err != nil || string(f.Data) != want || !f.ReadOnly {
 			t.Fatalf("%s: %+v %v", spec, f, err)
 		}
 	}
@@ -263,7 +263,7 @@ func TestRead(t *testing.T) {
 	// A deleted file, as it was in the parent.
 	read("gittree:"+dir+":"+second+":old/d.txt", "old/d.txt\n")
 	read("gitdiff:"+dir+":"+second+":old/d.txt", "old/d.txt\n")
-	if err := s.Write(ctx, "gittree:"+dir+":"+second+":a.txt", "x"); !errors.Is(err, backend.ErrReadOnly) {
+	if err := s.Write(ctx, "gittree:"+dir+":"+second+":a.txt", []byte("x")); !errors.Is(err, backend.ErrReadOnly) {
 		t.Fatalf("write: %v", err)
 	}
 	if _, err := s.Open(ctx, 9, "gittree:"+dir+":nosuch"); err == nil {

@@ -4,6 +4,7 @@ package godafiler
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/internal/filer"
 	"github.com/gw31415/goda-filer.vim/internal/lsp"
+	"github.com/gw31415/goda-filer.vim/internal/userdir"
 	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
@@ -37,12 +39,12 @@ type Options struct {
 }
 
 type plugin struct {
-	s    *filer.Session
+	s *filer.Session
 
 	mu      sync.Mutex
 	cancels map[int]context.CancelFunc // the plans being applied
-	host atomic.Pointer[sdk.Host] // the editor, once it asked something
-	lsp  *lsp.Server
+	host    atomic.Pointer[sdk.Host]   // the editor, once it asked something
+	lsp     *lsp.Server
 
 	lspOnce sync.Once
 	lspAddr map[string]any // where the server listens, for the Lua side
@@ -100,10 +102,12 @@ func (p *plugin) listen() (map[string]any, error) {
 				p.lspAddr = map[string]any{"host": "127.0.0.1", "port": a.Port}
 			}
 		} else {
-			dir := filepath.Join(os.TempDir(), fmt.Sprintf("goda-filer-%d", os.Getuid()))
-			sock := filepath.Join(dir, fmt.Sprintf("lsp-%d.sock", os.Getpid()))
-			l, p.lspErr = lsp.Listen("unix:" + sock)
-			p.lspAddr = map[string]any{"pipe": sock}
+			var dir string
+			if dir, p.lspErr = userdir.Make(); p.lspErr == nil {
+				sock := filepath.Join(dir, fmt.Sprintf("lsp-%d.sock", os.Getpid()))
+				l, p.lspErr = lsp.Listen("unix:" + sock)
+				p.lspAddr = map[string]any{"pipe": sock}
+			}
 		}
 		if p.lspErr != nil {
 			p.lspAddr = nil
@@ -335,8 +339,9 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 		"lsp": func(context.Context, sdk.Host, []any) (any, error) {
 			return p.listen()
 		},
-		// read(spec) -> {text, read_only}; write(spec, text): a file of a
-		// backend with no local path, in a buffer.
+		// read(spec) -> {data, read_only, path}; write(spec, data): a file
+		// of a backend with no local path, in a buffer. data is base64:
+		// the bytes as they are, whatever their encoding.
 		"read": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var spec string
 			if err := sdk.DecodeArgs(params, &spec); err != nil {
@@ -345,11 +350,15 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			return p.s.Read(ctx, spec)
 		},
 		"write": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			var spec, text string
-			if err := sdk.DecodeArgs(params, &spec, &text); err != nil {
+			var spec, data string
+			if err := sdk.DecodeArgs(params, &spec, &data); err != nil {
 				return nil, err
 			}
-			return nil, p.s.Write(ctx, spec, text)
+			b, err := base64.StdEncoding.DecodeString(data)
+			if err != nil {
+				return nil, fmt.Errorf("write: the data is not base64: %w", err)
+			}
+			return nil, p.s.Write(ctx, spec, b)
 		},
 	}
 }

@@ -17,12 +17,13 @@ import (
 	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
+	"github.com/gw31415/goda-filer.vim/internal/userdir"
 )
 
 // Base is the directory of the state directories of the mounts (one for
 // each root): the same as lua/goda_filer/mount.lua makes them in.
 func Base() string {
-	return filepath.Join(os.TempDir(), "goda-filer-"+strconv.Itoa(os.Getuid()), "mnt")
+	return filepath.Join(userdir.Path(), "mnt")
 }
 
 // ListOpener opens the list of the mounts (of every Neovim), as a filer
@@ -53,6 +54,12 @@ type mounted struct {
 
 // mounts are the live mounts, by root.
 func mounts() []mounted {
+	// Not in a directory that someone else made.
+	if _, err := os.Lstat(userdir.Path()); err == nil {
+		if _, err := userdir.Make(); err != nil {
+			return nil
+		}
+	}
 	es, err := os.ReadDir(Base())
 	if err != nil {
 		return nil

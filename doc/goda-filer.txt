@@ -40,9 +40,10 @@ It needs Neovim 0.11 or later, Go 1.26 or later, and goda.vim
 (https://github.com/Shougo/goda.vim), which builds and runs the Go side.
 It runs on Linux and macOS; Windows is not tested.
 
-The plugin defines no user command and maps no key: every action is a
-|<Plug>| map, for you to map (|goda-filer-maps| has a set to copy). Only the
-window that confirms a save has keys of its own (|goda-filer-confirm|).
+The plugin defines no user command and no global map. A filer buffer maps
+only keys whose meaning Vim already gives (netrw's <CR> and -, the z
+commands of folds, |gx|), off with |g:no_goda_filer_maps|; every action is a
+|<Plug>| map for the rest (|goda-filer-maps|).
 
 ==============================================================================
 INSTALL						*goda-filer-install*
@@ -82,15 +83,17 @@ Map a key of your own to it: >vim
 						*goda-filer-buffer-name*
 A filer buffer is named "goda-filer://{spec}"; a second buffer of the same
 spec (|goda_filer.open()| with "new") is "goda-filer://2/{spec}", a third
-"goda-filer://3/{spec}" (a spec starts with its domain, never a digit). The plugin reads such a name itself (a |BufReadCmd|), so |:edit|,
-|:split| and sessions (|:mksession|) work with it, |:read| reads a file of
-it. A filer buffer is saved under its own name only: |:saveas| and
-":write {other}" are refused. A file with a local path is opened by that
-path, even through "goda-filer://". A file of a backend
-with no local path (a file of a remote) is opened the same way, in a buffer
-named "goda-filer://{spec}" that |:write| writes back; a file with a local
-path is opened by that path. To name the buffers otherwise, set
-|g:goda_filer_bufname|.
+"goda-filer://3/{spec}" (a spec starts with its domain, never a digit).
+The plugin reads such a name itself (a |BufReadCmd|), so |:edit|, |:split|
+and sessions (|:mksession|) work with it, and |:read| reads a file of it.
+A spec written another way ("local:~/src", a "/" at the end) gets the
+buffer of the spec as the filer writes it. A filer buffer is saved under
+its own name only: |:saveas| and ":write {other}" are refused.
+
+A file of a backend with no local path (a file of a remote) is opened in a
+buffer named "goda-filer://{spec}" that |:write| writes back. A file with a
+local path is opened by that path, even through "goda-filer://". To name
+the buffers otherwise, set |g:goda_filer_bufname|.
 
 A move inside the filer (<CR> on a directory, the parent) reads the new
 directory in the same buffer when it has no edits and no other window shows
@@ -156,7 +159,7 @@ EDITING AND SAVING				*goda-filer-edit*
 
 Each line is an entry: its indent says which directory it is in (two
 spaces a level), its text is the name. A hidden ID at the start of the line
-says which entry it is; it is concealed (|conceallevel| 2 in the filer's
+says which entry it is; it is concealed ('conceallevel' 2 in the filer's
 windows) and kept by yank and put.
 
 	rename		edit the name, |:write|
@@ -208,7 +211,7 @@ The filer's 'indentexpr' (indent/goda_filer.vim) puts a line opened with
 UNDO						*goda-filer-undo*
 
 Undo is of the edits, not of the saves: each time a buffer reads its
-directory (opened, |:edit|, |goda-filer-refresh|, hidden files shown or
+directory (opened, |:edit|, |<Plug>(goda-filer-refresh)|, hidden files shown or
 hidden, after a save) its undo history is cleared. A deleted file is in the
 trash, when a trash is configured.
 
@@ -224,21 +227,28 @@ deleted by a save.
 ==============================================================================
 MAPS						*goda-filer-maps*
 
-A filer buffer has the filetype "goda_filer" and no maps. Map the <Plug>
-maps in after/ftplugin/goda_filer.vim (or a |FileType| autocmd). A set that
-follows netrw (<CR>, -) and the fold commands (z), to copy: >vim
-	" ~/.config/nvim/after/ftplugin/goda_filer.vim
-	nmap <buffer> <CR> <Plug>(goda-filer-open)
-	nmap <buffer> -    <Plug>(goda-filer-parent)
-	nmap <buffer> za   <Plug>(goda-filer-toggle)
-	nmap <buffer> zo   <Plug>(goda-filer-expand)
-	nmap <buffer> zO   <Plug>(goda-filer-expand-recursive)
-	nmap <buffer> zR   <Plug>(goda-filer-expand-all)
-	nmap <buffer> zc   <Plug>(goda-filer-collapse)
-	nmap <buffer> zC   <Plug>(goda-filer-collapse-recursive)
-	nmap <buffer> zM   <Plug>(goda-filer-collapse-all)
-	nmap <buffer> gx   <Plug>(goda-filer-system-open)
-	nmap <buffer> g.   <Plug>(goda-filer-toggle-hidden)
+The maps of a filer buffer (ftplugin/goda_filer.vim) use only keys whose
+meaning Vim already has: <CR> and - of netrw, the z commands of folds
+(a directory opens and closes as a fold does), |gx|.
+
+	<CR>	|<Plug>(goda-filer-open)|
+	-	|<Plug>(goda-filer-parent)|
+	za	|<Plug>(goda-filer-toggle)|
+	zo	|<Plug>(goda-filer-expand)|
+	zO	|<Plug>(goda-filer-expand-recursive)|
+	zR	|<Plug>(goda-filer-expand-all)|
+	zc	|<Plug>(goda-filer-collapse)|
+	zC	|<Plug>(goda-filer-collapse-recursive)|
+	zM	|<Plug>(goda-filer-collapse-all)|
+	gx	|<Plug>(goda-filer-system-open)|
+
+						*g:no_goda_filer_maps*
+Set g:no_goda_filer_maps (or |g:no_plugin_maps|) to have none of them (nor
+those of the confirmation, |goda-filer-confirm|), and map the <Plug> maps
+yourself in after/ftplugin/goda_filer.vim or a |FileType| autocmd. The
+other actions have no key: >vim
+	nmap <buffer> g.    <Plug>(goda-filer-toggle-hidden)
+	nmap <buffer> <C-l> <Plug>(goda-filer-refresh)
 <
 					*<Plug>(goda-filer-open)*
 <Plug>(goda-filer-open)
@@ -248,11 +258,6 @@ follows netrw (<CR>, -) and the fold commands (z), to copy: >vim
 <Plug>(goda-filer-toggle-or-open)
 	Open or close the directory of the cursor line in place, or open the
 	file.
-					*<Plug>(goda-filer-enter)*
-<Plug>(goda-filer-enter)
-	Make the directory of the cursor line the root; on an entry that the
-	backend links to another place (a commit of gitlog: to its tree),
-	open that place.
 					*<Plug>(goda-filer-parent)*
 <Plug>(goda-filer-parent)
 	Go to the parent directory, the cursor on the directory left.
@@ -286,10 +291,8 @@ follows netrw (<CR>, -) and the fold commands (z), to copy: >vim
 	Show or hide the dot files, in this buffer.
 
 						*goda-filer-confirm*
-						*g:no_goda_filer_maps*
-The window that confirms a save has the filetype "goda_filer_confirm". It
-is a prompt, so it has keys (ftplugin/goda_filer_confirm.vim); set
-g:no_goda_filer_maps (or |g:no_plugin_maps|) to map them yourself:
+The window that confirms a save has the filetype "goda_filer_confirm". Its
+maps (ftplugin/goda_filer_confirm.vim), off with |g:no_goda_filer_maps|:
 
 	y			|<Plug>(goda-filer-confirm-yes)|
 	n  q  <Esc>		|<Plug>(goda-filer-confirm-no)|
@@ -410,16 +413,21 @@ resolve({spec})
 info([{buf}])
 	What the filer buffer {buf} (default: current) shows: {spec, domain,
 	key, path, backend, read_only, labeled, parent, parent_name,
-	local_path, hidden}. nil when {buf} is not a filer buffer.
+	local_path, show_hidden, hidden_count, bad_names}. show_hidden: the
+	hidden entries are shown; hidden_count: how many entries of the root
+	are hidden; bad_names: how many entries are not shown because their
+	names are not UTF-8 (a line cannot name them). nil when {buf} is not
+	a filer buffer.
 
 						*goda_filer.entry()*
 entry([{buf} [, {lnum}]])
 	The entry of line {lnum} (default: the cursor line): {id, spec,
 	domain, key, path, name, type, dir, local_path, label, enter, lnum}.
 	type is "file", "dir", "symlink" or "other"; enter is the spec the
-	entry leads to in another backend (|<Plug>(goda-filer-enter)|), if
-	any. nil for a line that is not an entry yet (a new line), and nil
-	and an error while a save is being applied.
+	entry leads to in another backend, if any (where
+	|<Plug>(goda-filer-open)| goes). nil for a line that is not an
+	entry yet (a new line), and nil and an error while a save is being
+	applied.
 
 						*goda_filer.entries()*
 entries([{buf}])
@@ -501,7 +509,7 @@ configured. It gives:
 		each does
   hover		what the entry of the line is (a commit: git show)
 
-Use them as for any language server: |]d|, |vim.lsp.completion|,
+Use them as for any language server: |]d|, |lsp-completion|,
 |i_CTRL-X_CTRL-O|, |K|. To style only its diagnostics: >lua
 	local c = vim.lsp.get_clients({ name = 'goda-filer' })[1]
 	vim.diagnostic.config({ virtual_text = false },
@@ -545,7 +553,8 @@ alias, crypt, drive, local, s3, sftp and webdav.
 To change it, copy config/ to stdpath('config')/goda-filer (or
 |g:goda_filer#config_dir|), remove its "replace" line, and run in it: >sh
 	go get github.com/gw31415/goda-filer.vim@latest
-<Then edit main.go and |goda_filer#build()|. With |g:goda#workspace| set (a
+<
+Then edit main.go and |goda_filer#build()|. With |g:goda#workspace| set (a
 plugin manager that knows goda.vim sets it), the Go code of the plugin
 installed is used, whatever version go.mod says.
 

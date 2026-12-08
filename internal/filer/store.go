@@ -13,17 +13,20 @@
 package filer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"reflect"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/plugins"
@@ -57,9 +60,12 @@ type View struct {
 	Labeled bool
 	// Edited: the backend is a backend.Editor, which saves the buffer.
 	Edited bool
-	// hiddenIn: by directory listed last, how many of its entries are dot
-	// files not shown.
+	// hiddenIn: by directory listed last, how many of its entries are
+	// hidden ones not shown.
 	hiddenIn map[int]int
+	// badNames: by directory listed last, how many of its entries are not
+	// shown as their names are not UTF-8 (a line could not name them).
+	badNames map[int]int
 }
 
 // State is how a buffer is shown.
@@ -191,7 +197,10 @@ func NewSession(opts Options) *Session {
 		backends: map[string]backend.Backend{},
 		nodes:    map[int]*Node{},
 		byPath:   map[string]int{},
-		nextID:   1,
+		// A random start: a line yanked in another Neovim (a register kept
+		// in ShaDa, the clipboard) and put here names no entry of this
+		// session, and is a new line, not a copy of whatever has its ID.
+		nextID:   1 + rand.IntN(1<<30),
 		views:    map[int]*View{},
 		plans:    map[int]*Plan{},
 		found:    map[int]found{},
@@ -604,9 +613,16 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	if v.hiddenIn == nil {
 		v.hiddenIn = map[int]int{}
 	}
-	hidden := 0
-	defer func() { v.hiddenIn[dir.ID] = hidden }()
+	if v.badNames == nil {
+		v.badNames = map[int]int{}
+	}
+	hidden, bad := 0, 0
+	defer func() { v.hiddenIn[dir.ID], v.badNames[dir.ID] = hidden, bad }()
 	for _, e := range es {
+		if !utf8.ValidString(e.Name) {
+			bad++
+			continue
+		}
 		if !v.ShowHidden && e.Hidden {
 			hidden++
 			continue
@@ -802,8 +818,11 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 		"key":     key,
 		"path":    n.Path,
 		"backend": bi.Name,
-		// How many entries of the root are dot files not shown.
-		"hidden": v.hiddenIn[v.Root],
+		// How many entries of the root are hidden ones not shown.
+		"hidden_count": v.hiddenIn[v.Root],
+		// How many entries of the directories listed cannot be shown, their
+		// names not being UTF-8.
+		"bad_names": v.badCount(),
 		// The lines of a labeled view are edited only through an Editor.
 		"read_only": !s.canWrite(v.Key) || (v.Labeled && !v.Edited),
 		"labeled":   v.Labeled,
@@ -830,10 +849,12 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 
 func isNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
-// File is the text of a file of a backend without a local path, and
-// whether it can be written back.
+// File is the content of a file of a backend without a local path, and
+// whether it can be written back. Data is the bytes as they are (in JSON,
+// base64: the editor decodes them as it decodes a file, by
+// 'fileencodings').
 type File struct {
-	Text     string `json:"text"`
+	Data     []byte `json:"data"`
 	ReadOnly bool   `json:"read_only"`
 	// Path is the path of the file in its backend ("sub/main.go"), for
 	// its filetype.
@@ -851,11 +872,11 @@ func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 		return File{}, err
 	}
 	defer rc.Close()
-	var b strings.Builder
-	if _, err := io.Copy(&b, rc); err != nil {
+	data, err := io.ReadAll(rc)
+	if err != nil {
 		return File{}, err
 	}
-	return File{Text: b.String(), ReadOnly: fileReadOnly(ctx, r), Path: r.Dir}, nil
+	return File{Data: data, ReadOnly: fileReadOnly(ctx, r), Path: r.Dir}, nil
 }
 
 // fileReadOnly: the file of r cannot be written (the backend, or the
@@ -868,8 +889,8 @@ func fileReadOnly(ctx context.Context, r backend.Root) bool {
 	return err == nil && e.ReadOnly
 }
 
-// Write writes text to the file of spec, replacing it.
-func (s *Session) Write(ctx context.Context, spec, text string) error {
+// Write writes data to the file of spec, replacing it.
+func (s *Session) Write(ctx context.Context, spec string, data []byte) error {
 	r, err := s.openRoot(ctx, spec)
 	if err != nil {
 		return err
@@ -881,6 +902,16 @@ func (s *Session) Write(ctx context.Context, spec, text string) error {
 	if !ok {
 		return fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
 	}
-	_, err = w.Put(ctx, r.Dir, strings.NewReader(text), backend.PutHint{Size: int64(len(text)), Overwrite: true})
+	_, err = w.Put(ctx, r.Dir, bytes.NewReader(data), backend.PutHint{Size: int64(len(data)), Overwrite: true})
 	return err
+}
+
+// badCount: how many entries of the directories listed last are not shown
+// for their names.
+func (v *View) badCount() int {
+	n := 0
+	for _, c := range v.badNames {
+		n += c
+	}
+	return n
 }

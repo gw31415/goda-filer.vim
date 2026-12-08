@@ -32,7 +32,7 @@ augroup END
 
 " The actions, for the maps of the filer buffers (ftplugin/goda_filer.vim):
 "   nmap <buffer> g. <Plug>(goda-filer-toggle-hidden)
-for s:action in ['open', 'toggle_or_open', 'enter', 'parent', 'toggle', 'expand', 'expand_recursive',
+for s:action in ['open', 'toggle_or_open', 'parent', 'toggle', 'expand', 'expand_recursive',
       \ 'expand_all', 'collapse', 'collapse_recursive', 'collapse_all', 'system_open', 'refresh',
       \ 'toggle_hidden']
   execute printf('nnoremap <silent> <Plug>(goda-filer-%s) <Cmd>lua require(''goda_filer'').run(''%s'')<CR>',

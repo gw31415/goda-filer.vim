@@ -71,6 +71,10 @@ local function quietly(f, ...)
   if res == nil and msgs[1] then
     return nil, msgs[1]
   end
+  -- Done, with warnings on the way: those are told.
+  for _, m in ipairs(msgs) do
+    notify(m, vim.log.levels.WARN)
+  end
   return res
 end
 M._quietly = quietly
@@ -82,6 +86,8 @@ local function errmsg(e)
   e = tostring(e)
   e = e:match(".*Error invoking '[^']*' on channel %d+:%s*(.*)$") or e
   e = e:gsub('^Vim:', ''):gsub('^vim/_editor%.lua:%d+: ', ''):gsub('^Vim%(%a+%):', '')
+  -- Where in Vim script it was thrown.
+  e = e:gsub('^command line%.%..-, line %d+: ', ''):gsub('^function .-, line %d+: ', '')
   return vim.trim(e)
 end
 
@@ -227,6 +233,53 @@ local function reindent_put(buf)
   local row = vim.api.nvim_win_get_cursor(0)[1]
   if row >= s and row < s + k then
     vim.api.nvim_win_set_cursor(0, { row, view.parse(block[row - s + 1]).col })
+  end
+end
+
+-- A line rewritten whole (cc, S, :s) loses its hidden ID, which would turn a
+-- rename into a delete and a create. When no line came or went, a line that
+-- lost its ID gets it back, if no other line has that ID now.
+local function keep_ids(buf)
+  local st = bufs[buf]
+  if not (st and st.prev) or not vim.bo[buf].modifiable then
+    return
+  end
+  -- Not after an undo (a redo to the tip brings the IDs back itself).
+  local ut = vim.fn.undotree()
+  if ut.seq_cur ~= ut.seq_last then
+    return
+  end
+  local new = lines_of(buf)
+  if #new ~= #st.prev then
+    return
+  end
+  local have = {}
+  for _, l in ipairs(new) do
+    local id = view.parse(l).id
+    if id then
+      have[id] = true
+    end
+  end
+  local fix = {}
+  for i, l in ipairs(new) do
+    local was = view.parse(st.prev[i])
+    if was.id and not have[was.id] and l ~= st.prev[i] and not view.parse(l).id
+        and vim.trim(l) ~= '' then
+      fix[i] = st.prev[i]:sub(1, was.col) .. l:gsub('^[ \t]*', '')
+      have[was.id] = true
+    end
+  end
+  if next(fix) == nil then
+    return
+  end
+  pcall(vim.cmd, 'undojoin')
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  for i, l in pairs(fix) do
+    local old = new[i]
+    vim.api.nvim_buf_set_lines(buf, i - 1, i, false, { l })
+    if i == row and vim.api.nvim_get_current_buf() == buf then
+      vim.api.nvim_win_set_cursor(0, { row, math.max(col + #l - #old, view.parse(l).col) })
+    end
   end
 end
 
@@ -514,6 +567,13 @@ local save
 -- The name the buffer was written to (:write name), when it is not the
 -- buffer's own: a write of the text elsewhere, which the filer does not
 -- save. nil for the buffer's own name.
+-- An error of a write command, told as Vim tells one (no Lua traceback):
+-- the buffer stays modified, so :wq does not quit.
+local function write_error(e)
+  local msg = tostring(e):gsub('^goda%-filer: ', '')
+  vim.api.nvim_echo({ { 'goda-filer: ' .. msg } }, true, { err = true })
+end
+
 local function written_elsewhere(buf)
   local afile = vim.fn.expand('<afile>')
   if afile == '' then
@@ -553,14 +613,28 @@ local function setup_buffer(buf)
     callback = function()
       local other = written_elsewhere(buf)
       if other then
-        error(('goda-filer: a filer buffer is saved with :write, not written to %s'):format(other), 0)
+        return write_error(('a filer buffer is saved with :write, not written to %s'):format(other))
       end
       local st = bufs[buf]
-      if st and st.name and st.name ~= vim.api.nvim_buf_get_name(buf) then
-        -- :saveas, or :file then :write: the name is not what the filer read.
-        error(('goda-filer: this buffer was renamed from %s: a filer buffer is saved with :write under its own name'):format(st.name), 0)
+      local now = vim.api.nvim_buf_get_name(buf)
+      if st and st.name and st.name ~= now then
+        -- :saveas, or :file then :write: the name is not what the filer
+        -- read. The buffer gets its name back (:saveas left the old name
+        -- to an unread buffer: wiped).
+        vim.api.nvim_buf_call(buf, function()
+          vim.cmd('keepalt file ' .. vim.fn.fnameescape(st.name))
+        end)
+        for _, b in ipairs(vim.api.nvim_list_bufs()) do
+          if b ~= buf and vim.api.nvim_buf_get_name(b) == st.name and not vim.api.nvim_buf_is_loaded(b) then
+            vim.api.nvim_buf_delete(b, { force = true })
+          end
+        end
+        return write_error(('a filer buffer is saved under its own name, not as %s (named back)'):format(now))
       end
-      save()
+      local ok, e = pcall(save)
+      if not ok then
+        write_error(e)
+      end
     end,
   })
   vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
@@ -573,6 +647,7 @@ local function setup_buffer(buf)
       if ev.event == 'TextChanged' then
         reindent_put(buf)
       end
+      keep_ids(buf)
       reopen(buf)
       settle(buf)
       update_modified(buf)
@@ -654,6 +729,9 @@ local function load(buf, spec, reason)
   end
   attach_lsp(buf)
   bufs[buf].name = vim.api.nvim_buf_get_name(buf)
+  if (page.root.bad_names or 0) > 0 then
+    notify(('%d entries are not shown: their names are not UTF-8'):format(page.root.bad_names), vim.log.levels.WARN)
+  end
   read_event(buf, reason or 'open')
   return buf
 end
@@ -721,12 +799,18 @@ end
 -- unless new).
 local function free_name(target, new)
   local n = 1
+  local last
   while true do
     target.n = n
     local name = bufname(target)
-    if not new or not buf_named(name) or n > 99 then
+    if not new or not buf_named(name) then
       return name
     end
+    if name == last or n > 99 then
+      error('g:goda_filer_bufname gives the name ' .. name .. ' again for n = ' .. n
+        .. ': a buffer with new = true needs a name of its n', 0)
+    end
+    last = name
     n = n + 1
   end
 end
@@ -1427,7 +1511,12 @@ end
 function M.info(buf)
   buf = bufnr(buf)
   local st = is_filer(buf) and bufs[buf]
-  return st and st.root and vim.deepcopy(st.root) or nil
+  if not (st and st.root) then
+    return nil
+  end
+  local out = vim.deepcopy(st.root)
+  out.show_hidden = st.base and st.base.hidden or false
+  return out
 end
 
 local actions = {}
@@ -1621,20 +1710,6 @@ function actions.parent()
   local nb = move(st.root.parent)
   if nb and name then
     view.cursor_to_name(nb, name, bufs[nb] and bufs[nb].meta)
-  end
-end
-
--- Make the directory of the cursor line the root (a file: nothing).
-function actions.enter()
-  local _, _, p = cursor_entry()
-  if not p.id then
-    return
-  end
-  local e = entry(p.id)
-  if e and e.enter then
-    move(e.enter)
-  elseif e and e.dir then
-    move(e.spec)
   end
 end
 
@@ -1930,18 +2005,38 @@ local files = {}
 M._files = files
 
 -- Split text into lines, and the 'fileformat' and 'endofline' of it.
-local function split_text(text)
-  local ff = 'unix'
-  if text:find('\r\n', 1, true) and not text:gsub('\r\n', ''):find('\n', 1, true) then
-    ff = 'dos'
-    text = text:gsub('\r\n', '\n')
+-- The bytes of a file of a backend, through a temporary file, so that Vim
+-- reads and writes them as it does a file: 'fileencodings',
+-- 'fileformats', 'bomb', 'eol' and the rest.
+local function with_temp(bytes, f)
+  local tmp = vim.fn.tempname()
+  if bytes then
+    local fd = assert(io.open(tmp, 'wb'))
+    fd:write(bytes)
+    fd:close()
   end
-  local lines = vim.split(text, '\n', { plain = true })
-  local eol = lines[#lines] == ''
-  if eol then
-    table.remove(lines)
+  local ok, res = pcall(f, tmp)
+  local out
+  if ok and not bytes then
+    local fd = io.open(tmp, 'rb')
+    out = fd and fd:read('*a')
+    if fd then
+      fd:close()
+    end
   end
-  return lines, ff, eol
+  os.remove(tmp)
+  if not ok then
+    error(res, 0)
+  end
+  return out or res
+end
+
+-- Read bytes into the current buffer below line at (0: above the first),
+-- as :read does; ++edit sets the options of the file as :edit would.
+local function read_bytes(bytes, at, edit)
+  with_temp(bytes, function(tmp)
+    vim.cmd(('silent noautocmd keepalt keepjumps %dread %s %s'):format(at, edit and '++edit' or '', vim.fn.fnameescape(tmp)))
+  end)
 end
 
 -- Files not written yet (:edit of a name that is not there): buf -> true.
@@ -1953,7 +2048,7 @@ local function read_file(buf)
   local ok, file = pcall(req_wait, 'read', spec)
   if not ok and fresh[buf] then
     -- Not there yet: an empty buffer, as :edit of a new file.
-    file = { text = '', read_only = false, path = spec:match('[^/:]*$') }
+    file = { data = '', read_only = false, path = spec:match('[^/:]*$') }
     vim.api.nvim_echo({ { ('"%s" [New]'):format(vim.api.nvim_buf_get_name(buf)) } }, false, {})
   elseif not ok then
     notify(errmsg(file), vim.log.levels.ERROR)
@@ -1963,16 +2058,20 @@ local function read_file(buf)
   vim.api.nvim_buf_call(buf, function()
     vim.cmd('silent doautocmd <nomodeline> BufReadPre ' .. vim.fn.fnameescape(name))
   end)
-  local lines, ff, eol = split_text(file.text)
   vim.bo[buf].buftype = 'acwrite'
   vim.bo[buf].swapfile = false
   vim.bo[buf].readonly = false
   -- What was read is no change: out of the undo history.
   view.unrecorded(buf, function()
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.api.nvim_buf_call(buf, function()
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, {})
+      read_bytes(vim.base64.decode(file.data or ''), 0, true)
+      -- :0read leaves the empty line the buffer had below what it read.
+      if vim.api.nvim_buf_line_count(buf) > 1 then
+        vim.api.nvim_buf_set_lines(buf, -2, -1, false, {})
+      end
+    end)
   end)
-  vim.bo[buf].fileformat = ff
-  vim.bo[buf].eol = eol
   vim.bo[buf].modified = false
   -- A file of a backend that cannot be changed reads as read-only.
   vim.bo[buf].readonly = file.read_only
@@ -1994,12 +2093,14 @@ local function write_file(buf)
   vim.api.nvim_buf_call(buf, function()
     vim.cmd('silent doautocmd <nomodeline> BufWritePre ' .. vim.fn.fnameescape(name))
   end)
-  local nl = vim.bo[buf].fileformat == 'dos' and '\r\n' or '\n'
-  local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), nl)
-  if vim.bo[buf].eol then
-    text = text .. nl
-  end
-  local ok, err = pcall(req_wait, 'write', files[buf], text)
+  -- The bytes as :write would write them to a file (no autocommands: this
+  -- is the write that BufWriteCmd stands for).
+  local bytes = with_temp(nil, function(tmp)
+    vim.api.nvim_buf_call(buf, function()
+      vim.cmd('silent noautocmd keepalt lockmarks write! ' .. vim.fn.fnameescape(tmp))
+    end)
+  end)
+  local ok, err = pcall(req_wait, 'write', files[buf], vim.base64.encode(bytes or ''))
   if not ok then
     error('goda-filer: ' .. errmsg(err), 0)
   end
@@ -2061,17 +2162,15 @@ open_file = function(spec, opts)
     group = group, buffer = buf,
     callback = function()
       local other = written_elsewhere(buf)
-      if not other then
-        return write_file(buf)
-      end
-      -- :write name: the text to that file, as Vim writes it.
-      local nl = vim.bo[buf].fileformat == 'dos' and '\r' or ''
-      local out = {}
-      for _, l in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
-        table.insert(out, l .. nl)
-      end
-      if vim.fn.writefile(out, other, vim.bo[buf].eol and '' or 'b') ~= 0 then
-        error('goda-filer: cannot write ' .. other, 0)
+      local ok, e = pcall(function()
+        if not other then
+          return write_file(buf)
+        end
+        -- :write name: to that file, as Vim writes one.
+        vim.cmd(('silent noautocmd keepalt write%s %s'):format(vim.v.cmdbang == 1 and '!' or '', vim.fn.fnameescape(other)))
+      end)
+      if not ok then
+        write_error(errmsg(e))
       end
     end,
   })
@@ -2116,7 +2215,13 @@ function M._read(buf)
       end
     end)
   elseif r and r.dir then
-    open_dir(r.spec, { buf = buf })
+    if r.spec ~= spec and buf == vim.api.nvim_get_current_buf() then
+      -- A spec written another way (local:~/src, a / at the end): the
+      -- buffer of the spec as written once, shown again if there is one.
+      open_dir(r.spec, { replace = buf })
+    else
+      open_dir(r.spec, { buf = buf })
+    end
   else
     open_file(spec, { buf = buf })
   end
@@ -2138,9 +2243,7 @@ function M._file_read(name)
   if not ok then
     return notify(errmsg(file), vim.log.levels.ERROR)
   end
-  local lines = split_text(file.text)
-  local at = vim.fn.line("'[")
-  vim.api.nvim_buf_set_lines(0, at, at, false, lines)
+  read_bytes(vim.base64.decode(file.data or ''), vim.fn.line("'["), false)
 end
 
 -- A session restored (:mksession): a buffer of the filer that a

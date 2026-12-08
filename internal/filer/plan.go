@@ -60,8 +60,8 @@ type Op struct {
 
 // Plan is the changes that saving the buffers makes.
 type Plan struct {
-	ID     int   `json:"id"`
-	Ops    []*Op `json:"ops"`
+	ID  int   `json:"id"`
+	Ops []*Op `json:"ops"`
 	// Simple: no delete, and every op on a Cheap backend (an edit, one
 	// that can be undone). Whether it is saved without asking is the
 	// user's (g:goda_filer_confirm).

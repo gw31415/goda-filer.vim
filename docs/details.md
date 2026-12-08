@@ -43,7 +43,7 @@ README に書いていない細かい動きと、設定の仕方。UI は [fyler
 
 ### 組み込みの言語サーバー
 
-ファイラのバッファを開くと、goda-filer は自分の言語サーバー（クライアントの名前は `goda-filer`）を host のプロセスの中で立て、Neovim の LSP クライアント（`vim.lsp.start`）でそのバッファにつなぐ。設定は要らない。サーバーは最初のファイラのバッファで立ち、Unix のソケット（`$TMPDIR/goda-filer-<uid>/lsp-<pid>.sock`。Windows では `127.0.0.1` の TCP）で待つ。
+ファイラのバッファを開くと、goda-filer は自分の言語サーバー（クライアントの名前は `goda-filer`）を host のプロセスの中で立て、Neovim の LSP クライアント（`vim.lsp.start`）でそのバッファにつなぐ。設定は要らない。サーバーは最初のファイラのバッファで立ち、Unix のソケット（`$TMPDIR/goda-filer-<uid>/lsp-<pid>.sock`。Windows では `127.0.0.1` の TCP）で待つ。`goda-filer-<uid>` は自分のもので 0700 でなければ使わない（ほかの人が先に作ったものは拒む）。
 
 - 診断: 保存できない編集（`duplicate`・`exists`・`read-only`・`bad-edit` など。同じ場所のもう一方の行は `relatedInformation`）と、保存はできるが知っておくこと（`edit-warning`。Warning）。`]d`・`[d`、サイン、virtual text、float、`setloclist`、Trouble は `vim.diagnostic.config()` のとおり。保存のときにだけ分かる `exists`・`read-only` は、そのバッファが変わるまで出たまま。
 - 補完（`textDocument/completion`）: バックエンドが `backend.Guide`（[プラグイン](plugins.md)）のバッファ（`gitstatus:` など）で、項目の行に書けるラベルと、それぞれで何が起きるか（`detail`）、意味（`documentation`）。候補はラベル全体を置き換える（`textEdit`）。
@@ -88,11 +88,12 @@ spec は正規化される（`~` を展開し、`.` や末尾の `/` を取る�
 
 `opts.new` を真にすると、開いていても新しいバッファで開く（`call goda_filer#open('local:~/src', #{new: v:true})`）。
 
-ファイラのバッファにキーは割り当てない。どの動作にも `<Plug>(goda-filer-…)` の割り当てがあり、`after/ftplugin/goda_filer.vim` か `FileType goda_filer` の autocmd で `nmap <buffer>` する（README に netrw と折りたたみに倣った一揃いがある）。
+ファイラの中のキーは Vim の普通の仕組みで決める。どの動作にも `<Plug>(goda-filer-…)` の割り当てがあり、README の既定のキーは `ftplugin/goda_filer.vim` の buffer-local な `nmap` にすぎない（Vim に元から意味のあるキーだけ）。
+既定のキーを使わないなら `let g:no_goda_filer_maps = 1`（`g:no_plugin_maps` でもよい）。
+足すときや変えるときは `after/ftplugin/goda_filer.vim` か `FileType goda_filer` の autocmd で `nmap <buffer>` する。
 
 ```vim
 " ~/.config/nvim/after/ftplugin/goda_filer.vim
-nmap <buffer> <CR> <Plug>(goda-filer-open)
 nmap <buffer> g. <Plug>(goda-filer-toggle-hidden)
 nmap <buffer> <C-l> <Plug>(goda-filer-refresh)
 ```
@@ -106,7 +107,6 @@ nmap <buffer> <C-l> <Plug>(goda-filer-refresh)
 | `(goda-filer-expand-recursive)` / `(goda-filer-collapse-recursive)` / `(goda-filer-expand-all)` | 下まで全部開く / 下まで全部閉じる / 全部開く |
 | `(goda-filer-system-open)` | OS の既定のアプリで開く |
 | `(goda-filer-refresh)` | 読み直す |
-| `(goda-filer-enter)` | カーソルのディレクトリをルートにする |
 | `(goda-filer-toggle-hidden)` | 隠しファイルの表示を切り替える（隠すものはバックエンドが決める。ローカルと rclone は `.` で始まるもの） |
 
 Lua からは `require('goda_filer').run('expand_all', buf)` のように、`<Plug>` の名前の `-` を `_` にして呼ぶ。
@@ -133,7 +133,7 @@ vim.api.nvim_create_autocmd('User', {
 ## バッファの名前
 
 ディレクトリのバッファは `goda-filer://spec`（同じ spec の 2 つ目からは `goda-filer://2/spec`。spec はドメインの英字で始まるので、数字と区別できる）、ローカルのパスの無いファイル（リモートのファイル）も `goda-filer://spec`、ローカルのパスのあるファイルはそのパスの名前で開く。
-`goda-filer://` の名前はプラグインの `BufReadCmd` が読むので、`:edit`・`:split`・セッション（`:mksession`・`:restart`）でもそのまま開く。
+`goda-filer://` の名前はプラグインの `BufReadCmd` が読むので、`:edit`・`:split`・セッション（`:mksession`）でもそのまま開く。
 
 名前を変えたいときは `g:goda_filer_bufname` に、`{spec, dir, local_path, n}` を受けて名前を返す Lua の関数を入れる（`nil` を返せば既定の名前）。`goda-filer://` で始まらない名前は、プラグインの `BufReadCmd` が読まないので、自分の `BufReadCmd` から `open(spec, {buf = バッファ})`・`open_file(spec, {buf = バッファ})` で読む。
 

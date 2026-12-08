@@ -119,7 +119,7 @@ function M.decorate(buf, st)
   -- The root read empty, and nothing typed: say so on its one line.
   if #lines == 1 and lines[1] == '' and st.base and #st.base.lines == 0 then
     pcall(vim.api.nvim_buf_set_extmark, buf, ns, 0, 0, {
-      virt_text = { { M.empty_text(st.root and st.root.hidden), 'GodaFilerEmpty' } },
+      virt_text = { { M.empty_text(st.root and st.root.hidden_count), 'GodaFilerEmpty' } },
       virt_text_pos = 'eol',
     })
   end

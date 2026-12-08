@@ -174,7 +174,9 @@ func Writable(b Backend) (Writer, bool) {
 
 // ReadOnly is b as a backend that cannot be changed: Info.ReadOnly, and
 // none of its capabilities that change it (Writer, Mover, Copier, Purger,
-// Symlinker, Editor). Linker, Localizer and SelfMarker are kept.
+// Symlinker, Editor). Linker, Localizer, SelfMarker, Neighbor and the
+// descriptions of Guide are kept (with nothing to choose, as nothing can be
+// changed).
 func ReadOnly(b Backend) Backend { return readOnly{b} }
 
 type readOnly struct{ b Backend }
@@ -208,6 +210,25 @@ func (r readOnly) Marks(ctx context.Context, dir string, names []string) (map[st
 		return m.Marks(ctx, dir, names)
 	}
 	return nil, nil
+}
+func (r readOnly) Choices(context.Context, string) ([]Choice, error) { return nil, nil }
+func (r readOnly) Describe(ctx context.Context, p, text string) (string, error) {
+	if g, ok := r.b.(Guide); ok {
+		return g.Describe(ctx, p, text)
+	}
+	return "", nil
+}
+func (r readOnly) Enter(p string) (string, bool) {
+	if n, ok := r.b.(Neighbor); ok {
+		return n.Enter(p)
+	}
+	return "", false
+}
+func (r readOnly) Parent() (string, string, bool) {
+	if n, ok := r.b.(Neighbor); ok {
+		return n.Parent()
+	}
+	return "", "", false
 }
 
 // Mover moves src to dst within the backend (a file or a directory with

@@ -33,6 +33,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gw31415/goda-filer.vim/internal/userdir"
 	"github.com/rclone/rclone/cmd/mountlib"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config"
@@ -97,6 +98,9 @@ func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spe
 	// The Lua side stops reading the output once ready.
 	signal.Ignore(syscall.SIGPIPE)
 	ctx := context.Background()
+	if _, err := userdir.Make(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
 		return err
 	}

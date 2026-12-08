@@ -18,6 +18,12 @@ function! s:goda() abort
           \ && !isdirectory(stdpath('config') . '/goda-filer')
       let opts.dir = s:root . '/config'
     endif
+    if !exists('*goda#configured#new')
+      runtime autoload/goda/configured.vim
+    endif
+    if !exists('*goda#configured#new')
+      throw 'goda.vim is not installed or not on ''runtimepath'' (https://github.com/Shougo/goda.vim)'
+    endif
     let s:goda = goda#configured#new('filer', opts)
     call s:goda.register()
   endif

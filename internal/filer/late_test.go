@@ -19,7 +19,6 @@ type slowMarker struct {
 	text  string
 }
 
-
 func (m *slowMarker) Marks(ctx context.Context, _ backend.Backend, _ string, names []string) (map[string]backend.Mark, error) {
 	m.mu.Lock()
 	delay, text := m.delay, m.text

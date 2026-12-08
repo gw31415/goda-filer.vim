@@ -19,13 +19,19 @@ local function notify(msg, level)
   vim.notify('goda-filer-mount: ' .. msg, level or vim.log.levels.INFO)
 end
 
--- The same as mount.Base() of the Go side (os.TempDir(): $TMPDIR, else /tmp).
+-- The same as mount.Base() of the Go side (os.TempDir(): $TMPDIR, else
+-- /tmp). Not a directory that someone else made there (internal/userdir).
 local function base()
   local tmp = vim.env.TMPDIR
   if tmp == nil or tmp == '' then
     tmp = '/tmp'
   end
-  return vim.fs.joinpath(tmp, 'goda-filer-' .. uv.getuid(), 'mnt')
+  local dir = vim.fs.joinpath(tmp, 'goda-filer-' .. uv.getuid())
+  local st = uv.fs_lstat(dir)
+  if st and (st.type ~= 'directory' or st.uid ~= uv.getuid() or bit.band(st.mode, 63) ~= 0) then
+    error(dir .. ' is not only yours (it must be yours, with mode 0700)', 0)
+  end
+  return vim.fs.joinpath(dir, 'mnt')
 end
 
 local function state_of(root)
@@ -275,7 +281,10 @@ function M.path(target, opts, cb)
   if not rel then
     return cb(nil, ('%s is not under %s'):format(t, root))
   end
-  local state = state_of(root)
+  local sok, state = pcall(state_of, root)
+  if not sok then
+    return cb(nil, tostring(state))
+  end
   start(state, root, hold, function(err)
     if err then
       return cb(nil, err)
@@ -356,7 +365,11 @@ function M.unmount(root)
   if not ok then
     return notify(tostring(r), vim.log.levels.ERROR)
   end
-  stop(state_of(r))
+  local sok, state = pcall(state_of, r)
+  if not sok then
+    return notify(tostring(state), vim.log.levels.ERROR)
+  end
+  stop(state)
 end
 
 -- unmount_all(): unmount every mount, of every Neovim, open files or not.
