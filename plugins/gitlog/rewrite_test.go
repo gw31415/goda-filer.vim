@@ -415,3 +415,40 @@ func TestRewriteOpenLineAlone(t *testing.T) {
 	ls = append(ls, line)
 	refusedAs(t, s, v.edited(ls), "no change left")
 }
+
+// The message of a commit made anew is kept byte for byte (a subject of
+// two lines, an indented body, a trailer, no newline added); a reword
+// replaces the subject paragraph only.
+func TestRewriteMessage(t *testing.T) {
+	dir := history(t)
+	msg := "subject of\ntwo lines\n\nbody\n\n    indented\n# not a comment\n\nSigned-off-by: t <t@t>\n"
+	write(t, dir, "e.txt", "e\n")
+	run(t, dir, "add", ".")
+	run(t, dir, "commit", "-q", "--cleanup=verbatim", "-m", msg)
+	write(t, dir, "f.txt", "f\n")
+	run(t, dir, "add", ".")
+	run(t, dir, "commit", "-qm", "last")
+	raw := func(rev string) string {
+		_, m, _ := strings.Cut(run(t, dir, "cat-file", "commit", rev)+"\n", "\n\n")
+		return m
+	}
+	s := newSession()
+	v := logView(t, s, 1, dir)
+	ls := lines(v)
+	ls[0], ls[1] = ls[1], ls[0]
+	save(t, s, v.edited(ls))
+	if got := raw("HEAD"); got != msg {
+		t.Fatalf("message %q", got)
+	}
+	v = logView(t, s, 1, dir)
+	ls = lines(v)
+	i := v.at(t, "subject of two lines")
+	ls[i] = strings.TrimSuffix(ls[i], "subject of two lines") + "one line"
+	save(t, s, v.edited(ls))
+	if got, want := raw("HEAD"), "one line\n"+msg[len("subject of\ntwo lines\n"):]; got != want {
+		t.Fatalf("reworded %q, want %q", got, want)
+	}
+	if got := run(t, dir, "log", "-1", "--format=%an <%ae> %ad", "--date=raw", "HEAD"); got != run(t, dir, "log", "-1", "--format=%an <%ae> %ad", "--date=raw", "ORIG_HEAD") {
+		t.Fatalf("author %q", got)
+	}
+}

@@ -699,31 +699,71 @@ func (b *Log) partial(ctx context.Context, c *commit, base string, paths []strin
 }
 
 // commitAs makes the commit of nc: its tree, on parent ("" for none), with
-// the author and the message of nc.own (its subject as nc's label says).
+// the author and the message of nc.own, byte for byte (the raw commit, not
+// a format of git log, which adds a newline), but its subject (the first
+// paragraph, which may be of more than one line) as nc's label says.
 func (b *Log) commitAs(ctx context.Context, nc *newCommit, tree, parent string) (string, error) {
 	r := b.r
-	out, err := r.git(ctx, "show", "-s", "--no-color", "--format=%an%x00%ae%x00%ad%x00%B", "--date=raw", nc.own.hash, "--")
+	raw, err := r.git(ctx, "cat-file", "commit", nc.own.hash)
 	if err != nil {
 		return "", err
 	}
-	f := strings.SplitN(string(out), "\x00", 4)
-	if len(f) < 4 {
-		return "", fmt.Errorf("%s: cannot read the commit", nc.own.short)
-	}
-	msg := f[3]
-	if subject, _ := subjectOf(nc.own, nc.label); nc.label != nc.own.label() {
-		// The subject is the first paragraph; the body stays.
-		msg = subject + "\n"
-		if _, body, ok := strings.Cut(strings.TrimLeft(f[3], "\n"), "\n\n"); ok && strings.TrimSpace(body) != "" {
-			msg += "\n" + body
+	header, msg, _ := strings.Cut(string(raw), "\n\n")
+	var env []string
+	for _, h := range strings.Split(header, "\n") {
+		switch {
+		case strings.HasPrefix(h, "author "):
+			// "author Name <email> 1700000000 +0900"
+			a := strings.TrimPrefix(h, "author ")
+			lt, gt := strings.LastIndexByte(a, '<'), strings.LastIndexByte(a, '>')
+			if lt < 0 || gt < lt {
+				return "", fmt.Errorf("%s: cannot read the author", nc.own.short)
+			}
+			env = append(env, "GIT_AUTHOR_NAME="+strings.TrimSpace(a[:lt]), "GIT_AUTHOR_EMAIL="+a[lt+1:gt],
+				"GIT_AUTHOR_DATE="+strings.TrimSpace(a[gt+1:]))
+		case strings.HasPrefix(h, "encoding "):
+			// The message stays in its encoding, and says so.
+			env = append(env, "GIT_COMMIT_ENCODING="+strings.TrimPrefix(h, "encoding "))
 		}
 	}
-	args := []string{"commit-tree", tree, "-F", "-"}
+	if subject, _ := subjectOf(nc.own, nc.label); nc.label != nc.own.label() {
+		msg = reword(msg, subject)
+	}
+	args := []string{"-c", "i18n.commitEncoding=" + encodingOf(env), "commit-tree", tree, "-F", "-"}
 	if parent != "" {
 		args = append(args, "-p", parent)
 	}
-	env := []string{"GIT_AUTHOR_NAME=" + f[0], "GIT_AUTHOR_EMAIL=" + f[1], "GIT_AUTHOR_DATE=" + f[2]}
 	return r.gitIn(ctx, msg, env, args...)
+}
+
+// encodingOf is the encoding of the message the environment of commitAs
+// says (UTF-8 when none).
+func encodingOf(env []string) string {
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, "GIT_COMMIT_ENCODING="); ok {
+			return v
+		}
+	}
+	return "UTF-8"
+}
+
+// reword gives msg the subject: its first paragraph (the lines up to the
+// first blank one, all of which git shows joined as the subject) is
+// replaced; the body after it stays as it is.
+func reword(msg, subject string) string {
+	lines := strings.SplitAfter(msg, "\n")
+	i := 0
+	for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
+		i++ // blank lines before the subject
+	}
+	for i < len(lines) && strings.TrimSpace(lines[i]) != "" {
+		i++
+	}
+	rest := strings.Join(lines[i:], "")
+	if strings.TrimSpace(rest) == "" {
+		return subject + "\n"
+	}
+	return subject + "\n" + rest
 }
 
 // gitIn runs git with stdin and more environment, and gives its output
