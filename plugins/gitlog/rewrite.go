@@ -15,7 +15,9 @@ package gitlog
 // The rest is refused before it is saved: a line copied or added (but a
 // directory), a file at the top, a commit that would have no change left,
 // a date changed, a merge in the commits to rewrite, a commit already
-// pushed (in a remote-tracking branch), a rebase or a merge going on.
+// pushed (in a remote-tracking branch) when Domains.Pushed says so, a
+// rebase or a merge going on. By default a rewrite of pushed commits is
+// asked with a warning.
 //
 // The new commits are made in memory (git merge-tree), from the oldest
 // changed one up, before anything is asked: a conflict refuses the save and
@@ -385,7 +387,12 @@ func (b *Log) rewriteOf(ctx context.Context, a backend.Arrangement) (*rewrite, e
 		return nil, err
 	}
 	if refs := strings.Fields(string(out)); len(refs) > 0 {
-		rw.refuse(rw.lineOf(first), "%s is pushed already (in %s): pushed commits are not rewritten", first.short, refs[0])
+		switch b.d.Pushed {
+		case PushedRefuse:
+			rw.refuse(rw.lineOf(first), "%s is pushed already (in %s): pushed commits are not rewritten", first.short, refs[0])
+		case PushedWarn:
+			rw.step(rw.lineOf(first), "warning: %s is pushed already (in %s): the new history needs a force push", first.short, refs[0])
+		}
 	}
 	return rw, nil
 }

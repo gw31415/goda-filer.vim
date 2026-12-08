@@ -8,8 +8,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/filer"
+	"github.com/gw31415/goda-filer.vim/plugins"
+	"github.com/gw31415/goda-filer.vim/plugins/gitlog"
 )
+
+func sessionOf(d gitlog.Domains) *filer.Session {
+	return filer.NewSession(filer.Options{
+		Backends: map[string]backend.Opener{d.Log: d.LogOpener(), d.Tree: d.TreeOpener()},
+		Markers:  []plugins.Marker{gitlog.Marker()},
+	})
+}
 
 // history makes a repository of four commits, newest last:
 //
@@ -302,16 +312,38 @@ func TestRewriteRefused(t *testing.T) {
 	// A new commit, a copy.
 	refusedAs(t, s, v.edited(append(lines(v), "2026-12-01 new")), "cannot be made here")
 	refusedAs(t, s, v.edited(append(lines(v), v.edit.Lines[0])), "copied")
-	// Pushed: two is in origin/main.
+	// Pushed: two is in origin/main. Refused when the domains say so.
 	run(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD~2")
-	ls = lines(v)
-	i := v.at(t, "two")
+	strict := sessionOf(gitlog.Domains{Log: "gitlog", Tree: "gittree", Pushed: gitlog.PushedRefuse})
+	sv := logView(t, strict, 1, dir)
+	ls = lines(sv)
+	i := sv.at(t, "two")
 	ls[i] = strings.TrimSuffix(ls[i], "two") + "deux"
-	refusedAs(t, s, v.edited(ls), "pushed")
+	refusedAs(t, strict, sv.edited(ls), "pushed")
 	// What is above it is not.
-	ls = lines(v)
+	ls = lines(sv)
 	ls[0], ls[1] = ls[1], ls[0]
-	save(t, s, v.edited(ls))
+	save(t, strict, sv.edited(ls))
+	// By default, asked with a warning; or nothing said.
+	for _, c := range []struct {
+		p    gitlog.Pushed
+		warn bool
+	}{{gitlog.PushedWarn, true}, {gitlog.PushedAllow, false}} {
+		ws := sessionOf(gitlog.Domains{Log: "gitlog", Tree: "gittree", Pushed: c.p})
+		wv := logView(t, ws, 1, dir)
+		ls = lines(wv)
+		i = wv.at(t, "two")
+		ls[i] = strings.TrimSuffix(ls[i], "two") + "deux"
+		p, err := ws.Plan(ctx, []filer.Edit{wv.edited(ls)})
+		if err != nil {
+			t.Fatalf("pushed %v: %v", c.p, err)
+		}
+		warned := slices.ContainsFunc(notes(p), func(n string) bool { return strings.HasPrefix(n, "warning: ") && strings.Contains(n, "pushed") })
+		if warned != c.warn {
+			t.Fatalf("pushed %v: notes %q", c.p, notes(p))
+		}
+		ws.Discard(p.ID)
+	}
 	// A merge.
 	run(t, dir, "update-ref", "-d", "refs/remotes/origin/main")
 	run(t, dir, "checkout", "-qb", "side", "HEAD~1")

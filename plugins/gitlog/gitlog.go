@@ -69,7 +69,20 @@ type Domains struct {
 	// Max is how many commits the log lists: DefaultMax when 0, all of
 	// them when negative.
 	Max int
+	// Pushed is what a rewrite of commits already pushed (in a
+	// remote-tracking branch) does: PushedWarn (the default) asks with a
+	// warning, PushedRefuse refuses it, PushedAllow says nothing.
+	Pushed Pushed
 }
+
+// Pushed is what a rewrite of commits already pushed does (Domains.Pushed).
+type Pushed int
+
+const (
+	PushedWarn   Pushed = iota // asked with a warning (a force push is needed)
+	PushedRefuse               // refused before it is saved
+	PushedAllow                // nothing said
+)
 
 func (d Domains) max() int {
 	switch {

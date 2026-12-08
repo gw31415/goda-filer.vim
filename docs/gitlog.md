@@ -81,8 +81,16 @@ new.txt     A
 - 日付の書き換え、件名を空にする、fixup するコミットの件名の書き換え
 - 行の複製、新しいコミットの行、ファイルの行の書き換え・追加、パスの変わる置き方、一番上にファイルを置く
 - 変更が1つも残らないコミット（行を消して落とすか、別のコミットの下に置いて fixup にする）
-- 書き換えるコミットの中のマージ、リモートのブランチ（`refs/remotes`）にもう入っているコミット（push 済み）の書き換え
+- 書き換えるコミットの中のマージ
+- push 済みのコミット（リモートのブランチ `refs/remotes` にもう入っているもの）の書き換え。ただし `Domains.Pushed` が `gitlog.PushedRefuse` のときだけ
 - rebase・merge・cherry-pick・revert・bisect の途中
 - コンフリクト: 新しいコミットは、変えたうち一番古いものから順に、保存の前にメモリの中で作る（`git merge-tree`。Git 2.40 以降が要る）。どこかで変更が当たらなければ、そのコミットの行に、どのコミットのどのファイルかが出る
+
+push 済みのコミットの書き換えは、既定（`gitlog.PushedWarn`）では止めずに、確認の窓に `warning: … is pushed already` と force push が要ることを出す。`Domains.Pushed` で変えられる。
+
+```go
+gl := gitlog.Domains{Log: "gitlog", Tree: "gittree", Pushed: gitlog.PushedRefuse} // 診断で止める
+gl := gitlog.Domains{Log: "gitlog", Tree: "gittree", Pushed: gitlog.PushedAllow}  // 何も言わない
+```
 
 保存すると、HEAD（のブランチ）を新しいコミットに移し、`ORIG_HEAD` に元の HEAD を置く。戻すには `git reset --keep ORIG_HEAD`（reflog にも残る）。新しい HEAD のツリーが元と同じとき（並べ替え・reword・fixup・変更の移動）は、作業ツリーとインデックスに触れないので、コミットしていない変更はそのまま残る。違うとき（何かを落とした）は `git reset --keep` で作業ツリーを変え、変わるファイルに手元の変更があれば止まる。作者と作者の日付は元のコミットのまま、コミッターは今になる（`git rebase` と同じ）。署名は消える。
