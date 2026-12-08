@@ -64,6 +64,21 @@ local function seen_gone()
   return stale
 end
 
+-- Whether no buffer can be changed now (E565: a 'statusline', an
+-- <expr> map): tried on a scratch buffer of the plugin's.
+local probe
+local function text_locked()
+  if not (probe and vim.api.nvim_buf_is_valid(probe)) then
+    local ok, b = pcall(vim.api.nvim_create_buf, false, true)
+    if not ok then
+      return true
+    end
+    probe = b
+  end
+  local ok, err = pcall(vim.api.nvim_buf_set_lines, probe, 0, -1, false, {})
+  return not ok and tostring(err):find('E565', 1, true) ~= nil
+end
+
 -- The Go side stopped: read the filer buffers again now (from a request,
 -- a command or a key; not where the text cannot change). true when it had.
 local function host_gone()
@@ -74,7 +89,7 @@ M._host_gone = host_gone
 
 -- A request to the Go side. wait: with no time limit (it reads or writes a
 -- backend, which may be a slow remote); else g:goda#request_timeout.
-local restarted = 'goda-filer: the Go side stopped (goda_filer#build(), or it ended): the filer buffers were read again on a new one; do it again'
+local restarted = 'goda-filer: the Go side stopped (goda_filer#build(), or it ended): the filer buffers are read again on a new one; do it again'
 -- The requests that name a buffer or an entry of the Go side that was
 -- stopped (the others do not need what it knew).
 local of_old = { apply = true, check = true, close = true, discard = true, entries = true,
@@ -904,6 +919,16 @@ local function setup_buffer(buf)
   })
 end
 
+-- A filer buffer that cannot be read (any more) is not one: nothing in it
+-- is written anywhere, and :edit (the BufReadCmd of goda-filer://) tries
+-- again.
+local function unreadable(buf)
+  bufs[buf] = nil
+  pcall(vim.api.nvim_del_augroup_by_name, 'goda_filer_buf_' .. buf)
+  vim.bo[buf].buftype = 'nofile'
+  vim.bo[buf].modifiable = false
+end
+
 -- Open spec in buf, with no undo history. Returns the buffer or nil.
 local function load(buf, spec, reason)
   local was = bufs[buf] ~= nil
@@ -918,9 +943,7 @@ local function load(buf, spec, reason)
     -- tries again. (A buffer the user gave to open() is left as it is.)
     if vim.api.nvim_buf_is_valid(buf)
       and (was or vim.startswith(vim.api.nvim_buf_get_name(buf), 'goda-filer://')) then
-      pcall(vim.api.nvim_del_augroup_by_name, 'goda_filer_buf_' .. buf)
-      vim.bo[buf].buftype = 'nofile'
-      vim.bo[buf].modifiable = false
+      unreadable(buf)
     end
     notify(errmsg(page), vim.log.levels.ERROR)
     return nil
@@ -1694,7 +1717,11 @@ function M.entry(buf, lnum)
   if not is_filer(buf) then
     return nil
   end
+  -- After a stop the line is another entry: read again, and say so.
   if seen_gone() then
+    if not text_locked() then
+      host_gone()
+    end
     return nil, (restarted:gsub('^goda%-filer: ', ''))
   end
   if saving then
@@ -1722,7 +1749,11 @@ function M.entries(buf)
   if not is_filer(buf) then
     return {}
   end
+  -- After a stop the line is another entry: read again, and say so.
   if seen_gone() then
+    if not text_locked() then
+      host_gone()
+    end
     return {}, (restarted:gsub('^goda%-filer: ', ''))
   end
   if saving then
@@ -1999,8 +2030,13 @@ table.sort(M._action_names)
 -- with no undo history: a save cannot be undone.
 local function after_save()
   for buf in pairs(bufs) do
-    if live(buf) then
-      reload(buf, 'save')
+    if live(buf) and not reload(buf, 'save') then
+      if vim.bo[buf].modified then
+        -- The edits left stay, to save again or undo.
+        vim.bo[buf].modifiable = true
+      else
+        unreadable(buf)
+      end
     end
   end
   recolor()
@@ -2102,6 +2138,38 @@ function M._applied(id, res, err)
   finish_save(res ~= vim.NIL and res or nil, err)
 end
 
+-- The filer buffers of a directory that a save moved (it, or one it is
+-- in) show it where it is now: their spec and name follow it, as the Go
+-- side's view does, so that the old name is free for what may be made
+-- there.
+local function rename_dirs(ops)
+  for _, op in ipairs(ops or {}) do
+    if op.kind == 'move' and op.status == 'done' and op.src and op.dst then
+      for b, st in pairs(bufs) do
+        local sp = st.spec
+        local rel = sp and (sp == op.src and '' or (vim.startswith(sp, op.src .. '/') and sp:sub(#op.src + 1)))
+        if rel and vim.api.nvim_buf_is_valid(b) then
+          local old = vim.api.nvim_buf_get_name(b)
+          st.spec = op.dst .. rel
+          local local_path = st.root and st.root.local_path or nil
+          local ok, name = pcall(free_name, { spec = st.spec, dir = true, local_path = local_path }, true)
+          if ok and name ~= old then
+            vim.api.nvim_buf_call(b, function()
+              pcall(vim.cmd, 'silent keepalt file ' .. vim.fn.fnameescape(name))
+            end)
+            st.name = vim.api.nvim_buf_get_name(b)
+            for _, o in ipairs(vim.api.nvim_list_bufs()) do
+              if o ~= b and vim.api.nvim_buf_get_name(o) == old and not vim.api.nvim_buf_is_loaded(o) then
+                vim.api.nvim_buf_delete(o, { force = true })
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
 -- Rename the buffers of the local files that a save moved (ops of
 -- GodaFilerSaved), as the files are now named. An unchanged buffer reads
 -- the file again there; one with changes gets the new name only, and
@@ -2109,6 +2177,7 @@ end
 function M._rename_buffers(ops)
   M._rename_files(ops)
   M._local_to_backend(ops)
+  rename_dirs(ops)
   for _, op in ipairs(ops or {}) do
     if op.kind == 'move' and op.status == 'done' and op.src_local and op.dst_local then
       local from = vim.fs.normalize(op.src_local)
@@ -2266,7 +2335,10 @@ end
 -- Whether a save is being done in the background.
 function M.saving()
   -- A save of a Go side that stopped is over (it is ended in a moment).
-  return saving ~= nil and not seen_gone()
+  if seen_gone() and not text_locked() then
+    host_gone()
+  end
+  return saving ~= nil and not stale
 end
 
 -- Files of a backend without a local path, in buffers of their own: buf ->

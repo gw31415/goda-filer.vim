@@ -478,12 +478,14 @@ entry([{buf} [, {lnum}]])
 	entry leads to in another backend, if any (where
 	|<Plug>(goda-filer-open)| goes). nil for a line that is not an
 	entry yet (a new line), and nil and an error while a save is being
-	applied.
+	applied, and once after the Go side stopped (the buffers are read
+	again: the line may be another entry now).
 
 						*goda_filer.entries()*
 entries([{buf}])
 	The entries of every line of {buf}, as entry() gives them, in the
-	order of the lines ({} and an error while a save is applied).
+	order of the lines ({} and an error while a save is applied, and
+	once after the Go side stopped).
 
 						*goda_filer.label()*
 label([{buf} [, {lnum}]])

@@ -2105,11 +2105,15 @@ run('round 10: the first key after a stop does nothing; saving() in a statusline
   vim.v.errmsg = ''
   local ok, e = pcall(vim.api.nvim_eval_statusline, [[%{luaeval('require("goda_filer").saving()')}]], {})
   check('statusline: no error', ok and vim.v.errmsg or tostring(e), '')
-  local e1, err = filer.entry(b, i)
-  check('entry: refused', e1 == nil and err ~= nil and err:find('Go side stopped', 1, true) ~= nil, true)
   -- The key: read again, and nothing opened.
   act.open()
   check('key: still here', vim.api.nvim_get_current_buf(), b)
+  -- entry() after a stop: refused once, and read again (a gx map works the
+  -- next time).
+  vim.fn['goda#stop']('filer')
+  local e1, err = filer.entry(b, 1)
+  check('entry: refused', e1 == nil and err ~= nil and err:find('Go side stopped', 1, true) ~= nil, true)
+  check('entry: then works', filer.entry(b, 1) ~= nil, true)
   vim.wait(100, function() return false end)
   -- The help's recipe: a buffer given to open() of an unreadable spec stays.
   local mine = vim.api.nvim_create_buf(true, false)
@@ -2126,6 +2130,31 @@ run('round 10: the first key after a stop does nothing; saving() in a statusline
   check('new: no E95', ok and e ~= nil and e ~= c1, true)
   vim.cmd('enew')
   for _, x in ipairs({ b, mine, c1, ok and e or nil }) do
+    pcall(vim.api.nvim_buf_delete, x, { force = true })
+  end
+end)
+
+run('round 11: a moved directory renames its buffer; a buffer whose directory went', function()
+  local dir = tmp .. '/r11'
+  write(dir, { 'd/x', 'e/y' })
+  local top = filer.open('local:' .. dir)
+  local d = filer.open('local:' .. dir .. '/d')
+  local e = filer.open('local:' .. dir .. '/e')
+  vim.api.nvim_set_current_buf(top)
+  local i = find(top, 'd/')
+  set(top, i, (line(top, i):gsub('d/$', 'd2/')))
+  local j = find(top, 'e/')
+  vim.api.nvim_buf_set_lines(top, j - 1, j, false, {})
+  vim.g.goda_filer_confirm = false
+  save()
+  vim.g.goda_filer_confirm = true
+  check('moved: name', vim.api.nvim_buf_get_name(d), 'goda-filer://local:' .. dir .. '/d2')
+  check('moved: info', filer.info(d).spec, 'local:' .. dir .. '/d2')
+  check('moved: one buffer', filer.open('local:' .. dir .. '/d2'), d)
+  check('gone: nofile', vim.bo[e].buftype, 'nofile')
+  vim.wait(100, function() return false end)
+  vim.cmd('enew')
+  for _, x in ipairs({ top, d, e }) do
     pcall(vim.api.nvim_buf_delete, x, { force = true })
   end
 end)
