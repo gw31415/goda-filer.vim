@@ -185,10 +185,6 @@ func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spe
 	if err := config.SetCacheDir(filepath.Join(state, cacheDir)); err != nil {
 		return err
 	}
-	method, fn := mountlib.ResolveMountMethod(methodName())
-	if fn == nil {
-		return fmt.Errorf("mounting is not supported on %s", runtime.GOOS)
-	}
 	vopt := vfscommon.Opt
 	// Through the cache: an application reads and writes where it likes,
 	// and an open file is "in use" (VFS.Busy), read only or not.
@@ -201,9 +197,9 @@ func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spe
 	if err := os.Mkdir(mp, 0o700); err != nil {
 		return err
 	}
-	m := mountlib.NewMountPoint(fn, mp, f, &mopt, &vopt)
+	m := mountlib.NewMountPoint(mountFn(f), mp, f, &mopt, &vopt)
 	if _, err := m.Mount(); err != nil {
-		return fmt.Errorf("%s (%s): %w", spec, method, err)
+		return fmt.Errorf("%s: %w", spec, err)
 	}
 	ok = true
 	if err := touch(filepath.Join(state, readyFile)); err != nil {
@@ -370,13 +366,6 @@ func forceUnmount(mp string) {
 			return
 		}
 	}
-}
-
-func methodName() string {
-	if runtime.GOOS == "linux" {
-		return "mount"
-	}
-	return "nfsmount"
 }
 
 // openRoot opens spec "domain:path" as the filer does.

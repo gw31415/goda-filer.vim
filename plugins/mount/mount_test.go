@@ -27,11 +27,15 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// canMount: FUSE is there (Linux), else the test is skipped.
+// canMount: the mount can be made (FUSE on Linux, NFS on macOS), else the
+// test is skipped.
 func canMount(t *testing.T) {
 	t.Helper()
+	if runtime.GOOS == "darwin" {
+		return // NFS, with the client of the OS
+	}
 	if runtime.GOOS != "linux" {
-		t.Skip("the test mounts with FUSE (Linux)")
+		t.Skip("the test mounts with FUSE (Linux) or NFS (macOS)")
 	}
 	if _, err := exec.LookPath("fusermount3"); err != nil {
 		if _, err := exec.LookPath("fusermount"); err != nil {

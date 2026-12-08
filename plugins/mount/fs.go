@@ -9,6 +9,7 @@ import (
 	"io"
 	iofs "io/fs"
 	"path"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -38,12 +39,16 @@ type bfs struct {
 
 	mu   sync.Mutex
 	made map[string]bool // with only: the names made in base through the mount
+	ro   map[string]bool // the entries read-only (backend.Entry.ReadOnly), as last read
 
 	readers atomic.Int64 // files open for reading
 }
 
 func newFs(ctx context.Context, b backend.Backend, spec, base, only string, trashes []plugins.Trash, failed func(string, error)) *bfs {
-	f := &bfs{b: b, spec: spec, base: base, only: only, since: time.Now(), made: map[string]bool{}, trashes: trashes, failed: failed}
+	f := &bfs{b: b, spec: spec, base: base, only: only, since: time.Now(), made: map[string]bool{}, ro: map[string]bool{}, trashes: trashes, failed: failed}
+	if e, err := b.Stat(ctx, base); err == nil {
+		f.note("", e)
+	}
 	f.features = (&fs.Features{CanHaveEmptyDirectories: true}).Fill(ctx, f)
 	return f
 }
@@ -83,6 +88,45 @@ func (f *bfs) madeHere(remote string) {
 	f.mu.Unlock()
 }
 
+// note records whether the entry at remote is read-only.
+func (f *bfs) note(remote string, e backend.Entry) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if e.ReadOnly {
+		f.ro[remote] = true
+	} else {
+		delete(f.ro, remote)
+	}
+}
+
+// forget forgets remote and what is under it (moved away).
+func (f *bfs) forget(remote string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for p := range f.ro {
+		if p == remote || strings.HasPrefix(p, remote+"/") {
+			delete(f.ro, p)
+		}
+	}
+}
+
+// readOnly: the entry at remote (a path of the VFS) is read-only
+// (backend.Entry.ReadOnly): a file whose content cannot be written, a
+// directory whose entries cannot be added, removed or renamed.
+func (f *bfs) readOnly(remote string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ro[remote]
+}
+
+// parentOf is the directory of remote ("" for the root).
+func parentOf(remote string) string {
+	if i := strings.LastIndexByte(remote, '/'); i >= 0 {
+		return remote[:i]
+	}
+	return ""
+}
+
 func cutSlash(p string) (string, string, bool) {
 	for i := 0; i < len(p); i++ {
 		if p[i] == '/' {
@@ -119,6 +163,7 @@ func (f *bfs) List(ctx context.Context, dir string) (fs.DirEntries, error) {
 		if f.hidden(remote) {
 			continue
 		}
+		f.note(remote, e)
 		switch {
 		case isDir(e):
 			out = append(out, fs.NewDir(remote, f.modTime(e.ModTime)))
@@ -140,6 +185,7 @@ func (f *bfs) NewObject(ctx context.Context, remote string) (fs.Object, error) {
 		}
 		return nil, err
 	}
+	f.note(remote, e)
 	if isDir(e) {
 		return nil, fs.ErrorIsDir
 	}
@@ -171,6 +217,9 @@ func (f *bfs) Mkdir(ctx context.Context, dir string) error {
 	if err := f.Mkdir(ctx, backend.Parent(dir)); err != nil {
 		return err
 	}
+	if f.readOnly(parentOf(dir)) {
+		return fs.ErrorPermissionDenied
+	}
 	if err := f.b.Mkdir(ctx, f.path(dir)); err != nil {
 		return err
 	}
@@ -190,6 +239,9 @@ func (f *bfs) remove(ctx context.Context, p string) error {
 }
 
 func (f *bfs) Rmdir(ctx context.Context, dir string) error {
+	if f.readOnly(parentOf(dir)) {
+		return fs.ErrorPermissionDenied
+	}
 	if f.hidden(dir) {
 		return fs.ErrorDirNotFound
 	}
@@ -208,6 +260,9 @@ func (f *bfs) Rmdir(ctx context.Context, dir string) error {
 
 // Move moves the file src to remote, over the file there (a rename).
 func (f *bfs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object, error) {
+	if f.readOnly(parentOf(src.Remote())) || f.readOnly(parentOf(remote)) {
+		return nil, fs.ErrorPermissionDenied
+	}
 	so, ok := src.(*object)
 	mv, can := f.b.(backend.Mover)
 	if !ok || so.f != f || !can {
@@ -232,15 +287,20 @@ func (f *bfs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object
 		return nil, err
 	}
 	f.madeHere(remote)
+	f.forget(so.remote)
 	e, err := f.b.Stat(ctx, dst)
 	if err != nil {
 		return nil, err
 	}
+	f.note(remote, e)
 	return &object{f: f, remote: remote, e: e}, nil
 }
 
 // DirMove moves the directory srcRemote of src to dstRemote, which does not exist.
 func (f *bfs) DirMove(ctx context.Context, src fs.Fs, srcRemote, dstRemote string) error {
+	if f.readOnly(parentOf(srcRemote)) || f.readOnly(parentOf(dstRemote)) {
+		return fs.ErrorPermissionDenied
+	}
 	mv, can := f.b.(backend.Mover)
 	if sf, ok := src.(*bfs); !ok || sf != f || !can {
 		return fs.ErrorCantDirMove
@@ -255,6 +315,7 @@ func (f *bfs) DirMove(ctx context.Context, src fs.Fs, srcRemote, dstRemote strin
 		return err
 	}
 	f.madeHere(dstRemote)
+	f.forget(srcRemote)
 	return nil
 }
 
@@ -349,6 +410,9 @@ func (o *object) update(ctx context.Context, in io.Reader, src fs.ObjectInfo) er
 			// A file that cannot be written (as the filer has it).
 			return errRefused(fmt.Errorf("%s: %w", o.remote, backend.ErrReadOnly))
 		}
+	} else if o.f.readOnly(parentOf(o.remote)) {
+		// Not made in a read-only directory.
+		return errRefused(fmt.Errorf("%s: %w", o.remote, backend.ErrReadOnly))
 	}
 	e, err := o.f.b.Put(ctx, p, in, backend.PutHint{
 		Size:      src.Size(),
@@ -364,11 +428,15 @@ func (o *object) update(ctx context.Context, in io.Reader, src fs.ObjectInfo) er
 			return err
 		}
 	}
+	o.f.note(o.remote, e)
 	o.e = e
 	return nil
 }
 
 func (o *object) Remove(ctx context.Context) error {
+	if o.f.readOnly(parentOf(o.remote)) {
+		return fs.ErrorPermissionDenied
+	}
 	if o.f.hidden(o.remote) {
 		return fs.ErrorObjectNotFound
 	}

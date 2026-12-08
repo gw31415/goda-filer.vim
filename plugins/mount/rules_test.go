@@ -4,12 +4,12 @@ package mount
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/plugins/local"
@@ -57,11 +57,12 @@ func (editor) Check(context.Context, backend.Edit, bool) ([]backend.Change, []ba
 }
 func (editor) Apply(context.Context, backend.Edit) error { return nil }
 
-// roFiles: the files named "ro*" cannot be written (Entry.ReadOnly).
+// roFiles: the files and directories named "ro*" are read-only
+// (Entry.ReadOnly).
 type roFiles struct{ backend.Backend }
 
 func (b roFiles) mark(e backend.Entry) backend.Entry {
-	if strings.HasPrefix(e.Name, "ro") && e.Type == backend.File {
+	if strings.HasPrefix(e.Name, "ro") {
 		e.ReadOnly = true
 	}
 	return e
@@ -69,6 +70,9 @@ func (b roFiles) mark(e backend.Entry) backend.Entry {
 
 func (b roFiles) Stat(ctx context.Context, p string) (backend.Entry, error) {
 	e, err := b.Backend.Stat(ctx, p)
+	if err == nil && e.Name == "" {
+		e.Name = backend.Base(p)
+	}
 	return b.mark(e), err
 }
 
@@ -131,38 +135,110 @@ func TestReadOnlyBackends(t *testing.T) {
 	}
 }
 
-// A file that cannot be written (Entry.ReadOnly) is not written: the cache
-// of the mount takes the write, but it is not saved, and is noted as not
-// saved. (A rename over it is a delete and a rename, which the filer
-// allows too.)
+// A read-only file (Entry.ReadOnly) is shown without write permission,
+// and is not opened for writing nor truncated; it may be renamed and
+// removed, as in the filer.
 func TestReadOnlyFile(t *testing.T) {
 	canMount(t)
 	src := t.TempDir()
 	write(t, filepath.Join(src, "ro.txt"), "R")
+	state := filepath.Join(t.TempDir(), "s")
+	start(t, state, "rofile:"+src, "unmount")
+	mp := filepath.Join(state, mountDir)
+	fi, err := os.Stat(filepath.Join(mp, "ro.txt"))
+	if err != nil || fi.Mode().Perm()&0o222 != 0 {
+		t.Fatalf("mode: %v %v", fi, err)
+	}
+	if err := os.WriteFile(filepath.Join(mp, "ro.txt"), []byte("X"), 0o644); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("write: %v", err)
+	}
+	if f, err := os.OpenFile(filepath.Join(mp, "ro.txt"), os.O_RDWR, 0); err == nil {
+		f.Close()
+		t.Error("opened for writing")
+	}
+	if err := os.Truncate(filepath.Join(mp, "ro.txt"), 0); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("truncate: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(mp, "ro.txt")); err != nil || string(b) != "R" {
+		t.Errorf("read: %q %v", b, err)
+	}
+	if err := os.Rename(filepath.Join(mp, "ro.txt"), filepath.Join(mp, "ro2.txt")); err != nil {
+		t.Errorf("rename: %v", err)
+	}
+	stop(t, state)
+	if ns := names(t, src); !slices.Equal(ns, []string{"ro2.txt"}) {
+		t.Fatalf("left: %v", ns)
+	}
+	if b, _ := os.ReadFile(filepath.Join(src, "ro2.txt")); string(b) != "R" {
+		t.Fatalf("written: %q", b)
+	}
+}
+
+// A read-only directory is shown without write permission, and nothing is
+// made, removed or renamed in it, or moved in or out; what is in it can
+// be written (it is not read-only itself), and the directory can be
+// renamed.
+func TestReadOnlyDir(t *testing.T) {
+	canMount(t)
+	src := t.TempDir()
+	write(t, filepath.Join(src, "rodir", "x.txt"), "X")
 	write(t, filepath.Join(src, "a.txt"), "A")
 	state := filepath.Join(t.TempDir(), "s")
 	start(t, state, "rofile:"+src, "unmount")
 	mp := filepath.Join(state, mountDir)
-	_ = os.WriteFile(filepath.Join(mp, "ro.txt"), []byte("X"), 0o644)
-	// The cache writes back after 5s.
-	end := time.Now().Add(20 * time.Second)
-	var failed []byte
-	for time.Now().Before(end) {
-		if failed, _ = os.ReadFile(filepath.Join(state, failedFile)); len(failed) > 0 {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
+	ro := filepath.Join(mp, "rodir")
+	fi, err := os.Stat(ro)
+	if err != nil || fi.Mode().Perm()&0o222 != 0 {
+		t.Fatalf("mode: %v %v", fi, err)
 	}
-	if !strings.Contains(string(failed), "ro.txt: ") {
-		t.Errorf("not noted: %q", failed)
+	for what, err := range map[string]error{
+		"create":     os.WriteFile(filepath.Join(ro, "new.txt"), []byte("N"), 0o644),
+		"mkdir":      os.Mkdir(filepath.Join(ro, "d"), 0o755),
+		"remove":     os.Remove(filepath.Join(ro, "x.txt")),
+		"rename":     os.Rename(filepath.Join(ro, "x.txt"), filepath.Join(ro, "y.txt")),
+		"move out":   os.Rename(filepath.Join(ro, "x.txt"), filepath.Join(mp, "x.txt")),
+		"move in":    os.Rename(filepath.Join(mp, "a.txt"), filepath.Join(ro, "a.txt")),
+		"symlink in": os.Symlink("x.txt", filepath.Join(ro, "l")),
+	} {
+		if !errors.Is(err, os.ErrPermission) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(ro, "x.txt"), []byte("X2"), 0o644); err != nil {
+		t.Errorf("write in it: %v", err)
+	}
+	if err := os.Rename(ro, filepath.Join(mp, "rodir2")); err != nil {
+		t.Errorf("rename it: %v", err)
 	}
 	stop(t, state)
-	if b, _ := os.ReadFile(filepath.Join(src, "ro.txt")); string(b) != "R" {
-		t.Fatalf("written: %q", b)
+	if got := walk(t, src); !slices.Equal(got, []string{"a.txt", "rodir2/", "rodir2/x.txt"}) {
+		t.Fatalf("left: %v", got)
 	}
-	if b, _ := os.ReadFile(filepath.Join(src, "a.txt")); string(b) != "A" {
-		t.Fatalf("a.txt: %q", b)
+	if b, _ := os.ReadFile(filepath.Join(src, "rodir2", "x.txt")); string(b) != "X2" {
+		t.Fatalf("x.txt: %q", b)
 	}
+}
+
+// walk is every path under dir ("a/", "a/b.txt"), sorted.
+func walk(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || p == dir {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		if d.IsDir() {
+			rel += "/"
+		}
+		out = append(out, rel)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // A delete goes to the trash that takes it, as in the filer.
