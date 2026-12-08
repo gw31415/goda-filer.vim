@@ -871,6 +871,7 @@ var (
 	_ backend.Labeler          = (*Log)(nil)
 	_ backend.Arranger         = (*Log)(nil)
 	_ backend.ArrangeDiagnoser = (*Log)(nil)
+	_ backend.LongLabeler      = (*Log)(nil)
 	_ backend.LabelGuide       = (*Log)(nil)
 	_ backend.Ordered          = (*Log)(nil)
 	_ backend.Folded           = (*Log)(nil)

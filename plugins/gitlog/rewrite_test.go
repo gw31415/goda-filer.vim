@@ -452,3 +452,52 @@ func TestRewriteMessage(t *testing.T) {
 		t.Fatalf("author %q", got)
 	}
 }
+
+// The whole message, edited in a buffer of its own, is saved with the line
+// that shows it; not once the line says something else.
+func TestRewriteWholeMessage(t *testing.T) {
+	dir := history(t)
+	s := newSession()
+	v := logView(t, s, 1, dir)
+	i := v.at(t, "two")
+	id := v.lines[i].ID
+	ll, err := s.LongLabel(ctx, id)
+	if err != nil || ll.Text != "two\n\nthe body of two\n" || ll.Filetype != "gitcommit" || ll.Line != v.lines[i].Label {
+		t.Fatalf("long label %+v %v", ll, err)
+	}
+	msg := "deux,\nen deux lignes\n\nun corps\nde deux lignes\n\nCo-authored-by: x <x@x>\n"
+	line, err := s.LineLabel(id, msg)
+	if err != nil || !strings.HasSuffix(line, " deux, en deux lignes") {
+		t.Fatalf("line label %q %v", line, err)
+	}
+	if _, err := s.LineLabel(id, "\n\n"); err == nil {
+		t.Fatal("a message with no subject")
+	}
+	// The line edited since: the whole message is not used.
+	ls := lines(v)
+	ls[i] = strings.TrimSuffix(ls[i], v.lines[i].Label) + strings.Replace(line, "deux,", "trois,", 1)
+	e := v.edited(ls)
+	e.Long = []filer.LongEdit{{ID: id, Text: msg}}
+	save(t, s, e)
+	if got := run(t, dir, "log", "-1", "--format=%B", "HEAD~2"); got != "trois, en deux lignes\n\nthe body of two" {
+		t.Fatalf("message %q", got)
+	}
+	// The line that shows it.
+	v = logView(t, s, 1, dir)
+	i = v.at(t, "trois, en deux lignes")
+	id = v.lines[i].ID
+	line, _ = s.LineLabel(id, msg)
+	ls = lines(v)
+	ls[i] = strings.TrimSuffix(ls[i], v.lines[i].Label) + line
+	e = v.edited(ls)
+	e.Long = []filer.LongEdit{{ID: id, Text: msg}}
+	p := save(t, s, e)
+	if !slices.ContainsFunc(notes(p), func(n string) bool { return strings.HasSuffix(n, "(the whole message)") }) {
+		t.Fatalf("notes %q", notes(p))
+	}
+	_, raw, _ := strings.Cut(run(t, dir, "cat-file", "commit", "HEAD~2")+"\n", "\n\n")
+	if raw != msg {
+		t.Fatalf("message %q", raw)
+	}
+	eq(t, subjects(t, dir), []string{"four", "three", "deux, en deux lignes", "one"})
+}

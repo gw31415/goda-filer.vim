@@ -47,11 +47,14 @@ import (
 // message and the author of (own), and the changes it takes, by the commit
 // they are of.
 type newCommit struct {
-	own    *commit
-	line   int
-	label  string
-	fixups []*commit
-	items  map[*commit][]string // origin -> paths of its changes (sorted)
+	own   *commit
+	line  int
+	label string
+	// message: the whole message, when it was edited in a buffer of its
+	// own and is not the one read ("" otherwise).
+	message string
+	fixups  []*commit
+	items   map[*commit][]string // origin -> paths of its changes (sorted)
 }
 
 // rewrite is what an arrangement of the log does.
@@ -133,6 +136,14 @@ func (b *Log) analyze(ctx context.Context, h *history, a backend.Arrangement) *r
 				rw.refuse(i, "the subject is empty")
 			}
 			nc := &newCommit{own: c, line: i, label: l.Label, items: map[*commit][]string{}}
+			if l.Long != "" {
+				raw, err := b.r.message(ctx, c)
+				if err != nil {
+					rw.refuse(i, "%v", err)
+				} else if trimEnd(l.Long) != trimEnd(raw) {
+					nc.message = trimEnd(l.Long) + "\n"
+				}
+			}
 			fate[c] = nc
 			order = append(order, nc)
 		case isCommit(l.Path):
@@ -149,7 +160,7 @@ func (b *Log) analyze(ctx context.Context, h *history, a backend.Arrangement) *r
 		if c == nil || into == nil {
 			continue
 		}
-		if l.Label != c.label() {
+		if l.Label != c.label() || l.Long != "" {
 			rw.refuse(i, "the message of a commit fixed up is dropped: do not edit it")
 			continue
 		}
@@ -289,7 +300,7 @@ func (b *Log) analyze(ctx context.Context, h *history, a backend.Arrangement) *r
 		}
 	}
 	unchanged := func(nc *newCommit) bool {
-		return len(nc.fixups) == 0 && len(nc.items) == 1 && whole[nc.own] && nc.items[nc.own] == nil && nc.label == nc.own.label()
+		return len(nc.fixups) == 0 && len(nc.items) == 1 && whole[nc.own] && nc.items[nc.own] == nil && nc.label == nc.own.label() && nc.message == ""
 	}
 	for rw.from < len(rw.old) && rw.from < len(rw.news) && rw.news[rw.from].own == rw.old[rw.from] && unchanged(rw.news[rw.from]) {
 		rw.from++
@@ -302,7 +313,9 @@ func (b *Log) analyze(ctx context.Context, h *history, a backend.Arrangement) *r
 		if len(nc.items) == 0 {
 			rw.refuse(nc.line, "%s would have no change left: delete its line to drop it, or put it under another commit (fixup)", nc.own.short)
 		}
-		if s, _ := subjectOf(nc.own, nc.label); nc.label != nc.own.label() {
+		if s, _ := subjectOf(nc.own, nc.label); nc.message != "" {
+			rw.step(nc.line, "reword %s: %s → %s (the whole message)", nc.own.short, nc.own.subject, s)
+		} else if nc.label != nc.own.label() {
 			rw.step(nc.line, "reword %s: %s → %s", nc.own.short, nc.own.subject, s)
 		}
 		for _, f := range nc.fixups {
@@ -605,7 +618,7 @@ func (b *Log) build(ctx context.Context, rw *rewrite) (string, error) {
 	for _, nc := range rw.news[rw.from:] {
 		// Reused as it is: the same changes on the same parent.
 		if len(nc.fixups) == 0 && len(nc.items) == 1 && nc.items[nc.own] == nil && nc.label == nc.own.label() &&
-			nc.own.parent == cur {
+			nc.message == "" && nc.own.parent == cur {
 			if _, ok := nc.items[nc.own]; ok {
 				cur = nc.own.hash
 				continue
@@ -726,7 +739,9 @@ func (b *Log) commitAs(ctx context.Context, nc *newCommit, tree, parent string) 
 			env = append(env, "GIT_COMMIT_ENCODING="+strings.TrimPrefix(h, "encoding "))
 		}
 	}
-	if subject, _ := subjectOf(nc.own, nc.label); nc.label != nc.own.label() {
+	if nc.message != "" {
+		msg = nc.message
+	} else if subject, _ := subjectOf(nc.own, nc.label); nc.label != nc.own.label() {
 		msg = reword(msg, subject)
 	}
 	args := []string{"-c", "i18n.commitEncoding=" + encodingOf(env), "commit-tree", tree, "-F", "-"}
@@ -734,6 +749,70 @@ func (b *Log) commitAs(ctx context.Context, nc *newCommit, tree, parent string) 
 		args = append(args, "-p", parent)
 	}
 	return r.gitIn(ctx, msg, env, args...)
+}
+
+// message is the whole message of c, as it is in the commit.
+func (r *repo) message(ctx context.Context, c *commit) (string, error) {
+	raw, err := r.git(ctx, "cat-file", "commit", c.hash)
+	if err != nil {
+		return "", err
+	}
+	_, msg, _ := strings.Cut(string(raw), "\n\n")
+	return msg, nil
+}
+
+func trimEnd(s string) string { return strings.TrimRight(s, " \t\n") }
+
+// subjectOfMessage is the subject of a message as git shows it: its first
+// paragraph, the lines joined with spaces.
+func subjectOfMessage(msg string) string {
+	var parts []string
+	for _, l := range strings.Split(msg, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			if len(parts) > 0 {
+				break
+			}
+			continue
+		}
+		parts = append(parts, l)
+	}
+	return strings.Join(parts, " ")
+}
+
+// LongLabel: the whole message of a commit, to edit in a buffer
+// (backend.LongLabeler); the files have none.
+func (b *Log) LongLabel(ctx context.Context, p string) (string, string, bool, error) {
+	if p == "" || strings.Contains(p, "/") {
+		return "", "", false, nil
+	}
+	h, err := b.r.history(ctx, b.d.max())
+	if err != nil {
+		return "", "", false, err
+	}
+	c := h.byName[p]
+	if c == nil {
+		return "", "", false, fmt.Errorf("%s is not in the log any more: reload it", p)
+	}
+	msg, err := b.r.message(ctx, c)
+	return msg, "gitcommit", err == nil, err
+}
+
+// LineLabel: the date of the commit and the subject of the message.
+func (b *Log) LineLabel(p, text string) (string, error) {
+	h, err := b.r.history(context.Background(), b.d.max())
+	if err != nil {
+		return "", err
+	}
+	c := h.byName[p]
+	if c == nil {
+		return "", fmt.Errorf("%s is not a commit of the log", p)
+	}
+	subject := subjectOfMessage(text)
+	if subject == "" {
+		return "", fmt.Errorf("the message has no subject")
+	}
+	return c.date.Format("2006-01-02") + " " + subject, nil
 }
 
 // encodingOf is the encoding of the message the environment of commitAs

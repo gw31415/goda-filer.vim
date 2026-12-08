@@ -746,6 +746,60 @@ func (s *Session) Entry(id int) (EntryInfo, error) {
 	return info, nil
 }
 
+// LongLabel is the whole label of the entry id, as read, to edit in a
+// buffer of its own (backend.LongLabeler).
+type LongLabel struct {
+	Text     string `json:"text"`
+	Filetype string `json:"filetype"`
+	// Line is its label on the line.
+	Line string `json:"line"`
+}
+
+// LongLabel reads the whole label of the entry id.
+func (s *Session) LongLabel(ctx context.Context, id int) (LongLabel, error) {
+	s.mu.Lock()
+	n, ok := s.nodes[id]
+	var ll backend.LongLabeler
+	if ok {
+		ll, _ = s.backends[n.Key].(backend.LongLabeler)
+	}
+	s.mu.Unlock()
+	if !ok {
+		return LongLabel{}, fmt.Errorf("unknown entry %d", id)
+	}
+	if ll == nil {
+		return LongLabel{}, fmt.Errorf("%s has no label to edit in a buffer", s.display(n.Key, n.Path))
+	}
+	text, ft, ok, err := ll.LongLabel(ctx, n.Path)
+	if err != nil {
+		return LongLabel{}, err
+	}
+	if !ok {
+		return LongLabel{}, fmt.Errorf("%s has no label to edit in a buffer", s.display(n.Key, n.Path))
+	}
+	line, err := ll.LineLabel(n.Path, text)
+	if err != nil {
+		return LongLabel{}, err
+	}
+	return LongLabel{Text: text, Filetype: ft, Line: line}, nil
+}
+
+// LineLabel is the label of the line of the entry id whose whole label is
+// text (backend.LongLabeler).
+func (s *Session) LineLabel(id int, text string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.nodes[id]
+	if !ok {
+		return "", fmt.Errorf("unknown entry %d", id)
+	}
+	ll, ok := s.backends[n.Key].(backend.LongLabeler)
+	if !ok {
+		return "", fmt.Errorf("%s has no label to edit in a buffer", s.display(n.Key, n.Path))
+	}
+	return ll.LineLabel(n.Path, text)
+}
+
 // RootInfo describes the root of buf: its spec and that of its parent.
 func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	s.mu.Lock()

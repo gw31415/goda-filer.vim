@@ -238,6 +238,24 @@ type Placed struct {
 	Parent int
 	Label  string
 	Dir    bool
+	// Long is the whole label of the line, when it was edited in a buffer
+	// of its own (a LongLabeler) and the line still shows it (Label is
+	// its LineLabel); "" otherwise.
+	Long string
+}
+
+// LongLabeler is an Arranger some of whose labels are longer than a line
+// (the whole message of a commit): the line shows a label made of it
+// (LineLabel: the date and the subject), and the whole is edited in a
+// buffer of its own, then saved with the other lines (Placed.Long).
+type LongLabeler interface {
+	Arranger
+	// LongLabel is the whole label of p as read, and the filetype to edit
+	// it in ("" for none); ok is false when p has none.
+	LongLabel(ctx context.Context, p string) (text, filetype string, ok bool, err error)
+	// LineLabel is the label of the line of p whose whole label is text;
+	// an error refuses text.
+	LineLabel(p, text string) (string, error)
 }
 
 // Step is a change an Arrangement makes, in a few words.

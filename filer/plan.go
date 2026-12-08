@@ -21,6 +21,15 @@ type Edit struct {
 	Name    string   `json:"name"` // the buffer's name, for the Reporters
 	Lines   []string `json:"lines"`
 	Visible []int    `json:"visible"`
+	// Long are the whole labels edited in buffers of their own (of a
+	// backend.LongLabeler), by entry.
+	Long []LongEdit `json:"long,omitempty"`
+}
+
+// LongEdit is the whole label of an entry, edited in a buffer of its own.
+type LongEdit struct {
+	ID   int    `json:"id"`
+	Text string `json:"text"`
 }
 
 // Op is one change of a plan, for the user to confirm.
@@ -98,6 +107,7 @@ type arrangedView struct {
 	view  *View
 	lines []*pline
 	gone  []*Node
+	long  map[int]string // the whole labels edited, by entry
 }
 
 // analyze reads the edits against s.nodes. It goes on past a problem, so
@@ -129,7 +139,10 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 			continue
 		}
 		if v.Arranged {
-			av := &arrangedView{view: v, lines: s.parseArranged(v, e.Lines, &ps)}
+			av := &arrangedView{view: v, lines: s.parseArranged(v, e.Lines, &ps), long: map[int]string{}}
+			for _, l := range e.Long {
+				av.long[l.ID] = l.Text
+			}
 			for _, o := range a.arranged {
 				if o.view.Key == v.Key {
 					ps.atBuf(e.Buf, "views-differ", v.Spec+" is changed in two buffers: save one of them")
@@ -438,6 +451,15 @@ func (s *Session) arrangement(av *arrangedView) backend.Arrangement {
 		pc := backend.Placed{At: pl.final, Parent: -1, Label: pl.label, Dir: pl.dir}
 		if pl.id != 0 {
 			pc.Path = s.nodes[pl.id].Path
+			// The whole label, while the line shows it (not when it was
+			// edited or undone since).
+			if text, ok := av.long[pl.id]; ok {
+				if ll, ok := s.backends[av.view.Key].(backend.LongLabeler); ok {
+					if line, err := ll.LineLabel(pc.Path, text); err == nil && line == pl.label {
+						pc.Long = text
+					}
+				}
+			}
 		}
 		if pl.parent != nil {
 			pc.Parent = index[pl.parent]

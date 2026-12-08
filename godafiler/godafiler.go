@@ -211,6 +211,24 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			p.s.Discard(id)
 			return nil, nil
 		},
+		// long_label(id) -> {text, filetype, line}: the whole label of an
+		// entry, to edit in a buffer; line_label(id, text) -> the label
+		// of its line for that whole (backend.LongLabeler).
+		"long_label": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var id int
+			if err := sdk.DecodeArgs(params, &id); err != nil {
+				return nil, err
+			}
+			return p.s.LongLabel(ctx, id)
+		},
+		"line_label": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var id int
+			var text string
+			if err := sdk.DecodeArgs(params, &id, &text); err != nil {
+				return nil, err
+			}
+			return p.s.LineLabel(id, text)
+		},
 		// read(spec) -> {text, read_only}; write(spec, text): a file of a
 		// backend with no local path, in a buffer.
 		"read": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
