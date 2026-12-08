@@ -154,16 +154,20 @@ func TestMountFile(t *testing.T) {
 	if _, err := os.ReadFile(filepath.Join(mp, "secret.txt")); err == nil {
 		t.Fatal("a hidden file is read")
 	}
-	if err := os.WriteFile(filepath.Join(mp, "secret.txt"), []byte("X"), 0o644); err == nil {
-		stop(t, state)
-		if b, _ := os.ReadFile(filepath.Join(src, "secret.txt")); string(b) != "S" {
-			t.Fatalf("a hidden file is written over: %q", b)
-		}
-	}
 	// A file made beside it is seen.
 	write(t, filepath.Join(mp, "new.txt"), "N")
 	if ns := names(t, mp); !slices.Equal(ns, []string{"a.txt", "new.txt"}) {
 		t.Fatalf("seen: %v", ns)
+	}
+	// A hidden file is not written over (the write may be taken by the
+	// cache, but not saved).
+	_ = os.WriteFile(filepath.Join(mp, "secret.txt"), []byte("X"), 0o644)
+	stop(t, state)
+	if b, _ := os.ReadFile(filepath.Join(src, "secret.txt")); string(b) != "S" {
+		t.Fatalf("a hidden file is written over: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(src, "new.txt")); string(b) != "N" {
+		t.Fatalf("not saved: %q", b)
 	}
 }
 
