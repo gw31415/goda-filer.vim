@@ -252,7 +252,7 @@ run('the names of the buffers: goda-filer://{spec}, and g:goda_filer_bufname', f
   check('shown', shown(b), { 'd/', 'a.txt' })
   check('again: the same buffer', filer.open('local:' .. dir), b)
   local b2 = filer.open('local:' .. dir, { new = true })
-  check('new: another', vim.api.nvim_buf_get_name(b2), 'goda-filer://local:' .. dir .. ' (2)')
+  check('new: another', vim.api.nvim_buf_get_name(b2), 'goda-filer://2/local:' .. dir)
   vim.api.nvim_buf_delete(b2, { force = true })
   -- open into a buffer of one's own (a BufReadCmd of the user's).
   local own = vim.api.nvim_create_buf(true, false)
@@ -552,7 +552,8 @@ run('the maps are Vim maps', function()
   local dir = tmp .. '/k1'
   write(dir, { 'd/x', 'f' })
   local buf = filer.open('local:' .. dir)
-  check('default', vim.fn.maparg('za', 'n'), '<Plug>(goda-filer-toggle)')
+  check('no default map', vim.fn.maparg('za', 'n'), '')
+  vim.cmd('nmap <buffer> za <Plug>(goda-filer-toggle)')
   vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
   vim.cmd('normal za')
   check('za opens', shown(buf), { 'd/', '  x', 'f' })
@@ -591,14 +592,14 @@ run('plugins on the runtimepath give the icons', function()
     'return { order = -1, icon = function(e) if e.name == "f" then return "F" end end }',
   }, rt .. '/lua/goda_filer/plugins/b.lua')
   vim.opt.rtp:append(rt)
-  vim.cmd('normal ' .. find(buf, 'd/') .. 'Gza')
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 }) act.toggle()
   check('plugins', icons(buf), { 'O |Directory', 'A |Directory', 'F |GodaFilerIcon' })
   -- entry(): the entry of a line, for a plugin.
   local e = filer.entry(buf, find(buf, 'f'))
   check('entry', e and e.local_path, dir .. '/f')
   check('not an entry', filer.entry(buf, 1000), nil)
   vim.opt.rtp:remove(rt)
-  vim.cmd('normal ' .. find(buf, 'd/') .. 'Gza')
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 }) act.toggle()
   check('gone with the runtimepath', icons(buf), { '▸ |GodaFilerDirIcon', '  |GodaFilerIcon' })
 end)
 
@@ -1438,6 +1439,101 @@ run('mount: the local path of a spec, through a mount', function()
     'GodaFilerMount ' .. root, 'GodaFilerMount ' .. root, 'GodaFilerMount ' .. root .. '/a.txt',
     'GodaFilerUnmount ' .. root, 'GodaFilerUnmount ' .. root .. '/a.txt',
   })
+end)
+
+run(':wall with two modified filer buffers saves once', function()
+  local d1, d2 = tmp .. '/wall1', tmp .. '/wall2'
+  write(d1, { 'a.txt' })
+  write(d2, { 'b.txt' })
+  local b1 = filer.open('local:' .. d1)
+  local b2 = filer.open('local:' .. d2)
+  -- Move a.txt from the first to the second.
+  local a = line(b1, find(b1, 'a.txt'))
+  vim.api.nvim_buf_set_lines(b1, find(b1, 'a.txt') - 1, find(b1, 'a.txt'), false, {})
+  vim.api.nvim_buf_set_lines(b2, -1, -1, false, { a })
+  local n = 0
+  local was = confirm.ask
+  confirm.ask = function(plan, cb) n = n + 1 asked = plan cb(true) end
+  save('wall')
+  confirm.ask = was
+  check('no error', save_err, nil)
+  check('asked once', n, 1)
+  check('moved', { ls(d1), ls(d2) }, { {}, { 'a.txt', 'b.txt' } })
+  vim.g.goda_filer_confirm = false
+  local c = line(b2, find(b2, 'b.txt'))
+  vim.api.nvim_buf_set_lines(b2, find(b2, 'b.txt') - 1, find(b2, 'b.txt'), false, {})
+  vim.api.nvim_buf_set_lines(b1, -1, -1, false, { c })
+  save('wall')
+  vim.g.goda_filer_confirm = true
+  check('no error without asking', save_err, nil)
+  check('moved back', { ls(d1), ls(d2) }, { { 'b.txt' }, { 'a.txt' } })
+  vim.api.nvim_buf_delete(b1, { force = true })
+  vim.api.nvim_buf_delete(b2, { force = true })
+end)
+
+run('a directory named like a second buffer reads as itself', function()
+  local dir = tmp .. '/dup'
+  write(dir, { 'a/x', 'a (2)/y' })
+  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer://local:' .. dir .. '/a (2)'))
+  check('spec', filer.info().spec, 'local:' .. dir .. '/a (2)')
+  check('shown', shown(0), { 'y' })
+  local b = vim.api.nvim_get_current_buf()
+  local b2 = filer.open('local:' .. dir .. '/a', { new = true })
+  local b3 = filer.open('local:' .. dir .. '/a', { new = true })
+  vim.cmd('enew')
+  vim.api.nvim_buf_delete(b3, { force = true })
+  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer://2/local:' .. dir .. '/a'))
+  check('numbered name reads its spec', filer.info().spec, 'local:' .. dir .. '/a')
+  vim.cmd('enew')
+  for _, x in ipairs({ b, b2 }) do pcall(vim.api.nvim_buf_delete, x, { force = true }) end
+end)
+
+run('the setlocal of a FileType autocmd is of the window open() shows it in', function()
+  local dir = tmp .. '/ftwin'
+  write(dir, { 'a' })
+  vim.wo.number = true
+  local id = vim.api.nvim_create_autocmd('FileType', {
+    pattern = 'goda_filer', callback = function() vim.opt_local.number = false end,
+  })
+  local b = filer.open('local:' .. dir)
+  vim.api.nvim_del_autocmd(id)
+  check('number off in the window', vim.wo.number, false)
+  vim.cmd('enew')
+  vim.wo.number = false
+  vim.api.nvim_buf_delete(b, { force = true })
+end)
+
+run('the goda-filer:// names with :edit, :read and :saveas', function()
+  local dir = tmp .. '/scheme'
+  write(dir, { 'a.txt' })
+  -- A file with a local path is opened by that path.
+  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer://local:' .. dir .. '/a.txt'))
+  vim.wait(500, function() return vim.api.nvim_buf_get_name(0) == dir .. '/a.txt' end)
+  check('local file by its path', vim.api.nvim_buf_get_name(0), dir .. '/a.txt')
+  check('no scheme buffer left', vim.fn.bufexists('goda-filer://local:' .. dir .. '/a.txt'), 0)
+  -- A new file of a remote: empty, and :write makes it.
+  req('write', 'rclone::memory:sch/keep.txt', 'k\n')
+  vim.cmd('edit goda-filer://rclone::memory:sch/new.txt')
+  check('new: empty', vim.api.nvim_buf_get_lines(0, 0, -1, false), { '' })
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'made' })
+  vim.cmd('write')
+  check('new: written', vim.fn['goda_filer#internal#goda#request']('read', { 'rclone::memory:sch/new.txt' }, true).text, 'made\n')
+  -- :read puts its text below the cursor line.
+  vim.cmd('enew')
+  vim.cmd('read goda-filer://rclone::memory:sch/keep.txt')
+  check(':read', vim.api.nvim_buf_get_lines(0, 0, -1, false), { '', 'k' })
+  vim.cmd('enew!')
+  -- open() returns the error; goda_filer#open() tells it.
+  local b, err = filer.open('nope:/x')
+  check('open: nil and error', { b, type(err) }, { nil, 'string' })
+  check('error without the call chain', err:find('Error invoking') == nil and err:find('nvim_exec2') == nil, true)
+  -- :saveas of a filer buffer is refused.
+  local fb = filer.open('local:' .. dir)
+  local ok, e = pcall(vim.cmd, 'saveas ' .. tmp .. '/elsewhere')
+  check(':saveas refused', ok, false)
+  check(':saveas message', tostring(e):find('renamed') ~= nil, true)
+  vim.cmd('enew')
+  vim.api.nvim_buf_delete(fb, { force = true })
 end)
 
 if #failures > 0 then

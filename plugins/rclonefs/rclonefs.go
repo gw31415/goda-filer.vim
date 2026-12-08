@@ -122,6 +122,7 @@ func objEntry(o fs.Object) backend.Entry {
 		Type:    backend.File,
 		Size:    o.Size(),
 		ModTime: o.ModTime(context.Background()),
+		Hidden:  strings.HasPrefix(backend.Base(o.Remote()), "."),
 	}
 }
 
@@ -162,8 +163,9 @@ func (r *Remote) List(ctx context.Context, dir string) ([]backend.Entry, error) 
 		case fs.Object:
 			out = append(out, objEntry(x))
 		case fs.Directory:
-			out = append(out, backend.Entry{Name: backend.Base(x.Remote()), Type: backend.Dir,
-				Size: -1, ModTime: x.ModTime(ctx)})
+			name := backend.Base(x.Remote())
+			out = append(out, backend.Entry{Name: name, Type: backend.Dir,
+				Size: -1, ModTime: x.ModTime(ctx), Hidden: strings.HasPrefix(name, ".")})
 		}
 	}
 	return out, nil

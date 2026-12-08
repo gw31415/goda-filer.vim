@@ -1,11 +1,10 @@
 // The configuration module of goda-filer.vim: the Go plugins that the
-// binary of the filer is built with. To change it, copy the example of
-// :help goda-filer-config to g:goda_filer#config_dir ("goda-filer" in
-// stdpath('config')) and edit it; goda_filer#build() builds it (the first
-// start builds it too).
+// binary of the filer is built with. To change it, copy this directory to
+// g:goda_filer#config_dir ("goda-filer" in stdpath('config')) as :help
+// goda-filer-config says, and edit it; goda_filer#build() builds it.
 //
 // This one, which the plugin builds when you have none, has every plugin
-// of goda-filer.vim, so that it works with no Go of your own: local files
+// of goda-filer.vim: local files
 // (with the trash and the Git status), the rclone remotes of the backends
 // imported below, the Git changes and history, and the mounts.
 package main

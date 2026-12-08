@@ -304,6 +304,7 @@ func (s *Session) domains() string {
 type Resolved struct {
 	Spec      string `json:"spec"`
 	Dir       bool   `json:"dir"`
+	Exists    bool   `json:"exists"`
 	LocalPath string `json:"local_path,omitempty"`
 }
 
@@ -318,6 +319,7 @@ func (s *Session) Resolve(ctx context.Context, spec string) (Resolved, error) {
 	out := Resolved{Spec: Display(r.Key, r.Dir)}
 	if e, err := r.B.Stat(ctx, r.Dir); err == nil {
 		out.Dir = e.Type == backend.Dir || e.LinkDir
+		out.Exists = true
 	} else if !isNotExist(err) {
 		return Resolved{}, fmt.Errorf("%s: %w", spec, err)
 	}
@@ -605,7 +607,7 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	hidden := 0
 	defer func() { v.hiddenIn[dir.ID] = hidden }()
 	for _, e := range es {
-		if !v.ShowHidden && strings.HasPrefix(e.Name, ".") {
+		if !v.ShowHidden && e.Hidden {
 			hidden++
 			continue
 		}
@@ -875,7 +877,10 @@ func (s *Session) Write(ctx context.Context, spec, text string) error {
 	if fileReadOnly(ctx, r) {
 		return fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
 	}
-	w, _ := backend.Writable(r.B)
+	w, ok := backend.Writable(r.B)
+	if !ok {
+		return fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
+	}
 	_, err = w.Put(ctx, r.Dir, strings.NewReader(text), backend.PutHint{Size: int64(len(text)), Overwrite: true})
 	return err
 }

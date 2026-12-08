@@ -16,8 +16,8 @@ import (
 	"github.com/Shougo/goda.vim/sdk"
 
 	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/filer"
-	"github.com/gw31415/goda-filer.vim/lsp"
+	"github.com/gw31415/goda-filer.vim/internal/filer"
+	"github.com/gw31415/goda-filer.vim/internal/lsp"
 	"github.com/gw31415/goda-filer.vim/plugins"
 )
 

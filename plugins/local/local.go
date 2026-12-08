@@ -58,7 +58,7 @@ func (*FS) Info() backend.Info {
 }
 
 func entry(name string, fi fs.FileInfo, full string) backend.Entry {
-	e := backend.Entry{Name: name, Size: fi.Size(), ModTime: fi.ModTime(), Mode: fi.Mode()}
+	e := backend.Entry{Name: name, Size: fi.Size(), ModTime: fi.ModTime(), Mode: fi.Mode(), Hidden: strings.HasPrefix(name, ".")}
 	switch m := fi.Mode(); {
 	case m&fs.ModeSymlink != 0:
 		e.Type = backend.Symlink

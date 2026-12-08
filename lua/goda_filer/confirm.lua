@@ -153,7 +153,9 @@ function M.ask(plan, cb)
       return
     end
     done = true
-    current = nil
+    if current == finish then
+      current = nil
+    end
     if vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_win_close(win, true)
     end

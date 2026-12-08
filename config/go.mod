@@ -132,6 +132,7 @@ require (
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
-// The plugin is not released: build it from its directory. A copy of this
-// configuration elsewhere points this at the plugin's directory.
+// This configuration is built from the plugin's own directory. A copy of
+// it elsewhere removes this line and gets the module (:help
+// goda-filer-config).
 replace github.com/gw31415/goda-filer.vim => ../

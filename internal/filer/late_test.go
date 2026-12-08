@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/filer"
+	"github.com/gw31415/goda-filer.vim/internal/filer"
 	"github.com/gw31415/goda-filer.vim/plugins"
 	"github.com/gw31415/goda-filer.vim/plugins/local"
 )

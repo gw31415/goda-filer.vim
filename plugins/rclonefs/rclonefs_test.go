@@ -12,7 +12,7 @@ import (
 	_ "github.com/rclone/rclone/backend/memory"
 
 	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/filer"
+	"github.com/gw31415/goda-filer.vim/internal/filer"
 	"github.com/gw31415/goda-filer.vim/plugins/local"
 	"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 )

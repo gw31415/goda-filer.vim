@@ -88,27 +88,26 @@ spec は正規化される（`~` を展開し、`.` や末尾の `/` を取る�
 
 `opts.new` を真にすると、開いていても新しいバッファで開く（`call goda_filer#open('local:~/src', #{new: v:true})`）。
 
-ファイラの中のキーは Vim の普通の仕組みで決める。どの動作にも `<Plug>(goda-filer-…)` の割り当てがあり、README の既定のキーは `ftplugin/goda_filer.vim` の buffer-local な `nmap` にすぎない。
-既定のキーを使わないなら `let g:no_goda_filer_maps = 1`（`g:no_plugin_maps` でもよい）。
-足すときや変えるときは `after/ftplugin/goda_filer.vim` か `FileType goda_filer` の autocmd で `nmap <buffer>` する。
+ファイラのバッファにキーは割り当てない。どの動作にも `<Plug>(goda-filer-…)` の割り当てがあり、`after/ftplugin/goda_filer.vim` か `FileType goda_filer` の autocmd で `nmap <buffer>` する（README に netrw と折りたたみに倣った一揃いがある）。
 
 ```vim
 " ~/.config/nvim/after/ftplugin/goda_filer.vim
+nmap <buffer> <CR> <Plug>(goda-filer-open)
 nmap <buffer> g. <Plug>(goda-filer-toggle-hidden)
 nmap <buffer> <C-l> <Plug>(goda-filer-refresh)
 ```
 
 | `<Plug>` | 動作 |
 |---|---|
-| `(goda-filer-open)` | ディレクトリなら入る（編集が無ければ同じバッファで）、ファイルなら開く（既定は `<CR>`） |
-| `(goda-filer-toggle-or-open)` | ディレクトリならその場で開閉、ファイルなら開く（既定のキーなし） |
+| `(goda-filer-open)` | ディレクトリなら入る（編集が無ければ同じバッファで）、ファイルなら開く |
+| `(goda-filer-toggle-or-open)` | ディレクトリならその場で開閉、ファイルなら開く |
 | `(goda-filer-parent)` | 親ディレクトリへ |
 | `(goda-filer-toggle)` / `(goda-filer-expand)` / `(goda-filer-collapse)` / `(goda-filer-collapse-all)` | 開閉 / 開く / 閉じる / 全部閉じる |
-| `(goda-filer-expand-recursive)` / `(goda-filer-collapse-recursive)` / `(goda-filer-expand-all)` | 下まで全部開く / 下まで全部閉じる / 全部開く（既定は `zO` / `zC` / `zR`） |
+| `(goda-filer-expand-recursive)` / `(goda-filer-collapse-recursive)` / `(goda-filer-expand-all)` | 下まで全部開く / 下まで全部閉じる / 全部開く |
 | `(goda-filer-system-open)` | OS の既定のアプリで開く |
-| `(goda-filer-refresh)` | 読み直す（既定のキーなし） |
-| `(goda-filer-enter)` | カーソルのディレクトリをルートにする（既定のキーなし） |
-| `(goda-filer-toggle-hidden)` | 隠しファイルの表示を切り替える（既定のキーなし） |
+| `(goda-filer-refresh)` | 読み直す |
+| `(goda-filer-enter)` | カーソルのディレクトリをルートにする |
+| `(goda-filer-toggle-hidden)` | 隠しファイルの表示を切り替える（隠すものはバックエンドが決める。ローカルと rclone は `.` で始まるもの） |
 
 Lua からは `require('goda_filer').run('expand_all', buf)` のように、`<Plug>` の名前の `-` を `_` にして呼ぶ。
 
@@ -133,7 +132,7 @@ vim.api.nvim_create_autocmd('User', {
 
 ## バッファの名前
 
-ディレクトリのバッファは `goda-filer://spec`（同じ spec の 2 つ目からは `goda-filer://spec (2)`）、ローカルのパスの無いファイル（リモートのファイル）も `goda-filer://spec`、ローカルのパスのあるファイルはそのパスの名前で開く。
+ディレクトリのバッファは `goda-filer://spec`（同じ spec の 2 つ目からは `goda-filer://2/spec`。spec はドメインの英字で始まるので、数字と区別できる）、ローカルのパスの無いファイル（リモートのファイル）も `goda-filer://spec`、ローカルのパスのあるファイルはそのパスの名前で開く。
 `goda-filer://` の名前はプラグインの `BufReadCmd` が読むので、`:edit`・`:split`・セッション（`:mksession`・`:restart`）でもそのまま開く。
 
 名前を変えたいときは `g:goda_filer_bufname` に、`{spec, dir, local_path, n}` を受けて名前を返す Lua の関数を入れる（`nil` を返せば既定の名前）。`goda-filer://` で始まらない名前は、プラグインの `BufReadCmd` が読まないので、自分の `BufReadCmd` から `open(spec, {buf = バッファ})`・`open_file(spec, {buf = バッファ})` で読む。
@@ -146,6 +145,8 @@ vim.g.goda_filer_bufname = function(t)
   end
 end
 ```
+
+`:read goda-filer://spec` はそのファイルの中身を読み込む。ローカルのパスのあるファイルは、`goda-filer://` から開いてもそのパスで開く。まだ無いリモートのファイルの名前を `:edit` すると空のバッファになり、`:write` で作る（`:edit` の新しいファイルと同じ）。ファイラのバッファは自分の名前でだけ保存する（`:saveas` や `:write 別の名前` は断る）。
 
 ファイラが読んだバッファは、名前によらず `:edit` で読み直せ、`:write` で保存できる。編集のないファイラのバッファは、`open()` でまた見せたときにディスクを読み直す。
 
@@ -188,18 +189,23 @@ vim.api.nvim_create_autocmd('BufEnter', {
 
 ## ドメインとバックエンドを選ぶ
 
-既定の `config/main.go` は、ドメイン `local` と `rclone` を並べ、ゴミ箱と Git の印を入れる。`config/` が取り込む rclone のバックエンドは alias・crypt・drive・local・s3・sftp・webdav。
+既定の `config/main.go` は、`:help goda-filer-spec` のドメイン（`local`・`rclone`・`gitstatus`・`gitlog`・`gittree`・`gitdiff`・`mounts`）を並べ、ゴミ箱と Git の印とマウントを入れる。`config/` が取り込む rclone のバックエンドは alias・crypt・drive・local・s3・sftp・webdav。
 
 ```go
 func main() {
-	host.Main(godafiler.Plugin(godafiler.Options{
+	opts := godafiler.Options{
 		Backends: map[string]backend.Opener{
-			"local":  local.Opener(),    // spec の local:/home/me
-			"rclone": rclonefs.Opener(), // spec の rclone:drive:photos
+			"local":     local.Opener(),     // spec の local:/home/me
+			"rclone":    rclonefs.Opener(),  // spec の rclone:drive:photos
+			"gitstatus": gitstatus.Opener(), // spec の gitstatus:~/src/proj
+			"mounts":    mount.ListOpener(), // spec の mounts:
 		},
 		Trashes: []plugins.Trash{trash.New()},
 		Markers: []plugins.Marker{git.New()},
-	}))
+	}
+	maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}.Openers())
+	mount.Run(opts.Backends, opts.Trashes...)
+	host.Main(godafiler.Plugin(opts))
 }
 ```
 

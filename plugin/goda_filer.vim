@@ -17,12 +17,17 @@ endif
 
 " The buffers named goda-filer://{spec}: the filer reads them (a directory
 " or a file of a backend with no local path), when :edit opens one and
-" when a session restores them.
+" when a session restores them (only then is lua/goda_filer loaded);
+" :read reads such a file.
 augroup goda_filer
   autocmd!
   autocmd BufReadCmd goda-filer://* ++nested
         \ call luaeval("require('goda_filer')._read(_A)", str2nr(expand('<abuf>')))
-  autocmd SessionLoadPost * ++nested lua require('goda_filer')._restore()
+  autocmd FileReadCmd goda-filer://* ++nested
+        \ call luaeval("require('goda_filer')._file_read(_A)", expand('<amatch>'))
+  autocmd SessionLoadPost * ++nested
+        \ if !empty(filter(getwininfo(), {_, w -> bufname(w.bufnr) =~# '^goda-filer://'}))
+        \ | call luaeval("require('goda_filer')._restore()") | endif
 augroup END
 
 " The actions, for the maps of the filer buffers (ftplugin/goda_filer.vim):

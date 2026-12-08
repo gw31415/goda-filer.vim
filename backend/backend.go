@@ -81,6 +81,11 @@ type Entry struct {
 	// and a mount shows it and refuses it). The entry itself may still be
 	// renamed or removed, as its parent allows (a directory only empty).
 	ReadOnly bool
+	// Hidden: an entry not shown unless the user asks for hidden ones
+	// (g:goda_filer_show_hidden, <Plug>(goda-filer-toggle-hidden)). What is
+	// hidden is the backend's to say: the file systems hide the dot files,
+	// a list of changes hides nothing.
+	Hidden bool
 }
 
 // FirstLine is the first line of a label: what its line shows.

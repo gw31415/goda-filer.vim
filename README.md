@@ -56,17 +56,25 @@ nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 
 ## キー
 
-| キー | 動作 |
-|---|---|
-| `<CR>` | ファイルを開く・ディレクトリに入る |
-| `-` | 親のディレクトリへ |
-| `za` / `zo` / `zc` / `zM` | その場で開閉 / 開く / 閉じる / 全部閉じる |
-| `zO` / `zC` / `zR` | 下も全部開く / 下も全部閉じる / 全部開く |
-| `gx` | OS のアプリで開く（ローカルのファイルだけ。ほかは[マウントして開く](docs/mount.md)） |
+キーは割り当てない。動作はどれも `<Plug>(goda-filer-…)` で、自分で割り当てる（一覧は `:help goda-filer-maps`）。
+netrw（`<CR>`・`-`）と折りたたみ（`z`）に倣うなら、次を `~/.config/nvim/after/ftplugin/goda_filer.vim` に書く。
 
-Vim に元から意味のあるキー（netrw の `<CR>`・`-`、折りたたみの `z`、`gx`）だけを割り当てる。
-ほかの動作（読み直す・隠しファイルの切り替え・ルートにする など）は `<Plug>(goda-filer-…)` を自分で割り当てる。
-既定のキーが要らなければ `let g:no_goda_filer_maps = 1`（`:help goda-filer-maps`）。
+```vim
+nmap <buffer> <CR> <Plug>(goda-filer-open)
+nmap <buffer> -    <Plug>(goda-filer-parent)
+nmap <buffer> za   <Plug>(goda-filer-toggle)
+nmap <buffer> zo   <Plug>(goda-filer-expand)
+nmap <buffer> zO   <Plug>(goda-filer-expand-recursive)
+nmap <buffer> zR   <Plug>(goda-filer-expand-all)
+nmap <buffer> zc   <Plug>(goda-filer-collapse)
+nmap <buffer> zC   <Plug>(goda-filer-collapse-recursive)
+nmap <buffer> zM   <Plug>(goda-filer-collapse-all)
+nmap <buffer> gx   <Plug>(goda-filer-system-open)
+nmap <buffer> g.   <Plug>(goda-filer-toggle-hidden)
+```
+
+`gx` で OS のアプリで開けるのはローカルのパスのあるものだけ。ほかは[マウントして開く](docs/mount.md)。
+保存の確認の窓だけは、聞く窓なのでキーを持つ（`y` で実行、`n`・`q`・`<Esc>` でやめる）。
 
 ## 設定
 

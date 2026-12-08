@@ -14,14 +14,25 @@ function! goda_filer#binary() abort
 endfunction
 
 " Open the directory spec in the current window: "local:/home/me",
-" "local:~/src", "rclone:drive:photos". Returns the buffer, or v:null.
-" Same as require('goda_filer').open() (:help goda_filer.open()).
+" "local:~/src", "rclone:drive:photos". Returns the buffer, or v:null after
+" an error message, as a command would. require('goda_filer').open() is the
+" same, but returns the error (:help goda_filer.open()).
 function! goda_filer#open(spec, opts = {}) abort
-  return luaeval("require('goda_filer').open(_A[1], _A[2])", [a:spec, a:opts])
+  return s:told(luaeval("require('goda_filer')._both('open', _A[1], _A[2])", [a:spec, a:opts]))
 endfunction
 
 " Open the file spec of a backend with no local path ("rclone:drive:a.txt").
-" Returns the buffer, or v:null. Same as require('goda_filer').open_file().
+" Returns the buffer, or v:null after an error message.
 function! goda_filer#open_file(spec, opts = {}) abort
-  return luaeval("require('goda_filer').open_file(_A[1], _A[2])", [a:spec, a:opts])
+  return s:told(luaeval("require('goda_filer')._both('open_file', _A[1], _A[2])", [a:spec, a:opts]))
+endfunction
+
+" The buffer of [buf] or [v:null, error]: the error is told.
+function! s:told(res) abort
+  if a:res[0] is v:null
+    echohl ErrorMsg
+    echomsg 'goda-filer: ' .. a:res[1]
+    echohl None
+  endif
+  return get(a:res, 0, v:null)
 endfunction

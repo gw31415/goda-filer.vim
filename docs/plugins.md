@@ -6,7 +6,7 @@ core はファイラの編集・計画・実行と描画だけを持ち、ロー
 
 | 側 | 能力 | 聞き方 | 既定で入るもの |
 |---|---|---|---|
-| Go | バックエンド（root を開く） | spec のドメインで選ぶ | local・rclone・gitstatus・gitlog |
+| Go | バックエンド（root を開く） | spec のドメインで選ぶ | local・rclone・gitstatus・gitlog・gittree・gitdiff・mounts（`:help goda-filer-spec`） |
 | Go | ゴミ箱（削除をゴミ箱へ） | 並べた順に聞き、最初に引き受けたもの。どれも引き受けなければ完全に削除 | trash |
 | Go | 印（項目の印） | 並べた全部。同じ項目は先に並べたもの。バックエンド自身の印（`backend.SelfMarker`）が先 | git |
 | Lua | `icon`（項目のアイコン） | `order` の小さい順に聞き、最初に返したもの。どれも返さなければ ▸・▾ と空白 | （無し。下の例） |
@@ -118,7 +118,7 @@ Vim からは `goda_filer#open()` と `goda_filer#open_file()` で同じもの�
 
 - Go 側（`backend`）: バックエンドに共通の最小の API と、移動・コピーなどの任意の機能。
 - Go 側（`plugins`）・Lua 側（`lua/goda_filer/plugin.lua`）: プラグインの API。
-- Go 側（`filer`）: バッファの行と前回の表示の差から操作を計画し、上書きしない順で実行する。
+- Go 側（`internal/filer`。モジュールの外からは使えない）: バッファの行と前回の表示の差から操作を計画し、上書きしない順で実行する。
 - Lua 側: 表示と編集、保存の流れ、バッファごとの基準（読んだディスクを今の開き方で見たもの）。
 
 ## テスト
