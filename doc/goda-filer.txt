@@ -103,7 +103,10 @@ it an ordinary buffer of that path. A file of a backend moved by a save
 keeps its buffer, under the new name; so does a directory (its filer
 buffers, before |GodaFilerRead| tells the new spec). A filer buffer of a
 directory that is gone after a save is left as a scratch buffer
-('buftype' "nofile"): |:edit| reads it again once it is there.
+('buftype' "nofile"): |:edit| reads it again once it is there. One save
+cannot both move or delete a directory and change a buffer of it (or of
+one in it), as a save takes the edits of every buffer: undo the changes
+of one buffer, save, and make them again.
 
 A session (|:mksession|) restores one window for each filer buffer: Vim
 cannot give one buffer that it does not read itself to two windows. For a

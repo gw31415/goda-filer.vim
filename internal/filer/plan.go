@@ -1045,7 +1045,7 @@ func (s *Session) checkRoots(views map[int]*View, a *analysis, ps *problems) {
 			}
 		}
 		if moved {
-			ps.atBuf(buf, "root-moved", v.Spec+" is moved or deleted in another buffer: save that one first, then this one")
+			ps.atBuf(buf, "root-moved", v.Spec+" is moved or deleted in another buffer, and changed in this one: one save cannot do both. Undo the changes of one buffer, save, then make them again")
 		}
 	}
 }

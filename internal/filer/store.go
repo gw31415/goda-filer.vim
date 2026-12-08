@@ -258,10 +258,18 @@ func (s *Session) moved(key, from, key2, to string) {
 		}
 		s.byPath[pathKey(n.Key, n.Path)] = n.ID
 	}
-	// The views of a directory moved show it where it is now.
+	// The views of a directory moved show it where it is now (in another
+	// backend, perhaps).
 	for _, v := range s.views {
 		if n, ok := s.nodes[v.Root]; ok && slices.Contains(ns, n) {
 			v.Spec = s.display(n.Key, n.Path)
+			if v.Key != key2 {
+				if b, ok := s.backends[key2]; ok {
+					v.Key = key2
+					v.Labeled = b.Info().Labeled
+					_, v.Edited = backend.As[backend.Editor](b)
+				}
+			}
 		}
 	}
 }

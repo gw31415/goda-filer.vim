@@ -1107,13 +1107,13 @@ local function set_name(b, name, quiet)
 end
 
 rename_moved = function(list)
-  local olds = {}
+  local olds, held = {}, {}
   for _, b in ipairs(list) do
     local st = bufs[b]
     if st and st.moved and vim.api.nvim_buf_is_valid(b) then
       st.moved = nil
       olds[b] = vim.api.nvim_buf_get_name(b)
-      set_name(b, ('%s (moved %d)'):format(olds[b], b), true)
+      held[olds[b]] = b
     end
   end
   -- The buffers of the names given up (:file leaves them, unread).
@@ -1124,16 +1124,30 @@ rename_moved = function(list)
       end
     end
   end
+  local function target(b)
+    local st = bufs[b]
+    return { spec = st.spec, dir = true, local_path = st.root and st.root.local_path }
+  end
+  -- A name another of them takes (two directories traded names, or moved
+  -- one after the other) is given up first, under a name held for a moment
+  -- (no autocommand for it).
   local gone = {}
-  for _, old in pairs(olds) do
-    gone[old] = true
+  for b in pairs(olds) do
+    local t = target(b)
+    t.n = 1
+    local o = held[bufname(t)]
+    if o and o ~= b and vim.api.nvim_buf_get_name(o) == olds[o] then
+      gone[olds[o]] = true
+      set_name(o, ('%s (moved %d)'):format(olds[o], o), true)
+    end
   end
   wipe(gone)
   gone = {}
   for b, old in pairs(olds) do
     local st = bufs[b]
     gone[vim.api.nvim_buf_get_name(b)] = true
-    local ok, name = pcall(free_name, { spec = st.spec, dir = true, local_path = st.root and st.root.local_path }, true)
+    gone[old] = true
+    local ok, name = pcall(free_name, target(b), true)
     if not ok or not set_name(b, name) then
       set_name(b, old)
     end
@@ -2099,6 +2113,7 @@ local function after_save()
         local okr, root = pcall(req, 'root', buf)
         if okr and root.spec and root.spec ~= st.spec then
           st.spec = root.spec
+          st.root = root
           st.moved = true
           table.insert(named, buf)
         end
