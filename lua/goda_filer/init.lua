@@ -86,7 +86,7 @@ local function current(buf)
 end
 
 -- Whole labels of entries of buf edited in buffers of their own
--- (M.actions.edit_label), not saved yet.
+-- (M.set_long_label), not saved yet.
 local function has_long(buf)
   return next(M.bufs[buf].long or {}) ~= nil
 end
@@ -1374,69 +1374,67 @@ end
 
 -- Run the action name in the current buffer, when it is a filer buffer
 -- (the <Plug>(goda-filer-...) maps of plugin/goda_filer.vim).
--- Edit the whole label of the entry of the cursor line in a buffer of its
--- own, split above (a backend whose labels are longer than a line: the
--- message of a commit). :write there puts it back: the line shows the
--- label made of it, and the filer buffer saves it with its other lines.
--- Once the line says something else (edited, undone), it is not used.
-function M.actions.edit_label()
-  local buf, _, p = cursor_entry()
-  if not p.id then
-    return warn('no entry on this line')
+-- Whole labels (a backend.LongLabeler: the message of a commit, whose line
+-- shows only its subject). The filer shows one line; how to edit the whole
+-- (a buffer of its own, a float, a prompt) is the user's, with these two.
+
+-- The whole label of the entry of line lnum of the filer buffer buf: {id,
+-- text, filetype}, the text as set (set_long_label) and not saved yet, else
+-- as read. nil and an error when the line has none.
+function M.long_label(buf, lnum)
+  if buf == 0 then
+    buf = vim.api.nvim_get_current_buf()
   end
-  local st, id = M.bufs[buf], p.id
-  st.long = st.long or {}
+  if not live(buf) then
+    return nil, 'not a filer buffer'
+  end
+  local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1] or ''
+  local id = view.parse(line).id
+  if not id then
+    return nil, 'no entry on this line'
+  end
   local ok, info = pcall(req, 'long_label', id)
   if not ok then
-    return notify(errmsg(info), vim.log.levels.ERROR)
+    return nil, errmsg(info)
   end
-  local text = st.long[id] or info.text
-  local name = 'goda-filer-label://' .. vim.api.nvim_buf_get_name(buf) .. '/' .. id
-  local lb = vim.fn.bufnr(name)
-  vim.cmd('split')
-  if lb ~= -1 and vim.api.nvim_buf_is_loaded(lb) then
-    vim.api.nvim_win_set_buf(0, lb)
-    return
+  local st = M.bufs[buf]
+  local text = st.long and st.long[id] or info.text
+  return { id = id, text = text, filetype = info.filetype }
+end
+
+-- Set the whole label of the entry id in the filer buffer buf to text, to
+-- be saved with the buffer (:write, the confirmation as for any edit): its
+-- line shows the label made of it, and the buffer is modified (also when
+-- the line stays the same). Once the line says something else (edited,
+-- undone), it is not used. true, or nil and an error (a text the backend
+-- refuses, a line gone).
+function M.set_long_label(buf, id, text)
+  if buf == 0 then
+    buf = vim.api.nvim_get_current_buf()
   end
-  lb = vim.api.nvim_create_buf(true, false)
-  vim.api.nvim_win_set_buf(0, lb)
-  vim.api.nvim_buf_set_name(lb, name)
-  vim.bo[lb].buftype = 'acwrite'
-  vim.bo[lb].swapfile = false
-  vim.bo[lb].bufhidden = 'wipe'
-  local lines = vim.split(text, '\n', { plain = true })
-  if lines[#lines] == '' then
-    table.remove(lines)
+  if not live(buf) then
+    return nil, 'not a filer buffer'
   end
-  vim.api.nvim_buf_set_lines(lb, 0, -1, false, lines)
-  vim.bo[lb].modified = false
-  if (info.filetype or '') ~= '' then
-    vim.bo[lb].filetype = info.filetype
+  local ok, label = pcall(req, 'line_label', id, text)
+  if not ok then
+    return nil, errmsg(label)
   end
-  vim.api.nvim_create_autocmd('BufWriteCmd', { buffer = lb, callback = function()
-    local t = table.concat(vim.api.nvim_buf_get_lines(lb, 0, -1, false), '\n') .. '\n'
-    if not live(buf) then
-      return notify('the filer buffer is gone', vim.log.levels.ERROR)
-    end
-    local ok2, line = pcall(req, 'line_label', id, t)
-    if not ok2 then
-      return notify(errmsg(line), vim.log.levels.ERROR)
-    end
-    local ls = lines_of(buf)
-    local i = find(ls, id)
-    if not i then
-      return notify('the line of the entry is gone from the filer buffer', vim.log.levels.ERROR)
-    end
-    local q = view.parse(ls[i])
-    local new = ls[i]:sub(1, q.col) .. line
-    if new ~= ls[i] then
-      vim.api.nvim_buf_set_lines(buf, i - 1, i, false, { new })
-    end
-    st.long[id] = t
-    update_modified(buf)
-    recolor()
-    vim.bo[lb].modified = false
-  end })
+  local ls = lines_of(buf)
+  local i = find(ls, id)
+  if not i then
+    return nil, 'the line of the entry is gone'
+  end
+  local q = view.parse(ls[i])
+  local new = ls[i]:sub(1, q.col) .. label
+  if new ~= ls[i] then
+    vim.api.nvim_buf_set_lines(buf, i - 1, i, false, { new })
+  end
+  local st = M.bufs[buf]
+  st.long = st.long or {}
+  st.long[id] = text
+  update_modified(buf)
+  recolor()
+  return true
 end
 
 function M.run(name)

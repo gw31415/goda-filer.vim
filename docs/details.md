@@ -136,7 +136,6 @@ nmap <buffer> <C-]> <Plug>(goda-filer-enter)
 | `(goda-filer-refresh)` | 読み直す |
 | `(goda-filer-enter)` | カーソルのディレクトリをルートにする（既定のキーなし） |
 | `(goda-filer-toggle-hidden)` | 隠しファイルの表示を切り替える（既定のキーなし） |
-| `(goda-filer-edit-label)` | 行のラベルの全体（`gitlog` のコミットのメッセージ全体）を上に分けたバッファで編集する。そこで `:w` すると行に戻り、ファイラの `:w` で保存する（既定のキーなし。[Git の履歴](gitlog.md#履歴の書き換え)） |
 
 ## ウィンドウと見た目
 

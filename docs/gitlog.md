@@ -69,7 +69,7 @@ new.txt     A
 |---|---|
 | コミットの行を入れ替える（閉じたコミットで `dd` して `p`） | 並べ替え |
 | 日付の後ろの件名を書き換える | reword（件名の段落を置き換え、本文は残る） |
-| コミットの行で `(goda-filer-edit-label)` を使い、開いたバッファでメッセージ全体を書き換えて `:w` | reword（複数行の件名・本文も） |
+| メッセージ全体を `set_long_label()` で書き換える（下の例） | reword（複数行の件名・本文も） |
 | コミットの行を、開いた別のコミットのすぐ下に置く | fixup（そのコミットに入れる。置いた側のメッセージは消える） |
 | ファイル（かディレクトリ）の行を、別のコミットの下の同じパスに置く | その変更をそのコミットへ移す |
 | コミットの行を消す | そのコミットを落とす |
@@ -103,4 +103,33 @@ gl := gitlog.Domains{Log: "gitlog", Tree: "gittree", Pushed: gitlog.PushedRefuse
 
 保存すると、HEAD（のブランチ）を新しいコミットに移し、`ORIG_HEAD` に元の HEAD を置く。戻すには `git reset --keep ORIG_HEAD`（reflog にも残る）。新しい HEAD のツリーが元と同じとき（並べ替え・reword・fixup・変更の移動）は、作業ツリーとインデックスに触れないので、コミットしていない変更はそのまま残る。違うとき（何かを落とした）は `git reset --keep` で作業ツリーを変え、変わるファイルに手元の変更があれば止まる。コミットのメッセージは、作り直したコミットでもバイトのまま残る（本文・字下げ・`#` で始まる行・`Signed-off-by:` などの trailer・エンコーディング）。件名は1行目から空行までの段落で（一覧ではつないで1行に出る）、行の件名を書き換えるとその段落全体が書いた1行になる。
 
-メッセージ全体（複数行の件名や本文）は、コミットの行で `<Plug>(goda-filer-edit-label)` を使うと、上に分けたバッファ（filetype は `gitcommit`）に開く。そこで `:w` すると、一覧の行がその件名（段落をつないだもの）になり、ファイラのバッファが変更ありになる（本文だけを変えて行が同じでも）。履歴はファイラの `:w` で、ほかの編集と一緒に確認の窓を通して書き換わる。メッセージは書いたとおりに残る（末尾の空行は1つの改行にまとめる）。保存する前に一覧の行を別の件名に書き換えたり `u` で戻したりすると、そのメッセージ全体は使わず、行の件名だけが効く。件名の無いメッセージは `:w` で止まる。作者と作者の日付は元のコミットのまま、コミッターは今になる（`git rebase` と同じ）。署名は消える。
+一覧は件名の1行だけを出す。メッセージ全体（複数行の件名や本文）を編集する仕組みはプラグインに無く、Lua の2つの関数で自分で作る。
+
+- `require('goda_filer').long_label(buf, lnum)`: その行のコミットのメッセージ全体 `{id, text, filetype}`（`set_long_label` で書いてまだ保存していなければ、その文）
+- `require('goda_filer').set_long_label(buf, id, text)`: メッセージ全体を `text` にする。一覧の行がその件名（段落をつないだもの）になり、ファイラのバッファが変更ありになる（本文だけを変えて行が同じでも）。件名の無い `text` は `nil, エラー` を返す
+
+履歴はファイラの `:w` で、ほかの編集と一緒に確認の窓を通して書き換わる。メッセージは書いたとおりに残る（末尾の空行は1つの改行にまとめる）。保存する前に一覧の行を別の件名に書き換えたり `u` で戻したりすると、そのメッセージ全体は使わず、行の件名だけが効く。
+
+たとえば、カーソルの行のメッセージを上に分けたバッファで編集し、`:w` で一覧に戻す。
+
+```lua
+vim.keymap.set('n', 'cm', function()
+  local filer, buf = require('goda_filer'), vim.api.nvim_get_current_buf()
+  local long, err = filer.long_label(buf, vim.fn.line('.'))
+  if not long then return vim.notify(err) end
+  vim.cmd('split')
+  local mb = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_win_set_buf(0, mb)
+  vim.bo[mb].buftype, vim.bo[mb].bufhidden = 'acwrite', 'wipe'
+  vim.api.nvim_buf_set_name(mb, 'message://' .. long.id)
+  vim.api.nvim_buf_set_lines(mb, 0, -1, false, vim.split(vim.trim(long.text), '\n'))
+  vim.bo[mb].filetype, vim.bo[mb].modified = long.filetype, false
+  vim.api.nvim_create_autocmd('BufWriteCmd', { buffer = mb, callback = function()
+    local text = table.concat(vim.api.nvim_buf_get_lines(mb, 0, -1, false), '\n') .. '\n'
+    local ok, e = filer.set_long_label(buf, long.id, text)
+    if ok then vim.bo[mb].modified = false else vim.notify(e) end
+  end })
+end, { buffer = true })
+```
+
+作者と作者の日付は元のコミットのまま、コミッターは今になる（`git rebase` と同じ）。署名は消える。
