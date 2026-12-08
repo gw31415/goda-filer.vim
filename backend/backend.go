@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"path"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -173,25 +174,34 @@ func Writable(b Backend) (Writer, bool) {
 	return w, true
 }
 
-// Wrapper is a backend made from another one (ReadOnly, or a wrapper of
-// your own that changes a few methods). As looks through it for the
-// capabilities it does not have itself, so a wrapper needs to forward none
-// of them.
+// Wrapper is a backend made from another one. As looks through it for the
+// capabilities it does not have itself. Unwrap alone is for a wrapper that
+// keeps the paths and the entries of what it wraps (ReadOnly, a wrapper
+// that logs or counts): a wrapper that changes them (a view of a
+// subdirectory, a filtered list) implements the capabilities it keeps
+// itself, and hides the rest with Hider.
 type Wrapper interface {
 	Unwrap() Backend
 }
 
+// Hider is a Wrapper that hides capabilities of what it wraps: As finds no
+// capability c of it or below it when Hides(c), c being the interface type
+// (reflect.TypeFor[backend.Mover]()).
+type Hider interface {
+	Hides(c reflect.Type) bool
+}
+
 // As is the capability T (Writer, Neighbor, an interface of your own) of
-// b: b itself when it has it, else what b wraps (Wrapper), and so on. The
-// filer asks for every capability with As. A ReadOnly backend has none of
-// the capabilities that change it.
+// b: b itself when it has it, else what b wraps (Wrapper), and so on,
+// unless a Hider on the way hides it. The filer asks for every capability
+// with As.
 func As[T any](b Backend) (T, bool) {
 	var zero T
 	for b != nil {
 		if t, ok := b.(T); ok {
 			return t, true
 		}
-		if _, ro := b.(readOnly); ro && changes[reflect.TypeFor[T]()] {
+		if h, ok := b.(Hider); ok && h.Hides(reflect.TypeFor[T]()) {
 			return zero, false
 		}
 		w, ok := b.(Wrapper)
@@ -203,19 +213,20 @@ func As[T any](b Backend) (T, bool) {
 	return zero, false
 }
 
-// The capabilities that change a backend.
-var changes = map[reflect.Type]bool{
-	reflect.TypeFor[Writer]():    true,
-	reflect.TypeFor[Mover]():     true,
-	reflect.TypeFor[Copier]():    true,
-	reflect.TypeFor[Purger]():    true,
-	reflect.TypeFor[Symlinker](): true,
-	reflect.TypeFor[Editor]():    true,
+// Changing are the capabilities that change a backend, which ReadOnly
+// hides.
+var Changing = []reflect.Type{
+	reflect.TypeFor[Writer](),
+	reflect.TypeFor[Mover](),
+	reflect.TypeFor[Copier](),
+	reflect.TypeFor[Purger](),
+	reflect.TypeFor[Symlinker](),
+	reflect.TypeFor[Editor](),
 }
 
 // ReadOnly is b as a backend that cannot be changed: Info.ReadOnly, and
-// (through As) none of its capabilities that change it (Writer, Mover,
-// Copier, Purger, Symlinker, Editor). Every other capability is kept.
+// (a Hider) none of the capabilities that change it (Changing). Every
+// other capability is kept.
 func ReadOnly(b Backend) Backend { return readOnly{b} }
 
 type readOnly struct{ b Backend }
@@ -233,6 +244,9 @@ func (r readOnly) Open(ctx context.Context, p string) (io.ReadCloser, error) {
 	return r.b.Open(ctx, p)
 }
 func (r readOnly) Unwrap() Backend { return r.b }
+func (r readOnly) Hides(c reflect.Type) bool {
+	return slices.Contains(Changing, c)
+}
 
 // Mover moves src to dst within the backend (a file or a directory with
 // its contents). dst does not exist and its parent does. Without it the

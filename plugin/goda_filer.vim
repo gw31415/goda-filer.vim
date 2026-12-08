@@ -34,6 +34,13 @@ augroup goda_filer
   autocmd FileAppendCmd goda-filer://* ++nested
         \ call luaeval("require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4], true)",
         \ [str2nr(expand('<abuf>')), expand('<amatch>'), line("'["), line("']")])
+  " The name a buffer had before the last :file or :saveas, to give it
+  " back when the write under the new name is refused (E13).
+  autocmd BufFilePre * let g:goda_filer#internal#renamed = extend(
+        \ get(g:, 'goda_filer#internal#renamed', {}),
+        \ {expand('<abuf>'): bufname(str2nr(expand('<abuf>')))})
+  autocmd BufWipeout * if has_key(get(g:, 'goda_filer#internal#renamed', {}), expand('<abuf>'))
+        \ | call remove(g:goda_filer#internal#renamed, expand('<abuf>')) | endif
   autocmd SessionLoadPost * ++nested
         \ if !empty(filter(getwininfo(), {_, w -> bufname(w.bufnr) =~# '^goda-filer://'}))
         \ | call luaeval("require('goda_filer')._restore()") | endif

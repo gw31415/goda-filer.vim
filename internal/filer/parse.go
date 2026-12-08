@@ -115,6 +115,8 @@ func (s *Session) parseBuffer(v *View, lines []string, ps *problems) []*pline {
 		pl := &pline{buf: v.Buf, view: v, lnum: i + 1, id: id, name: name, dir: dir, indent: indent, col: col, endCol: endCol}
 		if err := checkName(name); err != nil {
 			ps.at(pl, "bad-name", err.Error())
+		} else if other := s.idInName(name); other != 0 {
+			ps.at(pl, "id-in-name", fmt.Sprintf("the hidden ID /%d of another line is in this name (J, gJ or a put joined it): undo that", other))
 		}
 		if id != 0 {
 			n, ok := s.nodes[id]
@@ -212,4 +214,25 @@ func (s *Session) parseEdited(v *View, lines []string, labels map[int]string, ps
 		out = append(out, pl)
 	}
 	return out
+}
+
+// idInName is an ID of the session that a name holds as "/{digits} " (the
+// hidden ID of a line joined to it), or 0.
+func (s *Session) idInName(name string) int {
+	for i := strings.IndexByte(name, '/'); i >= 0; {
+		rest := name[i+1:]
+		if sp := strings.IndexByte(rest, ' '); sp > 0 {
+			if n, err := strconv.Atoi(rest[:sp]); err == nil && n > 0 {
+				if _, ok := s.nodes[n]; ok {
+					return n
+				}
+			}
+		}
+		j := strings.IndexByte(rest, '/')
+		if j < 0 {
+			break
+		}
+		i += 1 + j
+	}
+	return 0
 }

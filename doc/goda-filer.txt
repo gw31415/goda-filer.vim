@@ -149,14 +149,15 @@ configuration has these:
 	rclone::sftp,host=example.com:/srv	(an rclone path after
 						"rclone:")
 	gitstatus:~/src/proj			the changed files of a work
-						tree: edit the status to stage,
-						unstage or discard
+						tree: edit the status to
+						stage, unstage or discard
 	gitlog:~/src/proj			the commits of HEAD: reorder,
 						reword, fixup, drop by editing
 	gittree:~/src/proj:main			the tree of a commit
 	gitdiff:~/src/proj:main			the files a commit changed
-	mounts:					the mounts (|goda-filer-mount|):
-						delete a line to unmount
+	mounts:					the mounts
+						(|goda-filer-mount|): delete a
+						line to unmount
 
 The key is the part of the spec that the backend keeps for the root (the
 remote "gdrive:" of rclone, the repository of Git), the path is the place
@@ -227,8 +228,8 @@ The filer's 'indentexpr' (indent/goda_filer.vim) puts a line opened with
 UNDO						*goda-filer-undo*
 
 Undo is of the edits, not of the saves: each time a buffer reads its
-directory (opened, |:edit|, |<Plug>(goda-filer-refresh)|, hidden files shown or
-hidden, after a save) its undo history is cleared. A deleted file is in the
+directory (opened, |:edit|, |<Plug>(goda-filer-refresh)|, hidden files shown
+or hidden, after a save) its undo history is cleared. A deleted file is in the
 trash, when a trash is configured.
 
 Opening and closing a directory is not an edit: it is not undone with |u|
@@ -286,7 +287,7 @@ other actions have no key: >vim
 	Open or close, open, close the directory of the cursor line (or the
 	one it is in).
 					*<Plug>(goda-filer-expand-recursive)*
-					*<Plug>(goda-filer-collapse-recursive)*
+				*<Plug>(goda-filer-collapse-recursive)*
 <Plug>(goda-filer-expand-recursive)
 <Plug>(goda-filer-collapse-recursive)
 	The same, with every directory below it.
@@ -362,8 +363,10 @@ g:goda_filer_bufname		Lua function (default none)
 	{spec, dir, local_path, n} (n: the n-th buffer of the spec, from 1)
 	and returns a name, or nil for the default name
 	(|goda-filer-buffer-name|). A name that is not "goda-filer://..."
-	is not read by the plugin's |BufReadCmd|: read it in your own with
-	|goda_filer.open()| and "buf". >lua
+	is not read by the plugin's |BufReadCmd|, nor by a session: read
+	it in your own with |goda_filer.open()| and "buf" (and after
+	|SessionLoadPost| for a session, which names buffers without
+	reading them). >lua
 	-- gitstatus:{dir} named gitstatus://{dir, with ~}, and read so.
 	vim.g.goda_filer_bufname = function(t)
 	  local dir = t.spec:match('^gitstatus:(.*)$')
@@ -371,11 +374,25 @@ g:goda_filer_bufname		Lua function (default none)
 	    return 'gitstatus://' .. vim.fn.fnamemodify(dir, ':~')
 	  end
 	end
+	local function read(buf)
+	  local name = vim.api.nvim_buf_get_name(buf)
+	  local dir = vim.fn.expand(name:sub(#'gitstatus://' + 1))
+	  require('goda_filer').open('gitstatus:' .. dir, { buf = buf })
+	end
 	vim.api.nvim_create_autocmd('BufReadCmd', {
 	  pattern = 'gitstatus://*',
-	  callback = function(a)
-	    local dir = vim.fn.expand(a.match:sub(#'gitstatus://' + 1))
-	    require('goda_filer').open('gitstatus:' .. dir, { buf = a.buf })
+	  callback = function(a) read(a.buf) end,
+	})
+	vim.api.nvim_create_autocmd('SessionLoadPost', {
+	  callback = function()
+	    for _, w in ipairs(vim.api.nvim_list_wins()) do
+	      local b = vim.api.nvim_win_get_buf(w)
+	      local name = vim.api.nvim_buf_get_name(b)
+	      if name:match('^gitstatus://')
+	          and vim.bo[b].filetype ~= 'goda_filer' then
+	        vim.api.nvim_win_call(w, function() read(b) end)
+	      end
+	    end
 	  end,
 	})
 <
@@ -405,7 +422,7 @@ goda_filer#binary()
 	The path of the binary built from the configuration, for a plugin
 	that starts it for something else (|goda-filer-mount|).
 
-					*goda_filer#open()* *goda_filer.open()*
+				*goda_filer#open()* *goda_filer.open()*
 goda_filer#open({spec} [, {opts}])
 open({spec} [, {opts}])
 	Open the directory {spec} in the current window. Returns the buffer,
@@ -418,8 +435,8 @@ open({spec} [, {opts}])
 	  replace	the buffer of the current window that stands for
 			the directory (|goda-filer-netrw|)
 
-							*goda_filer#open_file()*
-							*goda_filer.open_file()*
+						*goda_filer#open_file()*
+						*goda_filer.open_file()*
 goda_filer#open_file({spec} [, {opts}])
 open_file({spec} [, {opts}])
 	Open the file {spec} of a backend with no local path. |:edit| reads

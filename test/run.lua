@@ -1747,6 +1747,110 @@ run('a file of a backend: :saveas, :file, :write name, ranges, ++enc, a rename i
   vim.api.nvim_buf_delete(d, { force = true })
 end)
 
+run('round 5: <C-a> over IDs, Vp, a put from another buffer, <Cmd>write in Insert, J', function()
+  local dir = tmp .. '/r5ids'
+  write(dir, { 'img1.png', 'img2.png', 'img3.png', 'img4.png', 'img5.png' })
+  local other = tmp .. '/r5other'
+  write(other, { 'x.txt' })
+  local function feed(keys)
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), 'tx', false)
+  end
+  local ob = filer.open('local:' .. other)
+  vim.api.nvim_win_set_cursor(0, { find(ob, 'x.txt'), 0 })
+  feed('yy')
+  local b = filer.open('local:' .. dir)
+  local function at(name) vim.api.nvim_win_set_cursor(0, { find(b, name), 0 }) end
+  -- <C-a> on three lines: the numbers of the names, not the IDs.
+  at('img2.png')
+  -- <C-a> on three lines reaches the IDs (the first number of a line):
+  -- they are given back, and nothing changes.
+  feed('Vjj<C-a>')
+  changed(b)
+  check('IDs given back', shown(b), { 'img1.png', 'img2.png', 'img3.png', 'img4.png', 'img5.png' })
+  check('no change', vim.bo[b].modified, false)
+  -- The put from the other buffer in place of img1.png: a copy of x.txt.
+  at('img1.png')
+  feed('Vp')
+  check('put whole: the ID put', view_id(line(b, find(b, 'x.txt'))) ~= nil, true)
+  vim.fn.setreg('"', '')
+  -- <Cmd>write from Insert mode after cc: a rename.
+  at('img3.png')
+  vim.keymap.set('i', '<C-s>', '<Cmd>write<CR>', { buffer = b })
+  asked = nil
+  feed('ccthree.png<C-s><Esc>')
+  vim.wait(100, function() return false end)
+  vim.wait(10000, function() return not filer.saving() end, 10)
+  table.sort(asked and asked.ops or {}, function(x, y) return x.kind < y.kind end)
+  check('saved: a copy, a rename, a delete', kinds(asked), { 'copy', 'delete', 'move' })
+  check('files', ls(dir), { 'img2.png', 'img4.png', 'img5.png', 'three.png', 'x.txt' })
+  check('x.txt copied', vim.fn.readfile(dir .. '/x.txt'), { 'content of x.txt' })
+  check('three.png kept its content', vim.fn.readfile(dir .. '/three.png'), { 'content of img3.png' })
+  -- J: a diagnostic, not saved.
+  at('img4.png')
+  feed('J')
+  changed(b)
+  asked = nil
+  save()
+  check('J refused', asked, nil)
+  check('J said', save_err ~= nil and save_err:find('hidden ID') ~= nil, true)
+  vim.cmd('enew')
+  vim.api.nvim_buf_delete(b, { force = true })
+  vim.api.nvim_buf_delete(ob, { force = true })
+end)
+
+run('round 5: E13 for a name just taken, a read-only file copied, a filer range written, a local file moved to a remote', function()
+  local R = 'rclone::memory:r5/'
+  req('write', R .. 'exist.txt', 'PRECIOUS\n')
+  vim.cmd('enew!')
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'scratch' })
+  vim.v.errmsg = ''
+  local _, e1 = pcall(vim.cmd, 'write goda-filer://' .. R .. 'exist.txt')
+  check('unnamed :write name: E13', (tostring(e1) .. vim.v.errmsg):find('E13') ~= nil, true)
+  check('unnamed: still unnamed', vim.api.nvim_buf_get_name(0), '')
+  check('kept', req('read', R .. 'exist.txt').text, 'PRECIOUS\n')
+  vim.cmd('enew!')
+  req('write', R .. 'other.txt', 'o\n')
+  vim.cmd('edit goda-filer://' .. R .. 'other.txt')
+  vim.v.errmsg = ''
+  local _, e2 = pcall(vim.cmd, 'saveas goda-filer://' .. R .. 'exist.txt')
+  check(':saveas over: E13', (tostring(e2) .. vim.v.errmsg):find('E13') ~= nil, true)
+  check(':saveas over: kept', req('read', R .. 'exist.txt').text, 'PRECIOUS\n')
+  check(':saveas over: name kept', vim.api.nvim_buf_get_name(0), 'goda-filer://' .. R .. 'other.txt')
+  check(':saveas over: # is the name tried', vim.fn.bufname('#'), 'goda-filer://' .. R .. 'exist.txt')
+  vim.cmd('saveas! goda-filer://' .. R .. 'exist.txt')
+  check(':saveas! then', req('read', R .. 'exist.txt').text, 'o\n')
+  vim.cmd('enew!')
+  -- A read-only file saved as a path: an ordinary buffer to edit.
+  req('write', R .. 'ro.txt', 'r\n')
+  filer.open_file('ro::memory:r5/ro.txt')
+  vim.cmd('saveas ' .. vim.fn.fnameescape(tmp .. '/r5copy.txt'))
+  check('copy editable', { vim.bo.readonly, vim.bo.modifiable }, { false, true })
+  vim.cmd('enew!')
+  -- A range of a filer buffer is not written anywhere.
+  local fd = tmp .. '/r5filer'
+  write(fd, { 'a', 'b' })
+  local fb = filer.open('local:' .. fd)
+  vim.v.errmsg = ''
+  local _, e3 = pcall(vim.cmd, '1write ' .. vim.fn.fnameescape(tmp .. '/r5names.txt'))
+  check('range refused', vim.fn.filereadable(tmp .. '/r5names.txt'), 0)
+  check('range said', (tostring(e3) .. vim.v.errmsg):find('saved with :write') ~= nil, true)
+  -- A local file moved to a remote: its buffer follows.
+  vim.cmd('edit ' .. vim.fn.fnameescape(fd .. '/a'))
+  local lb = vim.api.nvim_get_current_buf()
+  vim.cmd('buffer ' .. fb)
+  local l = line(fb, find(fb, 'a'))
+  vim.api.nvim_buf_set_lines(fb, find(fb, 'a') - 1, find(fb, 'a'), false, {})
+  local rb = filer.open('rclone::memory:r5')
+  vim.api.nvim_buf_set_lines(rb, -1, -1, false, { l })
+  save()
+  check('moved', kinds(asked), { 'move' })
+  check('buffer follows', vim.api.nvim_buf_get_name(lb), 'goda-filer://' .. R .. 'a')
+  check('its text', vim.api.nvim_buf_get_lines(lb, 0, -1, false), { 'content of a' })
+  vim.cmd('enew!')
+  vim.api.nvim_buf_delete(fb, { force = true })
+  vim.api.nvim_buf_delete(rb, { force = true })
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')
