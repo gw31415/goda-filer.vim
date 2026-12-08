@@ -146,10 +146,12 @@ func (n *nfsFS) Create(filename string) (billy.File, error) {
 	if !n.canWrite(p) {
 		return nil, denied("create", filename)
 	}
+	n.f.use()
 	return n.vfs.Create(p)
 }
 
 func (n *nfsFS) Open(filename string) (billy.File, error) {
+	n.f.use()
 	return n.vfs.Open(clean(filename))
 }
 
@@ -158,6 +160,7 @@ func (n *nfsFS) OpenFile(filename string, flag int, perm os.FileMode) (billy.Fil
 	if flag&(os.O_WRONLY|os.O_RDWR|os.O_TRUNC|os.O_APPEND|os.O_CREATE) != 0 && !n.canWrite(p) {
 		return nil, denied("open", filename)
 	}
+	n.f.use()
 	return n.vfs.OpenFile(p, flag, perm)
 }
 

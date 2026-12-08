@@ -186,11 +186,22 @@ func TestIdle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Open (and read: the VFS opens a file it reads at the first read): held.
-	if _, err := f.Read(make([]byte, 1)); err != nil {
-		t.Fatal(err)
+	// Open (and read: the VFS opens a file it reads at the first read):
+	// held. NFS (macOS) has no open: a file is in use while it is read.
+	for range 4 {
+		if _, err := f.ReadAt(make([]byte, 1), 0); err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS == "linux" {
+			time.Sleep(4 * time.Second)
+			break
+		}
+		f.Close()
+		if f, err = os.Open(filepath.Join(mp, "a.txt")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
 	}
-	time.Sleep(4 * time.Second)
 	if _, err := os.Stat(state); err != nil {
 		t.Fatal("unmounted while a file is open")
 	}

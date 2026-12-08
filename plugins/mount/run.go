@@ -249,6 +249,9 @@ loop:
 			if busy {
 				last = now
 			}
+			if u := time.Unix(0, f.used.Load()); u.After(last) {
+				last = u
+			}
 			b := 0
 			if busy {
 				b = 1

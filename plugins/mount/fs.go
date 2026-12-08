@@ -42,6 +42,10 @@ type bfs struct {
 	ro   map[string]bool // the entries read-only (backend.Entry.ReadOnly), as last read
 
 	readers atomic.Int64 // files open for reading
+	// used is when a file was last opened through the mount (unix
+	// nanoseconds): NFS has no open and close, so a file read is in use
+	// only while it is read.
+	used atomic.Int64
 }
 
 func newFs(ctx context.Context, b backend.Backend, spec, base, only string, trashes []plugins.Trash, failed func(string, error)) *bfs {
@@ -87,6 +91,9 @@ func (f *bfs) madeHere(remote string) {
 	f.made[top] = true
 	f.mu.Unlock()
 }
+
+// use notes that a file is opened through the mount now.
+func (f *bfs) use() { f.used.Store(time.Now().UnixNano()) }
 
 // note records whether the entry at remote is read-only.
 func (f *bfs) note(remote string, e backend.Entry) {

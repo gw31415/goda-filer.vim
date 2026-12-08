@@ -343,6 +343,7 @@ func (f *fuseFile) Open(ctx context.Context, req *fuse.OpenRequest, resp *fuse.O
 	if (req.Flags.IsWriteOnly() || req.Flags.IsReadWrite() || req.Flags&fuse.OpenTruncate != 0) && !f.writable() {
 		return nil, errAccess
 	}
+	f.fsys.f.use()
 	handle, err := f.File.Open(int(req.Flags))
 	if err != nil {
 		return nil, translateError(err)
