@@ -687,7 +687,9 @@ end
 -- Read the disk again for buf, with the directories of its state open
 -- (and the dot files flipped when flip_hidden). The edits are dropped, and
 -- so is the undo history: an undo does not go back past a read.
-local function reload(buf, reason, flip_hidden)
+local rename_moved
+
+local function reload(buf, reason, flip_hidden, quiet)
   local st = bufs[buf]
   local state = state_of(st.base)
   if flip_hidden then
@@ -699,6 +701,12 @@ local function reload(buf, reason, flip_hidden)
     return false
   end
   st.root = page.root
+  -- A save moved the directory (or one it is in): the buffer shows it
+  -- where it is now.
+  if page.root.spec and page.root.spec ~= st.spec then
+    st.spec = page.root.spec
+    st.moved = true
+  end
   st.labels = {}
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
@@ -706,7 +714,10 @@ local function reload(buf, reason, flip_hidden)
   set_base(buf, exp_kept(st.base.exp, page.lines), state.hidden, texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
-  read_event(buf, reason)
+  if not quiet then
+    rename_moved({ buf })
+    read_event(buf, reason)
+  end
   return true
 end
 
@@ -1082,6 +1093,45 @@ local function free_name(target, new)
     last = name
     n = n + 1
   end
+end
+
+-- Name the buffers of list whose directory moved (st.moved) as their spec
+-- is now: every old name is given up first, so that two buffers can trade
+-- names (a swap).
+rename_moved = function(list)
+  local olds = {}
+  for _, b in ipairs(list) do
+    local st = bufs[b]
+    if st and st.moved and vim.api.nvim_buf_is_valid(b) then
+      st.moved = nil
+      olds[b] = vim.api.nvim_buf_get_name(b)
+      pcall(vim.api.nvim_buf_set_name, b, ('%s (moved %d)'):format(olds[b], b))
+    end
+  end
+  -- The buffers of the names given up (:file leaves them, unread).
+  local function wipe(gone)
+    for _, o in ipairs(vim.api.nvim_list_bufs()) do
+      if gone[vim.api.nvim_buf_get_name(o)] and not vim.api.nvim_buf_is_loaded(o) then
+        pcall(vim.api.nvim_buf_delete, o, { force = true })
+      end
+    end
+  end
+  local gone = {}
+  for _, old in pairs(olds) do
+    gone[old] = true
+  end
+  wipe(gone)
+  gone = {}
+  for b, old in pairs(olds) do
+    local st = bufs[b]
+    gone[vim.api.nvim_buf_get_name(b)] = true
+    local ok, name = pcall(free_name, { spec = st.spec, dir = true, local_path = st.root and st.root.local_path }, true)
+    if not ok or not pcall(vim.api.nvim_buf_set_name, b, name) then
+      pcall(vim.api.nvim_buf_set_name, b, old)
+    end
+    st.name = vim.api.nvim_buf_get_name(b)
+  end
+  wipe(gone)
 end
 
 -- The spec a name of the filer's own (goda-filer://{spec} or
@@ -2029,15 +2079,29 @@ table.sort(M._action_names)
 -- After a save (done or not), every filer buffer reads the disk again,
 -- with no undo history: a save cannot be undone.
 local function after_save()
+  local read = {}
   for buf in pairs(bufs) do
-    if live(buf) and not reload(buf, 'save') then
-      if vim.bo[buf].modified then
-        -- The edits left stay, to save again or undo.
-        vim.bo[buf].modifiable = true
+    if live(buf) then
+      if reload(buf, 'save', false, true) then
+        table.insert(read, buf)
       else
-        unreadable(buf)
+        local r = not vim.bo[buf].modified and M.resolve(bufs[buf].spec)
+        if r and r.exists == false then
+          -- Gone (deleted by the save, or from outside).
+          unreadable(buf)
+        else
+          -- Out of reach for now: the edits left stay, to save again or
+          -- undo, and :edit reads it again.
+          vim.bo[buf].modifiable = true
+        end
       end
     end
+  end
+  -- Names once every spec is known (two directories may trade names), then
+  -- the events.
+  rename_moved(read)
+  for _, buf in ipairs(read) do
+    read_event(buf, 'save')
   end
   recolor()
 end
@@ -2138,38 +2202,6 @@ function M._applied(id, res, err)
   finish_save(res ~= vim.NIL and res or nil, err)
 end
 
--- The filer buffers of a directory that a save moved (it, or one it is
--- in) show it where it is now: their spec and name follow it, as the Go
--- side's view does, so that the old name is free for what may be made
--- there.
-local function rename_dirs(ops)
-  for _, op in ipairs(ops or {}) do
-    if op.kind == 'move' and op.status == 'done' and op.src and op.dst then
-      for b, st in pairs(bufs) do
-        local sp = st.spec
-        local rel = sp and (sp == op.src and '' or (vim.startswith(sp, op.src .. '/') and sp:sub(#op.src + 1)))
-        if rel and vim.api.nvim_buf_is_valid(b) then
-          local old = vim.api.nvim_buf_get_name(b)
-          st.spec = op.dst .. rel
-          local local_path = st.root and st.root.local_path or nil
-          local ok, name = pcall(free_name, { spec = st.spec, dir = true, local_path = local_path }, true)
-          if ok and name ~= old then
-            vim.api.nvim_buf_call(b, function()
-              pcall(vim.cmd, 'silent keepalt file ' .. vim.fn.fnameescape(name))
-            end)
-            st.name = vim.api.nvim_buf_get_name(b)
-            for _, o in ipairs(vim.api.nvim_list_bufs()) do
-              if o ~= b and vim.api.nvim_buf_get_name(o) == old and not vim.api.nvim_buf_is_loaded(o) then
-                vim.api.nvim_buf_delete(o, { force = true })
-              end
-            end
-          end
-        end
-      end
-    end
-  end
-end
-
 -- Rename the buffers of the local files that a save moved (ops of
 -- GodaFilerSaved), as the files are now named. An unchanged buffer reads
 -- the file again there; one with changes gets the new name only, and
@@ -2177,7 +2209,6 @@ end
 function M._rename_buffers(ops)
   M._rename_files(ops)
   M._local_to_backend(ops)
-  rename_dirs(ops)
   for _, op in ipairs(ops or {}) do
     if op.kind == 'move' and op.status == 'done' and op.src_local and op.dst_local then
       local from = vim.fs.normalize(op.src_local)

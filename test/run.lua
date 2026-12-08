@@ -2159,6 +2159,49 @@ run('round 11: a moved directory renames its buffer; a buffer whose directory we
   end
 end)
 
+run('round 12: several directories moved in one save; a swap', function()
+  local dir = tmp .. '/r12'
+  write(dir, { 'p/a', 'q/b', 'sub/deep/z', 'c1/x', 'c2/y' })
+  local top = filer.open('local:' .. dir)
+  local bp = filer.open('local:' .. dir .. '/p')
+  local bq = filer.open('local:' .. dir .. '/q')
+  local bd = filer.open('local:' .. dir .. '/sub/deep')
+  local b1 = filer.open('local:' .. dir .. '/c1')
+  local b2 = filer.open('local:' .. dir .. '/c2')
+  vim.api.nvim_set_current_buf(top)
+  local function ren(from, to)
+    local i = find(top, from)
+    set(top, i, (line(top, i):gsub(vim.pesc(from) .. '$', to)))
+  end
+  local ip, iq = find(top, 'p/'), find(top, 'q/')
+  local lp, lq = line(top, ip), line(top, iq)
+  set(top, ip, (lp:gsub('p/$', 'q/')))
+  set(top, iq, (lq:gsub('q/$', 'p/')))
+  ren('c2/', 'c3/')
+  ren('c1/', 'c2/')
+  -- sub/ -> sub2/, and its deep/ moved up as deep2/.
+  vim.api.nvim_win_set_cursor(0, { find(top, 'sub/'), 0 })
+  act.expand()
+  local k = find(top, 'deep/')
+  local text = line(top, k):gsub('^  ', ''):gsub('deep/$', 'deep2/')
+  vim.api.nvim_buf_set_lines(top, k - 1, k, false, {})
+  vim.api.nvim_buf_set_lines(top, -1, -1, false, { text })
+  ren('sub/', 'sub2/')
+  save()
+  check('swap: files', vim.fn.filereadable(dir .. '/p/b') == 1 and vim.fn.filereadable(dir .. '/q/a') == 1, true)
+  local function at(b) return vim.api.nvim_buf_get_name(b):sub(#('goda-filer://local:' .. dir) + 1) end
+  check('swap: names', { at(bp), at(bq) }, { '/q', '/p' })
+  check('swap: shown', { shown(bp)[1], shown(bq)[1] }, { 'a', 'b' })
+  check('shift: names', { at(b1), at(b2) }, { '/c2', '/c3' })
+  check('deep: name', at(bd), '/deep2')
+  check('deep: spec', filer.info(bd).spec, 'local:' .. dir .. '/deep2')
+  vim.wait(100, function() return false end)
+  vim.cmd('enew')
+  for _, x in ipairs({ top, bp, bq, bd, b1, b2 }) do
+    pcall(vim.api.nvim_buf_delete, x, { force = true })
+  end
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

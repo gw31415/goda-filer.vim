@@ -100,7 +100,10 @@ buffer: ":write goda-filer://{spec}", ":{range}write", ":write >>" and
 |:saveas| (the buffer then edits that file), with |++opt| (++enc, ++ff)
 as for a file. |:saveas| or |:file| of a file of a backend to a path makes
 it an ordinary buffer of that path. A file of a backend moved by a save
-keeps its buffer, under the new name.
+keeps its buffer, under the new name; so does a directory (its filer
+buffers, before |GodaFilerRead| tells the new spec). A filer buffer of a
+directory that is gone after a save is left as a scratch buffer
+('buftype' "nofile"): |:edit| reads it again once it is there.
 
 A session (|:mksession|) restores one window for each filer buffer: Vim
 cannot give one buffer that it does not read itself to two windows. For a
