@@ -55,6 +55,7 @@ nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 | `<CR>` | ファイルを開く・フォルダを開閉 |
 | `-` | 親のフォルダへ |
 | `za` / `zo` / `zc` / `zM` | 開閉 / 開く / 閉じる / 全部閉じる |
+| `zO` / `zR` | 下も全部開く / 全部開く |
 | `gx` | OS のアプリで開く |
 | `<C-l>` | 読み直す |
 
@@ -65,7 +66,6 @@ nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 ```vim
 let g:goda_filer_hidden = 1               " 隠しファイルも見せる
 let g:goda_filer_auto_confirm_simple = 0  " 小さな変更でも確認を出す
-let g:goda_filer_diagnostics = 'none'     " 保存できない理由を vim.diagnostic に出さない（既定は 'diagnostic'）
 ```
 
 ## もっと知りたいとき

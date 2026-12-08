@@ -23,21 +23,3 @@ endfunction
 function! goda_filer#open_file(spec, opts = {}) abort
   call luaeval("require('goda_filer').open_file(_A[1], _A[2])", [a:spec, a:opts])
 endfunction
-
-" The problems that keep the edits of buffer buf (0: the current one) from
-" being saved, as goda-filer last checked them: a list of dicts in the shape
-" of LSP diagnostics (line, col, end_col: 0-based, bytes; severity, code,
-" message, related). Without buf, those of every filer buffer, by buffer
-" number. User GodaFilerProblems says they changed. Same as
-" require('goda_filer').problems().
-function! goda_filer#problems(...) abort
-  if a:0
-    return luaeval("require('goda_filer').problems(_A)", a:1)
-  endif
-  " (A dict has string keys.)
-  let all = {}
-  for [buf, list] in luaeval("vim.tbl_map(function(b) return {b, require('goda_filer').problems(b)} end, vim.tbl_keys(require('goda_filer').problems()))")
-    let all[buf] = list
-  endfor
-  return all
-endfunction

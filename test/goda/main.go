@@ -30,7 +30,7 @@ func main() {
 			git.Tree:  git.TreeOpener(),
 			"gitdiff": git.ChangesOpener(),
 		},
-		Markers: []plugins.Marker{lateMarker{}, gitlog.Marker()},
+		Markers: []plugins.Marker{lateMarker{}},
 	}))
 }
 
@@ -40,11 +40,11 @@ type lateMarker struct{}
 
 func (lateMarker) Late() bool { return true }
 
-func (lateMarker) Marks(ctx context.Context, _ backend.Backend, _ string, names []string) (map[string]plugins.Mark, error) {
-	out := map[string]plugins.Mark{}
+func (lateMarker) Marks(ctx context.Context, _ backend.Backend, _ string, names []string) (map[string]backend.Mark, error) {
+	out := map[string]backend.Mark{}
 	for _, n := range names {
 		if strings.HasPrefix(n, "late-") {
-			out[n] = plugins.Mark{Text: "L", Group: "GodaFilerGitModified"}
+			out[n] = backend.Mark{Text: "L", Group: "GodaFilerGitModified"}
 		}
 	}
 	if len(out) > 0 {

@@ -1,55 +1,59 @@
 package filer
 
 import (
+	"context"
 	"strings"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 )
 
-// The Session is the plugins.Labels of its buffers.
+// The Session is the lsp.Lines of its buffers: it completes and describes
+// the lines of the entries of a backend.Guide.
 
-// guide is the entry of the line, if it is one of a backend.LabelGuide:
-// with its label as read, and the bytes of the label written in the line.
-func (s *Session) guide(line string) (g backend.LabelGuide, n Node, label string, col, end int, ok bool) {
+// guide is the entry of the line, if it is one of a backend.Guide, with the
+// text of the line after the ID and its bytes in the line.
+func (s *Session) guide(line string) (g backend.Guide, n Node, text string, col, end int, ok bool) {
 	_, id, _, _, col, _ := parseLine(line)
 	if id == 0 {
 		return nil, Node{}, "", 0, 0, false
 	}
-	label = strings.TrimRight(line[col:], "\r \t")
-	end = col + len(label)
+	text = strings.TrimRight(line[col:], "\r \t")
+	end = col + len(text)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, found := s.nodes[id]
 	if !found {
 		return nil, Node{}, "", 0, 0, false
 	}
-	if g, ok = s.backends[p.Key].(backend.LabelGuide); !ok {
+	if g, ok = s.backends[p.Key].(backend.Guide); !ok {
 		return nil, Node{}, "", 0, 0, false
 	}
-	return g, *p, label, col, end, true
+	return g, *p, text, col, end, true
 }
 
-// LabelChoices: plugins.Labels. (The backend is asked with the lock let
-// go: it may take a while.)
-func (s *Session) LabelChoices(line string) ([]backend.LabelChoice, int, int, bool) {
+// Choices are the labels the entry of the line can be given, each with
+// what it means (Describe, when the backend leaves it out). The backend
+// is asked with the lock let go: it may take a while.
+func (s *Session) Choices(line string) ([]backend.Choice, int, int, bool) {
 	g, n, _, col, end, ok := s.guide(line)
 	if !ok {
 		return nil, 0, 0, false
 	}
-	cs := g.LabelChoices(n.Path, n.Label)
+	ctx := context.Background()
+	cs := g.Choices(ctx, n.Path)
 	for i := range cs {
 		if cs[i].Meaning == "" {
-			cs[i].Meaning = g.LabelMeaning(n.Path, cs[i].Label)
+			cs[i].Meaning = g.Describe(ctx, n.Path, cs[i].Label)
 		}
 	}
 	return cs, col, end, true
 }
 
-// LabelMeaning: plugins.Labels.
-func (s *Session) LabelMeaning(line string) (string, int, int, bool) {
-	g, n, label, col, end, ok := s.guide(line)
-	if !ok || label == "" {
+// Describe says what the entry of the line is.
+func (s *Session) Describe(line string) (string, int, int, bool) {
+	g, n, text, col, end, ok := s.guide(line)
+	if !ok {
 		return "", 0, 0, false
 	}
-	return g.LabelMeaning(n.Path, label), col, end, true
+	return g.Describe(context.Background(), n.Path, text), col, end, true
 }

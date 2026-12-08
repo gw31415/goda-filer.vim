@@ -4,20 +4,46 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-
-	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
-// Problem and Related are those of plugins (the Reporters get them).
-type (
-	Problem = plugins.Problem
-	Related = plugins.Related
-)
+// Problem is a reason the edits cannot be saved as they are (or, a
+// warning, what saving them does that the user should know), at a line of
+// a buffer. It has the shape of an LSP Diagnostic (0-based lines, byte
+// columns of UTF-8): the language server sends it as one (package lsp).
+type Problem struct {
+	Buf      int       `json:"buf"`
+	Line     int       `json:"line"`    // 0-based
+	Col      int       `json:"col"`     // the text: bytes [col, end_col)
+	EndCol   int       `json:"end_col"` //
+	Severity int       `json:"severity"`
+	Code     string    `json:"code"`
+	Message  string    `json:"message"`
+	Related  []Related `json:"related,omitempty"`
+}
+
+// Related is another line the problem is about (the other line of a
+// duplicate), in the buffer of the URI.
+type Related struct {
+	Buf     int    `json:"buf"`
+	URI     string `json:"uri"`
+	Line    int    `json:"line"` // 0-based
+	Col     int    `json:"col"`
+	EndCol  int    `json:"end_col"`
+	Message string `json:"message"`
+}
+
+// BufProblems are the problems of one buffer, by the URI of its document
+// (Edit.URI).
+type BufProblems struct {
+	Buf      int       `json:"buf"`
+	URI      string    `json:"uri"`
+	Problems []Problem `json:"problems"`
+}
 
 // The severities, as LSP numbers them.
 const (
-	SeverityError   = plugins.SeverityError
-	SeverityWarning = plugins.SeverityWarning
+	SeverityError   = 1
+	SeverityWarning = 2
 )
 
 // The codes of the problems:
@@ -31,7 +57,8 @@ const (
 //	views-differ   an entry changed in one buffer but not in another
 //	read-only      a change to a read-only backend
 //	gone           the buffer's directory is gone
-//	bad-arrange    a backend.Arranger refuses the lines (in a plan)
+//	bad-edit       a backend.Editor refuses the lines
+//	edit-warning   what a backend.Editor says of the lines (a warning)
 
 type problems []Problem
 

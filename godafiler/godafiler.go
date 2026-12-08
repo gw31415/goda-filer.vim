@@ -5,17 +5,24 @@ package godafiler
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
 	"sync/atomic"
 
 	"github.com/Shougo/goda.vim/sdk"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/filer"
+	"github.com/gw31415/goda-filer.vim/lsp"
 	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
-const ScriptVersion = 3
+const ScriptVersion = 4
 
 // Options of the plugin: the Go plugins, declared by the configuration
 // module (config/main.go).
@@ -24,29 +31,83 @@ type Options struct {
 	Backends map[string]backend.Opener
 	// Trashes: a delete goes to the first that takes it, else it is for good.
 	Trashes []plugins.Trash
-	// Markers mark the entries; for an entry two mark, the first wins.
+	// Markers mark the entries (after the backends' own marks); for an
+	// entry two mark, the first wins.
 	Markers []plugins.Marker
-	// Reporters are told the problems that keep the edits from being
-	// saved, by buffer (an LSP server, say).
-	Reporters []plugins.Reporter
 }
 
 type plugin struct {
 	s    *filer.Session
 	host atomic.Pointer[sdk.Host] // the editor, once it asked something
+	lsp  *lsp.Server
+
+	lspOnce sync.Once
+	lspAddr map[string]any // where the server listens, for the Lua side
+	lspErr  error
 }
 
 // Plugin is the plugin "filer".
 func Plugin(opts Options) sdk.Plugin {
 	p := &plugin{}
 	p.s = filer.NewSession(filer.Options{
-		Backends:   opts.Backends,
-		Trashes:    opts.Trashes,
-		Markers:    opts.Markers,
-		Reporters:  opts.Reporters,
-		MarksLater: p.marksLater,
+		Backends:    opts.Backends,
+		Trashes:     opts.Trashes,
+		Markers:     opts.Markers,
+		MarksLater:  p.marksLater,
+		Diagnostics: p.diagnostics,
 	})
+	p.lsp = lsp.New("goda-filer", p.s)
 	return p
+}
+
+// diagnostics sends the problems of the buffers to the LSP clients.
+func (p *plugin) diagnostics(bufs []filer.BufProblems) {
+	for _, b := range bufs {
+		ds := make([]lsp.Diagnostic, 0, len(b.Problems))
+		for _, pr := range b.Problems {
+			d := lsp.Diagnostic{
+				Range:    lsp.RangeOf(pr.Line, pr.Col, pr.EndCol),
+				Severity: pr.Severity,
+				Code:     pr.Code,
+				Source:   "goda-filer",
+				Message:  pr.Message,
+			}
+			for _, rel := range pr.Related {
+				d.RelatedInformation = append(d.RelatedInformation, lsp.RelatedInformation{
+					Location: lsp.Location{URI: rel.URI, Range: lsp.RangeOf(rel.Line, rel.Col, rel.EndCol)},
+					Message:  rel.Message,
+				})
+			}
+			ds = append(ds, d)
+		}
+		p.lsp.Publish(b.URI, ds)
+	}
+}
+
+// listen starts the language server, once: on a Unix socket of this
+// process ({pipe}), or on TCP of the loopback on MS-Windows ({host, port}).
+func (p *plugin) listen() (map[string]any, error) {
+	p.lspOnce.Do(func() {
+		var l net.Listener
+		if runtime.GOOS == "windows" {
+			l, p.lspErr = net.Listen("tcp", "127.0.0.1:0")
+			if p.lspErr == nil {
+				a := l.Addr().(*net.TCPAddr)
+				p.lspAddr = map[string]any{"host": "127.0.0.1", "port": a.Port}
+			}
+		} else {
+			dir := filepath.Join(os.TempDir(), fmt.Sprintf("goda-filer-%d", os.Getuid()))
+			sock := filepath.Join(dir, fmt.Sprintf("lsp-%d.sock", os.Getpid()))
+			l, p.lspErr = lsp.Listen("unix:" + sock)
+			p.lspAddr = map[string]any{"pipe": sock}
+		}
+		if p.lspErr != nil {
+			p.lspAddr = nil
+			return
+		}
+		go p.lsp.Serve(l)
+	})
+	return p.lspAddr, p.lspErr
 }
 
 // marksLater sends the editor the marks of a late marker (plugins.Late),
@@ -128,18 +189,19 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.page(ctx, buf, st)
 		},
-		// expand(buf, id, depth, state) -> {lines, hidden}: the lines to
-		// insert under the line of id, and how many of its entries are dot
-		// files not shown.
+		// expand(buf, id, depth, state, deep) -> {lines, hidden}: the lines
+		// to insert under the line of id (with every directory in it open,
+		// deep), and how many of its entries are dot files not shown.
 		"expand": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
 				buf, id, depth int
 				st             filer.State
+				deep           bool
 			)
-			if err := sdk.DecodeArgs(params, &buf, &id, &depth, sdk.Optional(&st)); err != nil {
+			if err := sdk.DecodeArgs(params, &buf, &id, &depth, sdk.Optional(&st), sdk.Optional(&deep)); err != nil {
 				return nil, err
 			}
-			lines, err := p.s.Expand(ctx, buf, id, depth, st)
+			lines, err := p.s.Expand(ctx, buf, id, depth, st, deep)
 			if err != nil {
 				return nil, err
 			}
@@ -161,7 +223,7 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.s.Entry(id)
 		},
-		// plan([{buf, lines, visible}]) -> {id, ops, simple, bufs}, or
+		// plan([{buf, uri, lines, visible, labels}]) -> {id, ops, simple, bufs}, or
 		// {problems, message} when the edits cannot be saved
 		"plan": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var edits []filer.Edit
@@ -176,7 +238,7 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return plan, err
 		},
-		// states([{buf, lines, visible}]) -> [{buf, states}]: what saving
+		// states([{buf, uri, lines, visible, labels}]) -> [{buf, states}]: what saving
 		// does to each line ("new", "copy", "moved" or ""), for the colours.
 		"states": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var edits []filer.Edit
@@ -185,9 +247,10 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.s.States(edits), nil
 		},
-		// check([{buf, lines, visible}]) -> {states, problems}: the states,
-		// and the problems that keep the edits from being saved (Diagnostic
-		// shaped, 0-based lines), for the colours and the diagnostics.
+		// check([{buf, uri, lines, visible, labels}]) -> {states, problems}:
+		// the states, for the colours, and the problems that keep the edits
+		// from being saved (Diagnostic shaped, 0-based lines), which the
+		// language server sends too.
 		"check": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var edits []filer.Edit
 			if err := sdk.DecodeArgs(params, &edits); err != nil {
@@ -211,23 +274,10 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			p.s.Discard(id)
 			return nil, nil
 		},
-		// long_label(id) -> {text, filetype, line}: the whole label of an
-		// entry, to edit in a buffer; line_label(id, text) -> the label
-		// of its line for that whole (backend.LongLabeler).
-		"long_label": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			var id int
-			if err := sdk.DecodeArgs(params, &id); err != nil {
-				return nil, err
-			}
-			return p.s.LongLabel(ctx, id)
-		},
-		"line_label": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			var id int
-			var text string
-			if err := sdk.DecodeArgs(params, &id, &text); err != nil {
-				return nil, err
-			}
-			return p.s.LineLabel(id, text)
+		// lsp() -> {pipe} or {host, port}: where the language server of the
+		// filer buffers listens (started at the first call).
+		"lsp": func(context.Context, sdk.Host, []any) (any, error) {
+			return p.listen()
 		},
 		// read(spec) -> {text, read_only}; write(spec, text): a file of a
 		// backend with no local path, in a buffer.

@@ -25,12 +25,10 @@ type pline struct {
 	kind  kind
 	final string // the path it ends at (in view.Key)
 
-	// A line of a labeled view: its name is that of its entry, and label
-	// is the text after its ID.
-	labeled bool
-	label   string
-	// A line of a view of a backend.Arranger: it may move (parseArranged).
-	arranged bool
+	// A line of a view of a backend.Editor (parseEdited), with its whole
+	// label and the label as read.
+	edited     bool
+	label, old string
 }
 
 type kind int
@@ -146,50 +144,20 @@ func (s *Session) parseBuffer(v *View, lines []string, ps *problems) []*pline {
 	return out
 }
 
-// parseLabeled parses the lines of a labeled view: each is an entry of the
-// view, in place, with its label. Lines are not added, copied or moved
-// there: a line without an ID, or a second line of an ID, is a problem.
-func (s *Session) parseLabeled(v *View, lines []string, ps *problems) []*pline {
-	var out []*pline
-	seen := map[int]bool{}
-	for i, text := range lines {
-		if strings.TrimSpace(text) == "" {
-			continue
-		}
-		indent, id, _, _, col, endCol := parseLine(text)
-		label := strings.TrimRight(text[col:], "\r \t")
-		pl := &pline{buf: v.Buf, view: v, lnum: i + 1, id: id, indent: indent, col: col, endCol: endCol, labeled: true, label: label}
-		n, ok := s.nodes[id]
-		switch {
-		case id == 0:
-			ps.at(pl, "labeled-new", "lines cannot be added here: edit the labels, or delete lines")
-		case !ok || n.Key != v.Key:
-			ps.at(pl, "unknown-entry", fmt.Sprintf("unknown entry /%d: undo the change", id))
-			pl.id = 0
-		case seen[id]:
-			ps.at(pl, "labeled-copy", "lines cannot be copied here: delete this one")
-		default:
-			seen[id] = true
-			pl.name, pl.dir, pl.final = backend.Base(n.Path), n.isDir(), n.Path
-		}
-		out = append(out, pl)
-	}
-	return out
-}
-
-// parseArranged parses the lines of a view of a backend.Arranger: a tree,
-// as parseBuffer reads it, of the entries of the view, with their labels.
-// A line moves (the backend says what that means), but is not copied: a
-// second line of an ID is a problem. A line without an ID is a new one,
-// its label its name.
-func (s *Session) parseArranged(v *View, lines []string, ps *problems) []*pline {
+// parseEdited parses the lines of a view of a backend.Editor: a tree, as
+// parseBuffer reads it, each line with its whole label: its text, then the
+// lines of the label of its entry after the first (of labels, those set
+// apart, by entry, else as read). A line keeps its entry wherever it goes:
+// what that means is the backend's, which checks the lines. In a labeled
+// view the name of a line of an entry is that of the entry (its text is
+// its label); else, and for a new line, it is the text.
+func (s *Session) parseEdited(v *View, lines []string, labels map[int]string, ps *problems) []*pline {
 	type frame struct {
 		indent int
 		pl     *pline
 	}
 	var stack []frame
 	var out []*pline
-	seen := map[int]bool{}
 	root := s.nodes[v.Root]
 	for i, text := range lines {
 		if strings.TrimSpace(text) == "" {
@@ -198,22 +166,30 @@ func (s *Session) parseArranged(v *View, lines []string, ps *problems) []*pline 
 		indent, id, name, dir, col, endCol := parseLine(text)
 		label := strings.TrimRight(text[col:], "\r \t")
 		pl := &pline{buf: v.Buf, view: v, lnum: i + 1, id: id, indent: indent, col: col, endCol: endCol,
-			labeled: true, arranged: true, label: label}
+			edited: true, name: name, dir: dir, label: label}
 		n, ok := s.nodes[id]
 		switch {
 		case id == 0:
-			pl.name, pl.dir = name, dir
 			if err := checkName(name); err != nil {
 				ps.at(pl, "bad-name", err.Error())
 			}
 		case !ok || n.Key != v.Key:
 			ps.at(pl, "unknown-entry", fmt.Sprintf("unknown entry /%d: undo the change", id))
 			pl.id = 0
-		case seen[id]:
-			ps.at(pl, "labeled-copy", "lines cannot be copied here: delete this one")
 		default:
-			seen[id] = true
-			pl.name, pl.dir = backend.Base(n.Path), n.isDir()
+			pl.dir, pl.old = n.isDir(), n.Label
+			if v.Labeled {
+				pl.name = backend.Base(n.Path)
+			} else if err := checkName(name); err != nil {
+				ps.at(pl, "bad-name", err.Error())
+			}
+			whole, set := labels[id]
+			if !set {
+				whole = n.Label
+			}
+			if _, rest, ok := strings.Cut(whole, "\n"); ok {
+				pl.label += "\n" + rest
+			}
 		}
 		for len(stack) > 0 && stack[len(stack)-1].indent >= indent {
 			stack = stack[:len(stack)-1]

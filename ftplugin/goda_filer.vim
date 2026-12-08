@@ -18,6 +18,8 @@ nmap <buffer> <nowait> <CR> <Plug>(goda-filer-select)
 nmap <buffer> <nowait> - <Plug>(goda-filer-parent)
 nmap <buffer> <nowait> za <Plug>(goda-filer-toggle)
 nmap <buffer> <nowait> zo <Plug>(goda-filer-expand)
+nmap <buffer> <nowait> zO <Plug>(goda-filer-expand-recursive)
+nmap <buffer> <nowait> zR <Plug>(goda-filer-expand-all)
 nmap <buffer> <nowait> zc <Plug>(goda-filer-collapse)
 nmap <buffer> <nowait> zM <Plug>(goda-filer-collapse-all)
 nmap <buffer> <nowait> gx <Plug>(goda-filer-system-open)
@@ -27,6 +29,8 @@ let b:undo_ftplugin = 'silent! nunmap <buffer> <CR>'
       \ . '| silent! nunmap <buffer> -'
       \ . '| silent! nunmap <buffer> za'
       \ . '| silent! nunmap <buffer> zo'
+      \ . '| silent! nunmap <buffer> zO'
+      \ . '| silent! nunmap <buffer> zR'
       \ . '| silent! nunmap <buffer> zc'
       \ . '| silent! nunmap <buffer> zM'
       \ . '| silent! nunmap <buffer> gx'

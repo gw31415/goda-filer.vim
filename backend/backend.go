@@ -3,11 +3,12 @@
 // the virtual trees of Git (the log, a commit, the index).
 //
 // A Backend must implement the seven methods of Backend. Everything else is
-// an optional capability (Mover, Copier, Purger, Linker, Localizer,
-// Labeler, Arranger, Ordered, Folded, Neighbor) found with a type assertion; the filer falls back to the
-// required methods when a backend lacks one. A backend is opened by a plugin (package plugins),
-// and so are the trash and the marks (Git status): they are plugins too,
-// not capabilities of a backend.
+// an optional capability found with a type assertion: Mover, Copier,
+// Purger, Linker and Localizer, which the filer uses in place of the
+// required methods when a backend has them; Editor, which saves the
+// buffers of the backend itself; Marker, Guide and Neighbor, which tell
+// about the entries. A backend is opened by a plugin (package plugins), and
+// so are the trash and the marks of other plugins (Git status).
 //
 // Paths are relative to the root of the backend, separated by "/", with no
 // leading "/". The root itself is "".
@@ -19,6 +20,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"sort"
 	"strings"
 	"time"
 )
@@ -65,21 +67,55 @@ type Entry struct {
 	Mode    fs.FileMode // 0 when the backend has none
 	Target  string      // the target of a Symlink, when known
 	LinkDir bool        // a Symlink to a directory: shown as one
-	// Label is the label of the entry, the text of its line, when it is not
-	// its name: the backends that are Labelers set it.
+	// Label is the text of the line of the entry, in a backend whose lines
+	// are labels (Info.Labeled): its status, the message of a commit. It
+	// may be of more than one line: the line shows the first, and editing
+	// the line changes the first (the whole is read and set apart, see
+	// lua/goda_filer).
 	Label string
+	// ReadOnly: the file cannot be written (in a backend that is not
+	// read-only as a whole).
+	ReadOnly bool
+}
+
+// FirstLine is the first line of a label: what its line shows.
+func FirstLine(label string) string {
+	first, _, _ := strings.Cut(label, "\n")
+	return first
 }
 
 // Info describes a backend.
 type Info struct {
-	Name             string // for the user: "local", "rclone drive:", "git status"
-	ReadOnly         bool
-	EmptyDirs        bool // can hold an empty directory
-	CaseInsensitive  bool
-	ModTimePrecision time.Duration
+	Name     string // for the user: "local", "rclone drive:", "git status"
+	ReadOnly bool
 	// Local is true for the local file system: the filer may apply a
 	// simple change without asking (auto_confirm).
 	Local bool
+	// Labeled: a line shows the label of its entry (Entry.Label), its name
+	// beside it and not part of the text. Such a buffer is edited only
+	// through an Editor (without one it is read-only).
+	Labeled bool
+	// Ordered: List gives the entries in the order they are shown (the
+	// commits of a log, newest first). Otherwise the filer sorts them
+	// (Sort).
+	Ordered bool
+}
+
+// Sort sorts entries as the filer shows them: the directories first, then
+// by name.
+func Sort(es []Entry) {
+	sort.SliceStable(es, func(i, j int) bool {
+		di := es[i].Type == Dir || es[i].LinkDir
+		dj := es[j].Type == Dir || es[j].LinkDir
+		if di != dj {
+			return di
+		}
+		a, b := strings.ToLower(es[i].Name), strings.ToLower(es[j].Name)
+		if a != b {
+			return a < b
+		}
+		return es[i].Name < es[j].Name
+	})
 }
 
 // PutHint tells Put about the data.
@@ -95,7 +131,8 @@ type Backend interface {
 	Info() Info
 	// Stat returns the entry at p ("" is the root, a Dir).
 	Stat(ctx context.Context, p string) (Entry, error)
-	// List returns the entries of the directory dir, in no special order.
+	// List returns the entries of the directory dir (in no special order,
+	// unless Info.Ordered).
 	List(ctx context.Context, dir string) ([]Entry, error)
 	// Open opens the file p for reading.
 	Open(ctx context.Context, p string) (io.ReadCloser, error)
@@ -140,43 +177,135 @@ type Localizer interface {
 	LocalPath(p string) (string, bool)
 }
 
-// The text of a line of a buffer is the label of its entry. The label of
-// an entry is its name, and editing it renames (Move), unless the backend
-// is a Labeler.
-//
-// Labeler is a backend whose entries have labels of their own (Entry.Label:
-// the Git status of a file, say). Its buffers show each line as the label,
-// the name beside it and not part of the text, and every directory open at
-// first. A line is changed by editing its label (Relabel), or deleted
-// (Remove); lines are not added, copied or moved there (but in an
-// Arranger), and names are not edited. Its files are read, not written.
-type Labeler interface {
-	// CheckRelabel checks a change of the label of p (Entry.Label) from
-	// old to new before it is saved: what it does, in a few words, and
-	// whether it can be undone (if not, the filer always asks first). An
-	// error refuses it.
-	CheckRelabel(p, old, new string) (what string, undoable bool, err error)
-	// Relabel makes the change.
-	Relabel(ctx context.Context, p, old, new string) error
-	// RemoveNote says what Remove (or RemoveAll) of p does, in a few
-	// words, when it is not a plain delete; "" otherwise.
-	RemoveNote(p string) string
+// Editor is a backend that saves its buffers itself. The filer saves the
+// buffers of other backends line by line (a new line is a Put or a Mkdir,
+// a line moved a Move, a line gone a Remove); an Editor gets the edited
+// lines of a buffer as a whole (Edit), and says what saving them does
+// (Check) and does it (Apply). What a line moved, added or gone means is
+// the backend's (a commit put under another: a fixup). The required
+// methods that change the backend are not used to save its buffers.
+type Editor interface {
+	// Check is what saving e does, for the user to confirm, or the
+	// problems that refuse it, and the warnings. quick: e is being edited
+	// (the editor shows the problems as it is typed): it must be quick,
+	// and may leave the changes and what takes long out. It changes
+	// nothing.
+	Check(ctx context.Context, e Edit, quick bool) ([]Change, []Problem)
+	// Apply saves e (Check found no problem).
+	Apply(ctx context.Context, e Edit) error
 }
 
-// Ordered is a backend whose List gives the entries of some directories in
-// the order they are to be shown (the commits of a log, newest first). The
-// filer sorts the entries of the others: the directories first, then by
-// name.
-type Ordered interface {
-	InOrder(dir string) bool
+// Edit is the lines of a buffer of an Editor, as saved: a tree of items.
+type Edit struct {
+	// Root is the directory the buffer shows.
+	Root string
+	// Items are the lines, in the order of the buffer.
+	Items []Item
+	// Gone are the entries the buffer showed that are on no line. An
+	// entry it did not show (in a closed directory) is on no line either,
+	// and stays with the line above it.
+	Gone []string
+	// Trash is the trash a delete goes to, as the user's configuration
+	// has it (nil when there is none).
+	Trash Trash
 }
 
-// Folded is a Labeler some of whose directories are shown closed when
-// first seen (the commits of a log, each of which opens to the files it
-// changed); the others are open then, as in every Labeler.
-type Folded interface {
-	Labeler
-	Folded(p string) bool
+// Item is a line of an Edit.
+type Item struct {
+	// Path is the entry of the line, as read; "" for a new line.
+	Path string
+	// At is where the line is now: the At of the line it is under (Root
+	// for none) joined with its name: the name of the entry in a labeled
+	// backend (Info.Labeled), else the name typed (without its "/").
+	At string
+	// Parent is the index in Items of the line it is under; -1 for none.
+	Parent int
+	Dir    bool
+	// Label is the whole label of the line: its text, with the lines of
+	// the label after the first (as read, or as set apart). Old is the
+	// label as read ("" for a new line).
+	Label, Old string
+}
+
+// Trash is where a delete goes instead of being for good.
+type Trash interface {
+	// Takes says whether p can go to the trash.
+	Takes(p string) bool
+	// Trash moves p there.
+	Trash(ctx context.Context, p string) error
+}
+
+// Change is what saving an Edit does, in a few words, about one item (an
+// index in Items; -1 for none). Undoable: it can be undone (if not, the
+// filer always asks first).
+type Change struct {
+	Item     int
+	What     string
+	Undoable bool
+}
+
+// Problem is why an Edit cannot be saved, at an item (an index in Items;
+// -1 for the whole buffer), or, a Warning, what it does that the user
+// should know: it is saved all the same, but always asked first.
+type Problem struct {
+	Item    int
+	Msg     string
+	Warning bool
+}
+
+// Marker is a backend that decorates its own entries: the marks of the
+// entries of dir, by name. It must be quick. The marks of the Markers of
+// the plugins (package plugins) come after them: for an entry marked by
+// both, the backend's.
+type Marker interface {
+	Marks(ctx context.Context, dir string, names []string) map[string]Mark
+}
+
+// Mark is a decoration of an entry.
+type Mark struct {
+	// Text is shown after the entry (its Git status), with its highlight
+	// group.
+	Text  string `json:"text"`
+	Group string `json:"group"`
+	// Prefix is shown before the text of the line (the date of a commit).
+	Prefix      string `json:"prefix,omitempty"`
+	PrefixGroup string `json:"prefix_group,omitempty"`
+	// Spans colour parts of the text of the line, as read.
+	Spans []Span `json:"spans,omitempty"`
+	// NameGroup colours the name shown beside the label in a labeled
+	// backend ("": as the filer colours it).
+	NameGroup string `json:"name_group,omitempty"`
+	// Icon is the icon of the entry, in place of the one the icon plugins
+	// (Lua) give it (a commit, say), with its highlight group.
+	Icon      string `json:"icon,omitempty"`
+	IconGroup string `json:"icon_group,omitempty"`
+}
+
+// Span is a part of the text of a line (after the ID): its bytes [Col,
+// End), and its highlight group.
+type Span struct {
+	Col   int    `json:"col"`
+	End   int    `json:"end"`
+	Group string `json:"group"`
+}
+
+// Guide is a backend that helps to write its lines (an editor's completion
+// and hover). The filer itself does not look at what they say.
+type Guide interface {
+	// Choices are the labels the entry p can be given, each with what
+	// giving it does; none when there is nothing to choose.
+	Choices(ctx context.Context, p string) []Choice
+	// Describe says what the entry p is, whose line is text now ("":
+	// nothing to say). Markdown.
+	Describe(ctx context.Context, p, text string) string
+}
+
+// Choice is a label an entry can be given.
+type Choice struct {
+	Label  string `json:"label"`
+	Action string `json:"action"` // what giving it does, in a few words
+	// Meaning is what the label says (Describe of it, when "").
+	Meaning string `json:"meaning,omitempty"`
 }
 
 // Neighbor is a backend whose entries and root lead to the roots of other
@@ -186,125 +315,13 @@ type Folded interface {
 // the files it changed) are not the backend's to say: the user's
 // configuration goes between them.
 type Neighbor interface {
-	// Link is the spec the entry p opens in place of itself (a commit of a
-	// log: its tree), as a directory.
-	Link(p string) string
-	// Up is the spec of the parent of the root of the backend (the log
-	// above the tree of a commit), and the name of the entry there that
-	// leads here.
-	Up() (spec, name string)
-}
-
-// Arranger is a Labeler whose lines can be moved as well: put in another
-// order (in a directory it lists in order, Ordered) or under another line,
-// and new directory lines typed to hold them. Lines are still not copied.
-// A buffer of an Arranger is saved as a whole: the filer gives the backend
-// the new arrangement of the lines (with their labels, and the entries
-// whose lines are gone), and the backend says what it does, step by step,
-// or refuses it, line by line. Relabel and Remove are not used for it.
-// What a moved line means is the backend's (the commits of a log: a new
-// order, or one commit put into another).
-type Arranger interface {
-	Labeler
-	// CheckArrange checks a new arrangement before it is saved: the steps
-	// it makes, for the user to confirm, or the problems that refuse it
-	// (each at a line, Line -1 for the whole buffer). It changes nothing.
-	CheckArrange(ctx context.Context, a Arrangement) ([]Step, []LineProblem)
-	// Arrange makes it.
-	Arrange(ctx context.Context, a Arrangement) error
-}
-
-// Arrangement is the lines of a buffer of an Arranger, as saved.
-type Arrangement struct {
-	// Root is the directory the buffer shows.
-	Root string
-	// Lines in the order of the buffer.
-	Lines []Placed
-	// Gone are the entries the buffer showed that are on no line. An
-	// entry it did not show (in a closed directory) is on no line either,
-	// and stays with the line above it.
-	Gone []string
-}
-
-// Placed is a line of an Arrangement.
-type Placed struct {
-	// Path is the entry of the line, as read; "" for a new line.
-	Path string
-	// At is where the line is now: the At of the line it is under (Root
-	// for none) joined with the name of its entry (the text typed, without
-	// its "/", for a new line).
-	At string
-	// Parent is the index in Lines of the line it is under; -1 for none.
-	Parent int
-	Label  string
-	Dir    bool
-	// Long is the whole label of the line, when it was edited in a buffer
-	// of its own (a LongLabeler) and the line still shows it (Label is
-	// its LineLabel); "" otherwise.
-	Long string
-}
-
-// LongLabeler is an Arranger some of whose labels are longer than a line
-// (the whole message of a commit): the line shows a label made of it
-// (LineLabel: the date and the subject), and the whole is edited in a
-// buffer of its own, then saved with the other lines (Placed.Long).
-type LongLabeler interface {
-	Arranger
-	// LongLabel is the whole label of p as read, and the filetype to edit
-	// it in ("" for none); ok is false when p has none.
-	LongLabel(ctx context.Context, p string) (text, filetype string, ok bool, err error)
-	// LineLabel is the label of the line of p whose whole label is text;
-	// an error refuses text.
-	LineLabel(p, text string) (string, error)
-}
-
-// Step is a change an Arrangement makes, in a few words.
-type Step struct {
-	What string
-	// Line is the line it is about (an index in Lines; -1 for none).
-	Line int
-}
-
-// LineProblem is why an Arrangement cannot be saved, at a line (an index
-// in Lines; -1 for the whole buffer), or, a Warning, what it does that the
-// user should know (it is saved all the same).
-type LineProblem struct {
-	Line    int
-	Msg     string
-	Warning bool
-}
-
-// ArrangeDiagnoser is an Arranger that tells, while its buffer is edited,
-// what it will say of the lines when they are saved (a warning, or a
-// problem CheckArrange will refuse), for the diagnostics. It is asked at
-// each change: it must be quick, and leave what takes long (finding the
-// conflicts) to CheckArrange. It changes nothing.
-type ArrangeDiagnoser interface {
-	Arranger
-	DiagnoseArrange(ctx context.Context, a Arrangement) []LineProblem
-}
-
-// LabelGuide is a Labeler that helps to write its labels: which labels an
-// entry can be given, and what a label means (an editor's completion and
-// hover, say). The filer itself does not look at what labels say.
-type LabelGuide interface {
-	Labeler
-	// LabelChoices are the labels p, whose label is old (as read), can be
-	// given (those CheckRelabel takes), each with what giving it does;
-	// none when there is nothing to choose.
-	LabelChoices(p, old string) []LabelChoice
-	// LabelMeaning is what the label of p says, in a few words ("": nothing
-	// to say).
-	LabelMeaning(p, label string) string
-}
-
-// LabelChoice is a label an entry can be given.
-type LabelChoice struct {
-	Label  string `json:"label"`
-	Action string `json:"action"` // what giving it does, in a few words
-	// Meaning is what the label says (LabelMeaning): the filer fills it
-	// in when the backend leaves it "".
-	Meaning string `json:"meaning,omitempty"`
+	// Enter is the spec the entry p opens, entered, in place of itself
+	// (a commit of a log: its tree), as a directory.
+	Enter(p string) string
+	// Parent is the spec of the parent of the root of the backend (the
+	// log above the tree of a commit), and the name of the entry there
+	// that leads here.
+	Parent() (spec, name string)
 }
 
 // Join joins path elements into a backend path ("" stays out).

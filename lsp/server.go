@@ -1,14 +1,11 @@
-// Package lsp is the built-in plugin "lsp" of goda-filer.vim, with the
-// capability Reporter: the edits that cannot be saved are shown by a
-// language server that sends diagnostics (textDocument/publishDiagnostics)
-// to every LSP client that has the filer buffer open. In the buffers of a
-// backend.LabelGuide (the Git status of gitstatus:) it also completes the labels
-// (textDocument/completion) and says what the label under the cursor means
-// (textDocument/hover). It runs in the host
-// process and listens on a Unix socket or TCP (Listen); a client that only
-// starts a command reaches the socket through one that copies stdin and
-// stdout to it (nc -U PATH). It has no editor side: the client is the
-// editor's, set up in the user's config.
+// Package lsp is the language server of goda-filer.vim: the problems
+// that keep the edits of the filer buffers from being saved (and the
+// warnings) are its diagnostics (textDocument/publishDiagnostics), sent to
+// every LSP client that has the buffer open; it completes the labels of
+// the lines (textDocument/completion) and says what an entry is
+// (textDocument/hover), as the backend tells (backend.Guide). It runs in
+// the host process, listens on a Unix socket or TCP (Listen), and the Lua
+// side attaches a client of Neovim to every filer buffer.
 package lsp
 
 import (
@@ -27,7 +24,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/gw31415/goda-filer.vim/plugins"
+	"github.com/gw31415/goda-filer.vim/backend"
 )
 
 // Position, Range, Location, Diagnostic: as LSP has them. The columns given
@@ -71,20 +68,23 @@ type Server struct {
 	diags     map[string][]Diagnostic // key(uri) ->
 	conns     map[*conn]bool
 	listeners []net.Listener
-	labels    plugins.Labels
+	lines     Lines
 }
 
-// UseLabels: the labels of the lines are completed and described by l
-// (plugins.LabelsUser). Without it there is nothing to complete.
-func (s *Server) UseLabels(l plugins.Labels) {
-	s.mu.Lock()
-	s.labels = l
-	s.mu.Unlock()
+// Lines tells about the lines of the documents (the filer buffers), each
+// given as its text: the line of an entry (with its ID), else ok is false.
+// col and end are the bytes of the text of the line after the ID.
+type Lines interface {
+	// Choices are the labels the entry can be given (backend.Guide).
+	Choices(line string) (choices []backend.Choice, col, end int, ok bool)
+	// Describe says what the entry is.
+	Describe(line string) (text string, col, end int, ok bool)
 }
 
-// New makes a server: name is its name to the clients (serverInfo).
-func New(name string) *Server {
-	return &Server{name: name, diags: map[string][]Diagnostic{}, conns: map[*conn]bool{}}
+// New makes a server: name is its name to the clients (serverInfo); lines
+// completes and describes the lines (nil: nothing to complete).
+func New(name string, lines Lines) *Server {
+	return &Server{name: name, lines: lines, diags: map[string][]Diagnostic{}, conns: map[*conn]bool{}}
 }
 
 // Publish sets the diagnostics of the document uri (none: an empty list),
@@ -461,7 +461,7 @@ func utf16Pos(lines []string, p Position) Position {
 
 // at is the line of a request on a position (completion, hover), the
 // column of the position in bytes, and the labels to ask.
-func (c *conn) at(params json.RawMessage) (lines []string, line string, col int, labels plugins.Labels, ok bool) {
+func (c *conn) at(params json.RawMessage) (lines []string, line string, col int, labels Lines, ok bool) {
 	var p struct {
 		TextDocument struct {
 			URI string `json:"uri"`
@@ -472,7 +472,7 @@ func (c *conn) at(params json.RawMessage) (lines []string, line string, col int,
 		return nil, "", 0, nil, false
 	}
 	c.s.mu.Lock()
-	labels = c.s.labels
+	labels = c.s.lines
 	c.s.mu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -491,7 +491,7 @@ func (c *conn) at(params json.RawMessage) (lines []string, line string, col int,
 // rangeIn is the bytes [col, end) of the line lnum, in the encoding of
 // the client.
 func (c *conn) rangeIn(lines []string, lnum, col, end int) Range {
-	r := rangeOf(lnum, col, end)
+	r := RangeOf(lnum, col, end)
 	if !c.utf8 {
 		r = utf16Range(lines, r)
 	}
@@ -514,7 +514,7 @@ func (c *conn) complete(params json.RawMessage) any {
 	if !ok {
 		return empty
 	}
-	choices, col, end, ok := labels.LabelChoices(line)
+	choices, col, end, ok := labels.Choices(line)
 	if !ok || len(choices) == 0 || cur < col {
 		return empty
 	}
@@ -533,7 +533,7 @@ func (c *conn) complete(params json.RawMessage) any {
 		}
 		if ch.Meaning != "" {
 			item["labelDetails"] = map[string]any{"description": ch.Action}
-			item["documentation"] = map[string]any{"kind": "markdown", "value": "`" + ch.Label + "` " + ch.Meaning}
+			item["documentation"] = map[string]any{"kind": "markdown", "value": ch.Meaning}
 		}
 		items = append(items, item)
 	}
@@ -546,7 +546,7 @@ func (c *conn) hover(params json.RawMessage) any {
 	if !ok {
 		return nil
 	}
-	meaning, col, end, ok := labels.LabelMeaning(line)
+	meaning, col, end, ok := labels.Describe(line)
 	if !ok || meaning == "" {
 		return nil
 	}
@@ -554,7 +554,7 @@ func (c *conn) hover(params json.RawMessage) any {
 	r := c.rangeIn(lines, lineOf(params), col, end)
 	c.mu.Unlock()
 	return map[string]any{
-		"contents": map[string]any{"kind": "markdown", "value": "`" + line[col:end] + "` " + meaning},
+		"contents": map[string]any{"kind": "markdown", "value": meaning},
 		"range":    r,
 	}
 }
@@ -573,4 +573,9 @@ func byteCol(s string, n int) int {
 		}
 	}
 	return len(s)
+}
+
+// RangeOf is the range of the bytes [col, end) of the line (0-based).
+func RangeOf(line, col, end int) Range {
+	return Range{Start: Position{Line: line, Character: col}, End: Position{Line: line, Character: end}}
 }

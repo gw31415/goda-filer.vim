@@ -6,18 +6,19 @@ import (
 	"github.com/gw31415/goda-filer.vim/backend"
 )
 
-// The Backend is a backend.LabelGuide: the letters a file can be given, and
+// The Backend is a backend.Guide: the letters a file can be given, and
 // what letters say (for an editor's completion and hover).
 
-// LabelChoices are the letters that stage, unstage or discard p (those
-// CheckRelabel takes), and the letters it has, as read.
-func (b *Backend) LabelChoices(p, old string) []backend.LabelChoice {
-	it, err := b.item(context.Background(), p)
-	if err != nil || it.label() != old {
+// Choices are the letters that stage, unstage or discard p (those Check
+// takes), and the letters it has.
+func (b *Backend) Choices(ctx context.Context, p string) []backend.Choice {
+	it, err := b.item(ctx, p)
+	if err != nil {
 		return nil
 	}
+	old := it.label()
 	ox, oy := it.x, it.y
-	var cs []backend.LabelChoice
+	var cs []backend.Choice
 	add := func(label, action string) {
 		for _, c := range cs {
 			if c.Label == label {
@@ -25,7 +26,7 @@ func (b *Backend) LabelChoices(p, old string) []backend.LabelChoice {
 			}
 		}
 		if _, err := letters(it, old, label); err == nil {
-			cs = append(cs, backend.LabelChoice{Label: label, Action: action})
+			cs = append(cs, backend.Choice{Label: label, Action: action})
 		}
 	}
 	switch {
@@ -63,7 +64,7 @@ func (b *Backend) LabelChoices(p, old string) []backend.LabelChoice {
 		}
 	}
 	if len(cs) > 0 {
-		cs = append(cs, backend.LabelChoice{Label: old, Action: "今のまま"})
+		cs = append(cs, backend.Choice{Label: old, Action: "今のまま"})
 	}
 	return cs
 }
@@ -88,8 +89,16 @@ var words = map[byte]string{
 	'C': "コピー",
 }
 
-// LabelMeaning says what the letters say (git status --short, . for none).
-func (b *Backend) LabelMeaning(p, label string) string {
+// Describe says what the letters of the line of p say (git status
+// --short, . for none).
+func (b *Backend) Describe(ctx context.Context, p, label string) string {
+	if m := meaning(label); m != "" {
+		return "`" + label + "` " + m
+	}
+	return ""
+}
+
+func meaning(label string) string {
 	if len(label) != 2 {
 		return ""
 	}

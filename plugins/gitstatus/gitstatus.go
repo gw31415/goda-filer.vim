@@ -7,29 +7,32 @@
 // the tree of the changed files, one line each. The label of a file (the
 // text of its line) is its status, the two letters of `git status --short`
 // with "." for none: the index, then the work tree. The name is shown
-// beside it, not text (the backend is a backend.Labeler).
+// beside it, not text (Info.Labeled).
 //
 //	M.  a.txt      changed, staged
 //	.M  b.txt      changed, not staged
 //	??  c.txt      untracked
 //
-// Saving an edit of the letters runs Git; lines never move:
+// Saving an edit of the letters runs Git (the backend is a
+// backend.Editor); lines never move, and none is added:
 //
 //	the index letter from . to a letter (.M → M., ?? → A.)   git add (stage)
 //	the index letter from a letter to . (M. → .M, A. → ??)   git restore --staged (unstage)
 //	the work tree letter to . (.M → .., MM → M.)             git restore --worktree (discard)
 //	a deleted line                                           back to HEAD (git restore
 //	                                                         --source=HEAD); an untracked
-//	                                                         file is deleted (to the trash)
+//	                                                         file is deleted (to the trash,
+//	                                                         when there is one)
 //
 // A conflict is marked resolved with an index letter (UU → M.). A discard
 // and a delete cannot be undone, so the filer always asks first; a stage
 // or an unstage alone may be saved without asking (auto_confirm_simple).
 // A file in the work tree has its local path, so the editor opens the file
-// itself; a deleted one is read from the index or HEAD.
+// itself; a deleted one is read (read-only) from the index or HEAD.
 //
-// Marker colours the letters of this backend by status; list it in
-// godafiler.Options.Markers before the marker of package git.
+// The backend colours the letters by status, and gives a directory the
+// number of files in it (backend.Marker); it completes the letters and
+// says what they mean (backend.Guide).
 package gitstatus
 
 import (
@@ -48,7 +51,6 @@ import (
 	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // ttl is how long a `git status` is reused: the filer asks for many
@@ -255,7 +257,7 @@ func (s *snapshot) under(p string) []item {
 func (b *Backend) Info() backend.Info {
 	// Local: a stage or an unstage may be saved without the confirm window
 	// when the configuration allows it; a discard or a delete always asks.
-	return backend.Info{Name: "git status", ModTimePrecision: time.Nanosecond, Local: true}
+	return backend.Info{Name: "git status", Local: true, Labeled: true}
 }
 
 func (b *Backend) entry(s *snapshot, p string) (backend.Entry, error) {
@@ -267,7 +269,8 @@ func (b *Backend) entry(s *snapshot, p string) (backend.Entry, error) {
 	if !ok {
 		return backend.Entry{}, fmt.Errorf("%s: %w", p, fs.ErrNotExist)
 	}
-	e := backend.Entry{Name: name, Type: backend.File, Size: -1, Label: it.label()}
+	// A file deleted in the work tree is read from the index or HEAD.
+	e := backend.Entry{Name: name, Type: backend.File, Size: -1, Label: it.label(), ReadOnly: it.x == 'D' || it.y == 'D'}
 	full := filepath.Join(b.Top, filepath.FromSlash(it.path))
 	if fi, err := os.Lstat(full); err == nil {
 		e.ModTime, e.Mode = fi.ModTime(), fi.Mode()
@@ -362,17 +365,6 @@ func (b *Backend) LocalPath(p string) (string, bool) {
 	return full, true
 }
 
-// NoTrash keeps everything but an untracked file out of the trash: a delete
-// of it is a restore to HEAD, done by RemoveAll (plugins/trash).
-func (b *Backend) NoTrash(p string) bool {
-	s := b.cached()
-	if s == nil {
-		return true
-	}
-	it, ok := s.files[p]
-	return !ok || !it.untracked()
-}
-
 var errEdit = errors.New("git status: only the status letters are edited, and lines deleted")
 
 func (b *Backend) Put(ctx context.Context, p string, r io.Reader, h backend.PutHint) (backend.Entry, error) {
@@ -383,14 +375,8 @@ func (b *Backend) Mkdir(ctx context.Context, dir string) error {
 	return fmt.Errorf("%s: %w", dir, errEdit)
 }
 
-// Move and Copy refuse (and so the filer does not copy through Open and
-// Put).
-func (b *Backend) Move(ctx context.Context, src, dst string) error {
-	return fmt.Errorf("%s: %w", dst, errEdit)
-}
-
-func (b *Backend) Copy(ctx context.Context, src, dst string) error {
-	return fmt.Errorf("%s: %w", dst, errEdit)
+func (b *Backend) Remove(ctx context.Context, p string) error {
+	return fmt.Errorf("%s: %w", p, errEdit)
 }
 
 // change is what a change of the letters of a file does.
@@ -474,99 +460,181 @@ func (b *Backend) item(ctx context.Context, p string) (item, error) {
 	return it, nil
 }
 
-// CheckRelabel says what a change of the letters of p does.
-func (b *Backend) CheckRelabel(p, old, new string) (string, bool, error) {
-	it, err := b.item(context.Background(), p)
-	if err != nil {
-		return "", false, err
-	}
-	c, err := letters(it, old, new)
-	if err != nil {
-		return "", false, err
-	}
-	switch {
-	case c.add:
-		return "stage", true, nil
-	case c.unstage && c.discard:
-		return "unstage and discard the change", false, nil
-	case c.unstage:
-		return "unstage", true, nil
-	case c.discard:
-		return "discard the change in the work tree", false, nil
-	}
-	return "nothing", true, nil
+// edit is what saving an Edit does: the files to stage, to unstage and to
+// discard, the entries to put back to HEAD, and the changes and problems
+// to tell.
+type edit struct {
+	add, unstage, discard []item
+	restore               []string
+	changes               []backend.Change
+	problems              []backend.Problem
 }
 
-// Relabel stages, unstages or discards, as the letters say.
-func (b *Backend) Relabel(ctx context.Context, p, old, new string) error {
-	it, err := b.item(ctx, p)
-	if err != nil {
-		return err
-	}
-	c, err := letters(it, old, new)
-	if err != nil {
-		return err
-	}
-	defer b.forget()
-	its := []item{it}
-	if c.add {
-		return b.add(ctx, its)
-	}
-	if c.unstage {
-		if err := b.unstage(ctx, its); err != nil {
-			return err
-		}
-	}
-	if c.discard {
-		return b.discard(ctx, its)
-	}
-	return nil
+func (ed *edit) refuse(i int, format string, args ...any) {
+	ed.problems = append(ed.problems, backend.Problem{Item: i, Msg: fmt.Sprintf(format, args...)})
 }
 
-// RemoveNote says what deleting the line of p does.
-func (b *Backend) RemoveNote(p string) string {
-	s := b.cached()
-	if s == nil {
-		return "back to HEAD"
-	}
-	if it, ok := s.files[p]; ok {
+// analyze reads an Edit against the status s.
+func (b *Backend) analyze(s *snapshot, e backend.Edit) *edit {
+	ed := &edit{}
+	seen := map[string]bool{}
+	for i, x := range e.Items {
 		switch {
-		case it.untracked():
-			return "delete the untracked file"
-		case !it.inHead():
-			return "back to HEAD: delete the new file"
+		case x.Path == "":
+			ed.refuse(i, "lines cannot be added here: edit the letters, or delete lines")
+			continue
+		case seen[x.Path]:
+			ed.refuse(i, "lines cannot be copied here: delete this one")
+			continue
+		case x.At != x.Path:
+			ed.refuse(i, "lines do not move here: put it back in %s/", backend.Parent(x.Path))
+			continue
 		}
-		return "back to HEAD"
+		seen[x.Path] = true
+		if x.Label == x.Old {
+			continue
+		}
+		it, ok := s.files[x.Path]
+		if !ok {
+			if x.Dir {
+				ed.refuse(i, "a directory has no status: delete its line to put what is in it back to HEAD")
+			} else {
+				ed.refuse(i, "%s is not changed any more: read the list again", x.Path)
+			}
+			continue
+		}
+		c, err := letters(it, x.Old, x.Label)
+		if err != nil {
+			ed.refuse(i, "%v", err)
+			continue
+		}
+		var what string
+		undoable := true
+		switch {
+		case c.add:
+			what = "stage"
+			ed.add = append(ed.add, it)
+		case c.unstage && c.discard:
+			what, undoable = "unstage and discard the change of", false
+		case c.unstage:
+			what = "unstage"
+		case c.discard:
+			what, undoable = "discard the change in the work tree of", false
+		default:
+			continue
+		}
+		if c.unstage {
+			ed.unstage = append(ed.unstage, it)
+		}
+		if c.discard {
+			ed.discard = append(ed.discard, it)
+		}
+		ed.changes = append(ed.changes, backend.Change{Item: i, What: what + " " + x.Path, Undoable: undoable})
+	}
+	// A line gone puts its entry back to HEAD (the top one of a tree gone
+	// takes the rest).
+	gone := map[string]bool{}
+	for _, p := range e.Gone {
+		gone[p] = true
+	}
+	for _, p := range e.Gone {
+		top := true
+		for q := backend.Parent(p); q != ""; q = backend.Parent(q) {
+			if gone[q] {
+				top = false
+			}
+		}
+		if !top {
+			continue
+		}
+		its := s.under(p)
+		if len(its) == 0 {
+			ed.refuse(-1, "%s is not changed any more: read the list again", p)
+			continue
+		}
+		ed.restore = append(ed.restore, p)
+		ed.changes = append(ed.changes, backend.Change{Item: -1, What: restoreNote(p, its, e.Trash)})
+	}
+	return ed
+}
+
+// restoreNote says what putting p (with the items its) back to HEAD does.
+func restoreNote(p string, its []item, trash backend.Trash) string {
+	if len(its) == 1 && its[0].path == p {
+		it := its[0]
+		switch {
+		case it.untracked() && trash != nil && trash.Takes(p):
+			return "trash the untracked file " + p
+		case it.untracked():
+			return "delete the untracked file " + p
+		case !it.inHead():
+			return "put " + p + " back to HEAD: delete the new file"
+		}
+		return "put " + p + " back to HEAD"
 	}
 	n := 0
-	for _, it := range s.under(p) {
+	for _, it := range its {
 		if !it.inHead() {
 			n++
 		}
 	}
 	if n > 0 {
-		return fmt.Sprintf("back to HEAD, deleting %d new or untracked files", n)
+		return fmt.Sprintf("put %s/ back to HEAD, deleting %d new or untracked files", p, n)
 	}
-	return "back to HEAD"
+	return "put " + p + "/ back to HEAD"
 }
 
-func (b *Backend) Remove(ctx context.Context, p string) error {
-	return b.RemoveAll(ctx, p)
+// Check says what saving the letters and the lines gone does
+// (backend.Editor). It is quick either way.
+func (b *Backend) Check(ctx context.Context, e backend.Edit, quick bool) ([]backend.Change, []backend.Problem) {
+	s, err := b.status(ctx)
+	if err != nil {
+		return nil, []backend.Problem{{Item: -1, Msg: err.Error()}}
+	}
+	ed := b.analyze(s, e)
+	return ed.changes, ed.problems
 }
 
-// RemoveAll puts the file or directory p back to HEAD: its changes in the
-// index and the work tree undone, and a file not in HEAD (new or
-// untracked) deleted.
-func (b *Backend) RemoveAll(ctx context.Context, p string) error {
+// Apply stages, unstages and discards as the letters say, and puts the
+// entries of the lines gone back to HEAD.
+func (b *Backend) Apply(ctx context.Context, e backend.Edit) error {
+	b.forget()
 	s, err := b.status(ctx)
 	if err != nil {
 		return err
 	}
-	its := s.under(p)
-	if len(its) == 0 {
-		return fmt.Errorf("%s: %w", p, fs.ErrNotExist)
-	}
 	defer b.forget()
+	ed := b.analyze(s, e)
+	if len(ed.problems) > 0 {
+		return fmt.Errorf("%s", ed.problems[0].Msg)
+	}
+	if len(ed.add) > 0 {
+		if err := b.add(ctx, ed.add); err != nil {
+			return err
+		}
+	}
+	if len(ed.unstage) > 0 {
+		if err := b.unstage(ctx, ed.unstage); err != nil {
+			return err
+		}
+	}
+	if len(ed.discard) > 0 {
+		if err := b.discard(ctx, ed.discard); err != nil {
+			return err
+		}
+	}
+	for _, p := range ed.restore {
+		if err := b.restore(ctx, s.under(p), e.Trash); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// restore puts its back to HEAD: their changes in the index and the work
+// tree undone, and a file not in HEAD (new or untracked) deleted (an
+// untracked one to the trash, when it takes it).
+func (b *Backend) restore(ctx context.Context, its []item, trash backend.Trash) error {
 	var tracked, untracked []item
 	for _, it := range its {
 		if it.untracked() {
@@ -580,7 +648,17 @@ func (b *Backend) RemoveAll(ctx context.Context, p string) error {
 			return err
 		}
 	}
-	return b.removeFiles(untracked)
+	var gone []item
+	for _, it := range untracked {
+		if trash != nil && trash.Takes(it.path) {
+			if err := trash.Trash(ctx, it.path); err != nil {
+				return err
+			}
+			continue
+		}
+		gone = append(gone, it)
+	}
+	return b.removeFiles(gone)
 }
 
 func pathspec(its []item, origs bool) []byte {
@@ -662,45 +740,45 @@ func (b *Backend) removeFiles(its []item) error {
 	return nil
 }
 
-// Marker colours the letters of the files of this backend by their status
-// (a mark with no text), and marks a directory with the number of files in
-// it. Every entry of this backend gets one, so that no later marker marks
-// them; other backends get none.
-func Marker() plugins.Marker {
-	return plugins.MarkerFunc(func(ctx context.Context, bb backend.Backend, dir string, names []string) (map[string]plugins.Mark, error) {
-		b, ok := bb.(*Backend)
-		if !ok {
-			return nil, nil
+// Marks colour the letters of the files by their status, and give a
+// directory the number of files in it (backend.Marker).
+func (b *Backend) Marks(ctx context.Context, dir string, names []string) map[string]backend.Mark {
+	s, err := b.status(ctx)
+	if err != nil {
+		return nil
+	}
+	marks := map[string]backend.Mark{}
+	for _, n := range names {
+		p := backend.Join(dir, n)
+		if it, ok := s.files[p]; ok {
+			marks[n] = backend.Mark{Spans: []backend.Span{{Col: 0, End: 2, Group: group(it)}}}
+		} else if c := len(s.under(p)); c > 0 {
+			marks[n] = backend.Mark{Text: fmt.Sprint(c), Group: "Comment"}
+		} else {
+			marks[n] = backend.Mark{}
 		}
-		s, err := b.status(ctx)
-		if err != nil {
-			return nil, nil
-		}
-		marks := map[string]plugins.Mark{}
-		for _, n := range names {
-			p := backend.Join(dir, n)
-			if it, ok := s.files[p]; ok {
-				marks[n] = mark(it)
-			} else if c := len(s.under(p)); c > 0 {
-				marks[n] = plugins.Mark{Text: fmt.Sprint(c), Group: "Comment"}
-			} else {
-				marks[n] = plugins.Mark{}
-			}
-		}
-		return marks, nil
-	})
+	}
+	return marks
 }
 
-func mark(it item) plugins.Mark {
+func group(it item) string {
 	switch {
 	case it.conflict():
-		return plugins.Mark{Group: "GodaFilerGitConflict"}
+		return "GodaFilerGitConflict"
 	case it.untracked():
-		return plugins.Mark{Group: "GodaFilerGitUntracked"}
+		return "GodaFilerGitUntracked"
 	case it.y == 'D':
-		return plugins.Mark{Group: "GodaFilerGitDeleted"}
+		return "GodaFilerGitDeleted"
 	case it.y != '.':
-		return plugins.Mark{Group: "GodaFilerGitModified"}
+		return "GodaFilerGitModified"
 	}
-	return plugins.Mark{Group: "GodaFilerGitStaged"}
+	return "GodaFilerGitStaged"
 }
+
+// The Backend is of these capabilities.
+var (
+	_ backend.Editor    = (*Backend)(nil)
+	_ backend.Marker    = (*Backend)(nil)
+	_ backend.Guide     = (*Backend)(nil)
+	_ backend.Localizer = (*Backend)(nil)
+)

@@ -84,7 +84,10 @@ end
 --
 -- The text of a line is the label of its entry: its name, or, when the
 -- backend has labels of its own (st.root.labeled: the Git status, say),
--- that label, the name then shown after it (not text).
+-- the first line of that label, the name then shown after it (not text).
+-- The mark of an entry (meta.mark, of the backend or a marker) gives its
+-- icon, a text before the line's (prefix) and after it, and colours parts
+-- of the line (spans, as read).
 function M.decorate(buf, st)
   if not vim.api.nvim_buf_is_valid(buf) then
     return
@@ -137,9 +140,17 @@ function M.decorate(buf, st)
           end
           table.insert(eol, { name .. (dir and '/' or ''), ng })
         end
-      else
+      end
+      local before = {}
+      if not labeled then
+        table.insert(before, { ic .. ' ', ichl })
+      end
+      if meta and meta.mark and (meta.mark.prefix or '') ~= '' then
+        table.insert(before, { meta.mark.prefix, (meta.mark.prefix_group or '') ~= '' and meta.mark.prefix_group or 'Comment' })
+      end
+      if #before > 0 then
         pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, {
-          virt_text = { { ic .. ' ', ichl } },
+          virt_text = before,
           virt_text_pos = 'inline',
           priority = 100,
         })
@@ -153,10 +164,9 @@ function M.decorate(buf, st)
         group = 'GodaFilerCopy'
       elseif state == 'moved' then
         group = 'GodaFilerMoved'
-      elseif labeled and meta and line:sub(p.col + 1):gsub('%s+$', '') ~= (meta.label or '') then
+      elseif labeled and meta and ((line:sub(p.col + 1):gsub('%s+$', '')) ~= (meta.label or ''):match('^[^\n]*')
+          or st.labels and st.labels[p.id]) then
         group = 'GodaFilerMoved'
-      elseif labeled and meta and meta.mark and (meta.mark.group or '') ~= '' and (meta.mark.text or '') == '' then
-        group = meta.mark.group
       elseif meta and meta.type == 'link' then
         group = 'GodaFilerLink'
       elseif meta and meta.exec then
@@ -166,8 +176,8 @@ function M.decorate(buf, st)
         pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, {
           end_col = #line, hl_group = group, priority = 90,
         })
-      elseif labeled and meta and meta.mark and meta.mark.spans then
-        -- Parts of the label the marker colours (the label as read).
+      elseif meta and meta.mark and meta.mark.spans then
+        -- Parts of the text the mark colours (as read).
         for _, s in ipairs(meta.mark.spans) do
           pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col + s.col, {
             end_col = math.min(p.col + s['end'], #line), hl_group = s.group, priority = 90,

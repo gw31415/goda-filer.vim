@@ -8,7 +8,7 @@ core はファイラの編集・計画・実行と描画だけを持ち、ロー
 |---|---|---|---|
 | Go | バックエンド（root を開く） | spec のドメインで選ぶ | local・rclone・gitstatus・gitlog |
 | Go | ゴミ箱（削除をゴミ箱へ） | 並べた順に聞き、最初に引き受けたもの。どれも引き受けなければ完全に削除 | trash |
-| Go | 印（項目の印） | 並べた全部。同じ項目は先に並べたもの | git・gitstatus・gitlog |
+| Go | 印（項目の印） | 並べた全部。同じ項目は先に並べたもの。バックエンド自身の印（`backend.Marker`）が先 | git |
 | Lua | `icon`（項目のアイコン） | `order` の小さい順に聞き、最初に返したもの。どれも返さなければ ▸・▾ と空白 | （無し。下の例） |
 
 ## Go のプラグイン
@@ -31,7 +31,6 @@ func main() {
 - `Backends`: バックエンドをドメインの名前ごとに書く。spec の `ドメイン:` より後ろがそのバックエンドに渡る。名前は英小文字で始まり、英小文字・数字・`-`・`_` だけを使う。名前が正しくなければ、どの spec を開いてもそのことがエラーで出る。
 - `Trashes`: ゴミ箱を並べる。名前は要らない。
 - `Markers`: 印を並べる。名前は要らない。コマンドを走らせるなど時間のかかる印は `plugins.Late` を実装する（`Late()` が true を返す）。一覧はその印を少し（50ms）しか待たず、間に合わなければ前に付けた印のまま出して、印は答えが来てから付け足す（`git.New()` がそう。忙しいマシンで git を待って開くのが遅くならないように）。
-- `Reporters`: 保存できない編集の一覧（`plugins.Problem`）を、確かめるたびにバッファごとに受け取るものを並べる。言語サーバーに渡すのに使う（[詳しい説明](details.md#lsp-で出す)）。`Report` はエディタの要求の中で呼ばれるので、待たせない。ラベルの補完とホバーのように行のラベルについて知りたいプラグインは `plugins.LabelsUser` を実装すると、起動のときに `plugins.Labels`（行の文字を渡すと候補・意味とラベルの位置を返す）を受け取る（`lsp.Reporter` がそう）。
 
 | 関数 | 場所 | 何をするか |
 |---|---|---|
@@ -39,20 +38,37 @@ func main() {
 | `rclonefs.Opener()` | `plugins/rclonefs` | rclone のリモート（`remote:path`・`:backend,opt=val:path`）。開けるリモートの種類は `main.go` が import する rclone のバックエンド |
 | `trash.New()` | `plugins/trash` | ローカルのファイルの削除をゴミ箱へ（macOS は `~/.Trash`、ほかは freedesktop.org のゴミ箱） |
 | `git.New()` | `plugins/git` | ローカルの Git の作業ツリーで、名前の後ろに状態（M・A・?・! など）を出す。git を待たない印（`plugins.Late`） |
-| `gitstatus.Opener()`・`gitstatus.Marker()` | `plugins/gitstatus` | Git の変更の一覧を開く。行の文字は状態の2文字（`M.`・`.M`・`??` など）で、書き換えるとステージする・外す・変更を捨てる（[詳しい説明](gitstatus.md)） |
-| `gitlog.Domains{…}` の `LogOpener()`・`TreeOpener()`・`ChangesOpener()`、`gitlog.Marker()` | `plugins/gitlog` | Git の履歴を読むだけで開く。コミットの一覧、コミットのツリー全体、コミットで変わったファイルだけの3つのドメイン（[詳しい説明](gitlog.md)） |
-| `lsp.Reporter(addr)` | `plugins/lsp` | 保存できない編集を、診断だけの言語サーバーで出す（`unix:PATH`・`tcp:HOST:PORT`。[詳しい説明](details.md#lsp-で出す)） |
+| `gitstatus.Opener()` | `plugins/gitstatus` | Git の変更の一覧を開く。行の文字は状態の2文字（`M.`・`.M`・`??` など）で、書き換えるとステージする・外す・変更を捨てる（[詳しい説明](gitstatus.md)） |
+| `gitlog.Domains{…}` の `LogOpener()`・`TreeOpener()`・`ChangesOpener()` | `plugins/gitlog` | Git の履歴を開く。コミットの一覧（編集すると履歴の書き換え）、コミットのツリー全体、コミットで変わったファイルだけの3つのドメイン（[詳しい説明](gitlog.md)） |
 
 バックエンドを書くときは `backend.Opener` を実装する。`OpenRoot(ctx, path)` はドメインより後ろのパスを受け取り、`backend.Root{B, Key, Dir}` を返す。`Key` は spec のうち `Dir` より前の部分（local なら `/`、rclone なら `gdrive:`）で、バッファの名前は `ドメイン:` + `Key` + `Dir` になる。開けないパスにはエラーを返す。
 
-行の文字は項目のラベルで、ふつうはラベルが名前になる（書き換えると名前の変更）。バックエンドが `backend.Labeler` を実装すると、項目は名前とは別のラベル（`Entry.Label`）を持ち、行の文字はそのラベルになって、書き換えの保存は `Relabel` になる。名前は行の後ろに飾りの文字で出る。そのバッファでは行を足す・移す・複製することはできず、行を消すと `Remove` になる。`gitstatus` がその例。さらに `backend.LabelGuide` を実装すると、項目ごとに書けるラベルとその意味を言えるようになり、LSP の補完とホバーに出る（[詳しい説明](details.md#lsp-で出す)）。core はラベルの中身を見ない。ラベルの一部に色を付けるには、印（`plugins.Mark`）の `Spans`（ラベルのバイトの範囲とハイライト）を使い、後ろに出る名前の色は `NameGroup` で、アイコンは `Icon`・`IconGroup` で変える（アイコンのプラグインより先）。
+`backend.Backend` の7つのメソッド（`Info`・`Stat`・`List`・`Open`・`Put`・`Mkdir`・`Remove`）が要るもので、ほかは型アサーションで見つける任意の能力。core は形式ごとの特別扱いを持たず、どのバックエンドもこの能力だけで扱う。
 
-ほかに、形式によらない任意の能力がある。
+| 能力 | 何をするか |
+|---|---|
+| `Mover`・`Copier`・`Purger`・`Linker`・`Localizer` | 移動・コピー・中身ごとの削除・シンボリックリンク・ローカルのパス。無ければ必須のメソッドで代える（コピーは `Open` と `Put`） |
+| `Editor` | バッファの保存を自分で行う（下） |
+| `Marker` | 自分の項目の印（`backend.Mark`）。プラグインの印より先 |
+| `Guide` | 項目に書けるラベルと説明。組み込みの言語サーバーの補完とホバーになる（[詳しい説明](details.md#組み込みの言語サーバー)） |
+| `Neighbor` | 項目や root が、ほかのバックエンドの root（spec）につながる。`Enter(p)` はその項目に入ったとき代わりに開く spec（`(goda-filer-enter)`。ファイルなら `<CR>`）、`Parent()` は root の親の spec とそこでの項目の名前（`(goda-filer-parent)` で移り、カーソルをその項目に置く）。無いものは `""` |
 
-- `backend.Arranger`: `Labeler` のうち、行を動かせるもの。行の入れ替え（`Ordered` のディレクトリでの順）、別の行の下への移動、それを入れる新しいディレクトリの行を書いてよい（複製はできない）。保存では、バッファの行全部の新しい並び（`backend.Arrangement`: 各行の元のパス・今の位置 `At`・親の行・ラベル、行の無くなった項目）を一度に渡し、バックエンドが `CheckArrange` で手順（確認の窓に出る）か、行ごとの拒否の理由（診断に出る）を返し、`Arrange` で行う。`Relabel`・`Remove` は使わない。さらに `backend.ArrangeDiagnoser` を実装すると、編集している間にも `DiagnoseArrange` で行ごとのエラーや警告（`Warning`。保存は止めない）を返せ、診断に出る（変更のたびに呼ばれるので速く済ませる）。さらに `backend.LongLabeler` を実装すると、ラベルが1行より長い項目（コミットのメッセージ全体）を、Lua の `long_label(buf, lnum)` で読み、`set_long_label(buf, id, text)` で書ける。行は `LineLabel` の返すラベルになり、全体はファイラの `:w` でほかの行と一緒に `Placed.Long` として渡る（行がそのラベルを出している間だけ）。ファイラは1行だけを出し、全体をどこでどう編集するか（別のバッファ、浮動ウィンドウなど）は利用者が作る（[Git の履歴](gitlog.md#履歴の書き換え)に例）。動かした行が何を意味するかはバックエンドが決める。`gitlog` がその例（コミットの並べ替え・reword・fixup）。また、`Labeler` の開くファイルは読むだけで、書き戻せない。
-- `backend.Ordered`: `InOrder(dir)` が真のディレクトリは、`List` の返した順のまま出す（コミットを新しい順に、など）。ほかはディレクトリを先に名前順に並べる。
-- `backend.Folded`: `Labeler` のうち、`Folded(p)` が真のディレクトリは最初に閉じて出す（ほかは `Labeler` のとおり開いて出る）。
-- `backend.Neighbor`: 項目や root が、ほかのバックエンドの root（spec）につながる。`Link(p)` はその項目に入ったとき代わりに開く spec（ディレクトリなら `(goda-filer-enter)`、ファイルなら `<CR>` で移る）、`Up()` は root の親の spec とそこでの項目の名前（`(goda-filer-parent)` で移り、カーソルをその項目に置く）。無いものは `""` を返す。`gitlog` がその例。同じ場所の別の見え方（コミットのツリー全体と変わったファイルだけ、など）はバックエンドが決めず、ユーザーの設定が spec を書き換えて行き来する。
+`Info` はバックエンドの性質を言う。`ReadOnly`（書けない）、`Local`（ローカルのファイル。小さな変更を確認なしで保存してよい）、`Labeled`、`Ordered`（`List` の順のまま出す。ほかはディレクトリを先に名前順に並べる。`backend.Sort`）。`Entry.ReadOnly` は、書けるバックエンドの中の書けないファイル。
+
+### ラベルと Editor
+
+行の文字は項目のラベルで、ふつうはラベルが名前になる（書き換えると名前の変更）。`Info.Labeled` のバックエンドでは、項目は名前とは別のラベル（`Entry.Label`。状態の2文字、コミットのメッセージ）を持ち、行の文字はそのラベルになる。名前は行の後ろに飾りの文字で出る。ラベルは複数行でもよく、行には1行目が出て、行を書き換えると1行目が変わる。全体は Lua の `label(buf, lnum)` で読み、`set_label(buf, id, text)` で書く（編集の UI は利用者が作る。[Git の履歴](gitlog.md#履歴の書き換え)に例）。
+
+`Labeled` のバッファを保存できるのは、バックエンドが `backend.Editor` のときだけ（無ければ読むだけ）。`Editor` は、core が行ごとに `Put`・`Move`・`Remove` にする代わりに、バッファの行全体（`backend.Edit`: 各行の元のパス・今の位置 `At`・親の行・ラベル全体と元のラベル、行の無くなった項目、ゴミ箱）を一度に受け取る。
+
+- `Check(ctx, e, quick)`: 保存で何が起きるか（`Change`: 行・説明・取り消せるか。確認の窓に出る）と、止める理由・警告（`Problem`: 行・説明・`Warning`。診断に出る。警告は保存を止めず、確認の窓にも出る）。`quick` は編集している間（変更のたびに呼ばれる）で、時間のかかることは省いてよい。何も変えない。
+- `Apply(ctx, e)`: 保存する。
+
+行を動かす・足す・消すことが何を意味するかはバックエンドが決める。`gitstatus`（ステージ・変更を捨てる）と `gitlog`（並べ替え・reword・fixup・変更の移動）がその例。core はラベルの中身を見ない。
+
+### 印
+
+印（`backend.Mark`）は項目の飾り。`Text`・`Group`（行の後ろの文字）、`Prefix`・`PrefixGroup`（行の文字の前。コミットの日付）、`Spans`（行の文字のバイトの範囲とハイライト）、`NameGroup`（`Labeled` のバッファで後ろに出る名前の色）、`Icon`・`IconGroup`（アイコンのプラグインより先）。
 
 ## Lua のプラグイン
 

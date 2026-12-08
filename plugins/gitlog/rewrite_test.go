@@ -10,14 +10,12 @@ import (
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/filer"
-	"github.com/gw31415/goda-filer.vim/plugins"
 	"github.com/gw31415/goda-filer.vim/plugins/gitlog"
 )
 
 func sessionOf(d gitlog.Domains) *filer.Session {
 	return filer.NewSession(filer.Options{
 		Backends: map[string]backend.Opener{d.Log: d.LogOpener(), d.Tree: d.TreeOpener()},
-		Markers:  []plugins.Marker{gitlog.Marker()},
 	})
 }
 
@@ -60,7 +58,7 @@ func logView(t *testing.T, s *filer.Session, buf int, dir string, open ...string
 	var exp []int
 	for _, l := range ls {
 		for _, o := range open {
-			if strings.HasSuffix(l.Label, " "+o) {
+			if backend.FirstLine(l.Label) == o {
 				exp = append(exp, l.ID)
 			}
 		}
@@ -88,12 +86,12 @@ func logView(t *testing.T, s *filer.Session, buf int, dir string, open ...string
 	return v
 }
 
-// at is the index of the line whose label ends with " "+subject, or whose
-// name is name.
+// at is the index of the line whose subject (the first line of its label)
+// is s, or whose name is s.
 func (v *view) at(t *testing.T, s string) int {
 	t.Helper()
 	for i, l := range v.lines {
-		if strings.HasSuffix(l.Label, " "+s) || (l.Label == "" && l.Name == s) {
+		if (l.Label != "" && backend.FirstLine(l.Label) == s) || (l.Label == "" && l.Name == s) {
 			return i
 		}
 	}
@@ -186,7 +184,7 @@ func TestRewriteOrder(t *testing.T) {
 	}
 	// The log shows the new history.
 	v = logView(t, s, 1, dir)
-	if !strings.HasSuffix(v.lines[0].Label, " three") {
+	if backend.FirstLine(v.lines[0].Label) != "three" {
 		t.Fatalf("log %q", v.shown())
 	}
 }
@@ -209,11 +207,11 @@ func TestRewriteReword(t *testing.T) {
 	if got := run(t, dir, "log", "-1", "--format=%an %ad", "--date=iso", "HEAD~2"); !strings.HasPrefix(got, "t 2026-12-01") {
 		t.Fatalf("author %q", got)
 	}
-	// The date is not edited.
+	// The subject is not left empty.
 	v = logView(t, s, 1, dir)
 	ls = lines(v)
-	ls[0] = strings.Replace(ls[0], "2026-12-01", "2026-12-02", 1)
-	refusedAs(t, s, v.edited(ls), "date")
+	ls[0] = strings.TrimSuffix(ls[0], "four")
+	refusedAs(t, s, v.edited(ls), "subject is empty")
 }
 
 func TestRewriteFixup(t *testing.T) {
@@ -358,7 +356,7 @@ func TestRewriteRefused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("pushed %v: %v", c.p, err)
 		}
-		if !slices.ContainsFunc(notes(p), func(n string) bool { return strings.HasPrefix(n, "warning: ") && strings.Contains(n, "pushed") }) {
+		if !slices.ContainsFunc(p.Ops, func(op *filer.Op) bool { return op.Kind == "warning" && strings.Contains(op.Note, "pushed") }) {
 			t.Fatalf("pushed %v: notes %q", c.p, notes(p))
 		}
 		ws.Discard(p.ID)
@@ -417,8 +415,8 @@ func TestRewriteOpenLineAlone(t *testing.T) {
 }
 
 // The message of a commit made anew is kept byte for byte (a subject of
-// two lines, an indented body, a trailer, no newline added); a reword
-// replaces the subject paragraph only.
+// two lines, an indented body, a trailer, no newline added); a line edited
+// replaces the first line of the message only.
 func TestRewriteMessage(t *testing.T) {
 	dir := history(t)
 	msg := "subject of\ntwo lines\n\nbody\n\n    indented\n# not a comment\n\nSigned-off-by: t <t@t>\n"
@@ -442,10 +440,10 @@ func TestRewriteMessage(t *testing.T) {
 	}
 	v = logView(t, s, 1, dir)
 	ls = lines(v)
-	i := v.at(t, "subject of two lines")
-	ls[i] = strings.TrimSuffix(ls[i], "subject of two lines") + "one line"
+	i := v.at(t, "subject of")
+	ls[i] = strings.TrimSuffix(ls[i], "subject of") + "the subject of"
 	save(t, s, v.edited(ls))
-	if got, want := raw("HEAD"), "one line\n"+msg[len("subject of\ntwo lines\n"):]; got != want {
+	if got, want := raw("HEAD"), "the "+msg; got != want {
 		t.Fatalf("reworded %q, want %q", got, want)
 	}
 	if got := run(t, dir, "log", "-1", "--format=%an <%ae> %ad", "--date=raw", "HEAD"); got != run(t, dir, "log", "-1", "--format=%an <%ae> %ad", "--date=raw", "ORIG_HEAD") {
@@ -453,51 +451,52 @@ func TestRewriteMessage(t *testing.T) {
 	}
 }
 
-// The whole message, edited in a buffer of its own, is saved with the line
-// that shows it; not once the line says something else.
+// The whole message, set apart from the line (Edit.Labels), is saved with
+// the line: its first line as the line says.
 func TestRewriteWholeMessage(t *testing.T) {
 	dir := history(t)
 	s := newSession()
 	v := logView(t, s, 1, dir)
 	i := v.at(t, "two")
 	id := v.lines[i].ID
-	ll, err := s.LongLabel(ctx, id)
-	if err != nil || ll.Text != "two\n\nthe body of two\n" || ll.Filetype != "gitcommit" || ll.Line != v.lines[i].Label {
-		t.Fatalf("long label %+v %v", ll, err)
+	if v.lines[i].Label != "two\n\nthe body of two\n" {
+		t.Fatalf("label %q", v.lines[i].Label)
 	}
 	msg := "deux,\nen deux lignes\n\nun corps\nde deux lignes\n\nCo-authored-by: x <x@x>\n"
-	line, err := s.LineLabel(id, msg)
-	if err != nil || !strings.HasSuffix(line, " deux, en deux lignes") {
-		t.Fatalf("line label %q %v", line, err)
-	}
-	if _, err := s.LineLabel(id, "\n\n"); err == nil {
-		t.Fatal("a message with no subject")
-	}
-	// The line edited since: the whole message is not used.
+	// The line edited too: the first line of the message.
 	ls := lines(v)
-	ls[i] = strings.TrimSuffix(ls[i], v.lines[i].Label) + strings.Replace(line, "deux,", "trois,", 1)
+	ls[i] = strings.TrimSuffix(ls[i], "two") + "trois,"
 	e := v.edited(ls)
-	e.Long = []filer.LongEdit{{ID: id, Text: msg}}
+	e.Labels = []filer.LabelEdit{{ID: id, Text: msg}}
 	save(t, s, e)
-	if got := run(t, dir, "log", "-1", "--format=%B", "HEAD~2"); got != "trois, en deux lignes\n\nthe body of two" {
-		t.Fatalf("message %q", got)
+	_, raw, _ := strings.Cut(run(t, dir, "cat-file", "commit", "HEAD~2")+"\n", "\n\n")
+	if want := "trois," + msg[len("deux,"):]; raw != want {
+		t.Fatalf("message %q, want %q", raw, want)
 	}
-	// The line that shows it.
+	// The line as the message says: the message as it is.
 	v = logView(t, s, 1, dir)
-	i = v.at(t, "trois, en deux lignes")
-	id = v.lines[i].ID
-	line, _ = s.LineLabel(id, msg)
+	i = v.at(t, "trois,")
 	ls = lines(v)
-	ls[i] = strings.TrimSuffix(ls[i], v.lines[i].Label) + line
+	ls[i] = strings.TrimSuffix(ls[i], "trois,") + "deux,"
 	e = v.edited(ls)
-	e.Long = []filer.LongEdit{{ID: id, Text: msg}}
+	e.Labels = []filer.LabelEdit{{ID: v.lines[i].ID, Text: msg}}
 	p := save(t, s, e)
-	if !slices.ContainsFunc(notes(p), func(n string) bool { return strings.HasSuffix(n, "(the whole message)") }) {
+	if !slices.Contains(notes(p), "reword "+v.lines[i].Name+": trois, → deux,") {
 		t.Fatalf("notes %q", notes(p))
 	}
-	_, raw, _ := strings.Cut(run(t, dir, "cat-file", "commit", "HEAD~2")+"\n", "\n\n")
+	_, raw, _ = strings.Cut(run(t, dir, "cat-file", "commit", "HEAD~2")+"\n", "\n\n")
 	if raw != msg {
 		t.Fatalf("message %q", raw)
 	}
 	eq(t, subjects(t, dir), []string{"four", "three", "deux, en deux lignes", "one"})
+	// The body alone.
+	v = logView(t, s, 1, dir)
+	i = v.at(t, "deux,")
+	e = v.edited(lines(v))
+	e.Labels = []filer.LabelEdit{{ID: v.lines[i].ID, Text: "deux,\n\nautre corps\n"}}
+	p = save(t, s, e)
+	if !slices.Contains(notes(p), "reword "+v.lines[i].Name+": the message after the subject") {
+		t.Fatalf("notes %q", notes(p))
+	}
+	eq(t, subjects(t, dir), []string{"four", "three", "deux,", "one"})
 }

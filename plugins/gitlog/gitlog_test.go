@@ -13,7 +13,6 @@ import (
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/filer"
-	"github.com/gw31415/goda-filer.vim/plugins"
 	"github.com/gw31415/goda-filer.vim/plugins/gitlog"
 )
 
@@ -71,7 +70,6 @@ func newSession() *filer.Session {
 		Backends: map[string]backend.Opener{
 			git.Log: git.LogOpener(), git.Tree: git.TreeOpener(), "gitdiff": git.ChangesOpener(),
 		},
-		Markers: []plugins.Marker{gitlog.Marker()},
 	})
 }
 
@@ -118,9 +116,9 @@ func open(t *testing.T, s *filer.Session, buf int, spec string) *view {
 func (v *view) shown() []string {
 	var out []string
 	for _, l := range v.lines {
-		s := strings.Repeat("  ", l.Depth)
+		s := strings.Repeat("  ", l.Depth) + l.Mark.Prefix
 		if l.Label != "" {
-			s += l.Label + " | "
+			s += backend.FirstLine(l.Label) + " | "
 		}
 		s += l.Name
 		if l.Type == "dir" {
@@ -167,7 +165,7 @@ func TestLog(t *testing.T) {
 		"2026-12-01 change | " + second + "/ (HEAD -> main, tag: v1)",
 		"2026-12-01 init | " + first + "/",
 	})
-	if ls[0].Expanded || ls[0].Mark.NameGroup != "GodaFilerGitHash" || len(ls[0].Mark.Spans) != 1 {
+	if ls[0].Expanded || ls[0].Mark.NameGroup != "GodaFilerGitHash" || len(ls[0].Mark.Spans) != 0 || ls[0].Label != "change\n" {
 		t.Fatalf("line %+v", ls[0])
 	}
 	// Opened, a commit shows the files it changed.
@@ -194,7 +192,7 @@ func TestLog(t *testing.T) {
 	}
 	// A commit opens its tree.
 	e, err := s.Entry(v.id(second))
-	if err != nil || e.Link != "gittree:"+top+":"+second || !e.Dir {
+	if err != nil || e.Enter != "gittree:"+top+":"+second || !e.Dir {
 		t.Fatalf("entry %+v %v", e, err)
 	}
 	// A file in it reads as it is in the commit; one it deleted, as it was.

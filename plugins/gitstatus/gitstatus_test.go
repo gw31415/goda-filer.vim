@@ -101,6 +101,8 @@ type buf struct {
 	visible []int
 	names   map[int]string // id -> indent + name (+ "/")
 	open    []int
+	all     bool // every directory open (when first seen)
+	seen    map[int]bool
 }
 
 var idRe = regexp.MustCompile(`^(\s*)/(\d+) `)
@@ -110,7 +112,7 @@ func open(t *testing.T, s *filer.Session, n int, spec string) *buf {
 	if _, err := s.Open(ctx, n, spec); err != nil {
 		t.Fatal(err)
 	}
-	b := &buf{t: t, s: s, n: n}
+	b := &buf{t: t, s: s, n: n, all: true}
 	b.render()
 	return b
 }
@@ -121,6 +123,23 @@ func (b *buf) render() {
 	ls, err := b.s.Render(ctx, b.n, filer.State{Hidden: true, Expanded: b.open})
 	if err != nil {
 		b.t.Fatal(err)
+	}
+	if b.all {
+		if b.seen == nil {
+			b.seen = map[int]bool{}
+		}
+		more := false
+		for _, l := range ls {
+			if l.Type == "dir" && !l.Expanded && !b.seen[l.ID] {
+				b.open = append(b.open, l.ID)
+				more = true
+			}
+			b.seen[l.ID] = true
+		}
+		if more {
+			b.render()
+			return
+		}
 	}
 	b.lines, b.visible, b.open, b.names = nil, nil, nil, map[int]string{}
 	for _, l := range ls {
@@ -186,7 +205,6 @@ func newSession() *filer.Session {
 	return filer.NewSession(filer.Options{
 		Backends: map[string]backend.Opener{"gitstatus": gitstatus.Opener()},
 		Trashes:  []plugins.Trash{trash.New()},
-		Markers:  []plugins.Marker{gitstatus.Marker()},
 	})
 }
 
@@ -323,7 +341,7 @@ func TestStageUnstageDiscard(t *testing.T) {
 		t.Fatal("stage and unstage are not simple")
 	}
 	for _, op := range p.Ops {
-		if op.Kind != "relabel" {
+		if op.Kind != "edit" {
 			t.Fatalf("op %+v", op)
 		}
 	}
@@ -345,7 +363,7 @@ func TestStageUnstageDiscard(t *testing.T) {
 	b.relabel("new.txt", "A.")
 	save(t, s, b)
 	b.relabel("new.txt", "??")
-	if p := save(t, s, b); !p.Simple || p.Ops[0].Note != "unstage" {
+	if p := save(t, s, b); !p.Simple || p.Ops[0].Note != "unstage new.txt" {
 		t.Fatalf("plan %+v", p)
 	}
 	if !slices.Contains(status(t, dir), "?? new.txt") {
@@ -358,7 +376,7 @@ func TestStageUnstageDiscard(t *testing.T) {
 	// A partly staged file: MM to M. stages the rest (simple).
 	b.relabel("sub/c.txt", "M.")
 	p = save(t, s, b)
-	if !p.Simple || p.Ops[0].Note != "stage" {
+	if !p.Simple || p.Ops[0].Note != "stage sub/c.txt" {
 		t.Fatalf("plan %+v %+v", p, p.Ops[0])
 	}
 	same(t, status(t, dir), []string{" M a.txt", "?? dir/n.txt", "?? new.txt", "D  sub/d.txt", "M  b.txt", "M  sub/c.txt"})
@@ -381,7 +399,7 @@ func TestUnstageAndDiscard(t *testing.T) {
 	b := open(t, s, 1, "gitstatus:"+dir)
 	b.relabel("sub/c.txt", "..")
 	p := save(t, s, b)
-	if p.Simple || p.Ops[0].Note != "unstage and discard the change" {
+	if p.Simple || p.Ops[0].Note != "unstage and discard the change of sub/c.txt" {
 		t.Fatalf("plan %+v %+v", p, p.Ops[0])
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, "sub/c.txt")); string(got) != "sub/c.txt\n" {
@@ -399,14 +417,13 @@ func TestDeleteIsBackToHead(t *testing.T) {
 	b.del("sub/d.txt")
 	b.del("new.txt")
 	p := plan(t, s, b)
-	kinds := map[string]string{}
+	var notes []string
 	for _, op := range p.Ops {
-		kinds[op.Src] = op.Kind + " " + op.Note
+		notes = append(notes, op.Kind+" "+op.Note)
 	}
-	key := "gitstatus:" + filepath.ToSlash(dir) + ":"
-	if kinds[key+"a.txt"] != "delete back to HEAD" || kinds[key+"new.txt"] != "trash delete the untracked file" {
-		t.Fatalf("ops %v", kinds)
-	}
+	slices.Sort(notes)
+	eq(t, notes, []string{"edit put a.txt back to HEAD", "edit put sub/c.txt back to HEAD",
+		"edit put sub/d.txt back to HEAD", "edit trash the untracked file new.txt"})
 	if p.Simple {
 		t.Fatal("a delete is simple")
 	}
@@ -424,9 +441,10 @@ func TestDeleteIsBackToHead(t *testing.T) {
 
 	// A directory: what is in it, untracked files deleted.
 	b.render()
+	b.del("dir/n.txt")
 	b.del("dir")
 	p = plan(t, s, b)
-	if len(p.Ops) != 1 || p.Ops[0].Note != "back to HEAD, deleting 1 new or untracked files" {
+	if len(p.Ops) != 1 || p.Ops[0].Note != "put dir/ back to HEAD, deleting 1 new or untracked files" {
 		t.Fatalf("ops %+v", p.Ops[0])
 	}
 	save(t, s, b)
@@ -441,28 +459,25 @@ func TestRefused(t *testing.T) {
 		code string
 		edit func(b *buf)
 	}{
-		{"bad-label", func(b *buf) { b.relabel("a.txt", "X.") }},             // another index letter
-		{"bad-label", func(b *buf) { b.relabel("b.txt", ".A") }},             // another work tree letter
-		{"bad-label", func(b *buf) { b.relabel("b.txt", "M") }},              // one letter
-		{"bad-label", func(b *buf) { b.relabel("new.txt", "..") }},           // untracked to nothing
-		{"bad-label", func(b *buf) { b.relabel("sub", "M.") }},               // a directory
-		{"labeled-new", func(b *buf) { b.lines = append(b.lines, "x.txt") }}, // a new line
-		{"labeled-copy", func(b *buf) { b.lines = append(b.lines, b.lines[b.at("a.txt")]) }},
+		{"bad-edit", func(b *buf) { b.relabel("a.txt", "X.") }},           // another index letter
+		{"bad-edit", func(b *buf) { b.relabel("b.txt", ".A") }},           // another work tree letter
+		{"bad-edit", func(b *buf) { b.relabel("b.txt", "M") }},            // one letter
+		{"bad-edit", func(b *buf) { b.relabel("new.txt", "..") }},         // untracked to nothing
+		{"bad-edit", func(b *buf) { b.relabel("sub", "M.") }},             // a directory
+		{"bad-edit", func(b *buf) { b.lines = append(b.lines, "x.txt") }}, // a new line
+		{"bad-edit", func(b *buf) { b.lines = append(b.lines, b.lines[b.at("a.txt")]) }},
 	} {
 		b.render()
 		c.edit(b)
 		refused(t, s, c.code, b)
 	}
-	// A line moved under another directory is still the same entry, in
-	// place: nothing to save.
+	// A line moved under another directory.
 	b.render()
 	i := b.at("b.txt")
 	line := b.lines[i]
 	b.lines = slices.Delete(b.lines, i, i+1)
 	b.lines = slices.Insert(b.lines, b.at("sub/c.txt"), "  "+line)
-	if p := plan(t, s, b); len(p.Ops) != 0 {
-		t.Fatalf("ops %+v", p.Ops)
-	}
+	refused(t, s, "bad-edit", b)
 	same(t, status(t, dir), []string{" D sub/d.txt", " M b.txt", "?? dir/n.txt", "?? new.txt", "M  a.txt", "MM sub/c.txt"})
 }
 
@@ -483,7 +498,7 @@ func TestConflict(t *testing.T) {
 	b := open(t, s, 1, "gitstatus:"+dir)
 	eq(t, b.shown(), []string{"UU f.txt"})
 	b.relabel("f.txt", "..")
-	refused(t, s, "bad-label", b)
+	refused(t, s, "bad-edit", b)
 	write(t, dir, "f.txt", "resolved\n")
 	b.render()
 	b.relabel("f.txt", "M.")
@@ -517,21 +532,23 @@ func TestEmpty(t *testing.T) {
 func TestMarker(t *testing.T) {
 	dir := repo(t)
 	b := gitstatus.New(dir)
-	m := gitstatus.Marker()
-	got, _ := m.Marks(ctx, b, "sub", []string{"c.txt", "d.txt"})
-	if got["c.txt"].Group != "GodaFilerGitModified" || got["d.txt"].Group != "GodaFilerGitDeleted" || got["c.txt"].Text != "" {
+	group := func(m backend.Mark) string {
+		if len(m.Spans) != 1 || m.Spans[0].Col != 0 || m.Spans[0].End != 2 {
+			t.Fatalf("spans %+v", m)
+		}
+		return m.Spans[0].Group
+	}
+	got := b.Marks(ctx, "sub", []string{"c.txt", "d.txt"})
+	if group(got["c.txt"]) != "GodaFilerGitModified" || group(got["d.txt"]) != "GodaFilerGitDeleted" || got["c.txt"].Text != "" {
 		t.Fatalf("marks %+v", got)
 	}
-	got, _ = m.Marks(ctx, b, "", []string{"a.txt", "sub", "new.txt"})
-	if got["a.txt"].Group != "GodaFilerGitStaged" || got["sub"].Text != "2" || got["new.txt"].Group != "GodaFilerGitUntracked" {
+	got = b.Marks(ctx, "", []string{"a.txt", "sub", "new.txt"})
+	if group(got["a.txt"]) != "GodaFilerGitStaged" || got["sub"].Text != "2" || group(got["new.txt"]) != "GodaFilerGitUntracked" {
 		t.Fatalf("marks %+v", got)
-	}
-	if got, _ := m.Marks(ctx, nil, "", []string{"x"}); got != nil {
-		t.Fatalf("marks of another backend %+v", got)
 	}
 }
 
-// The choices of each file (the Session's plugins.Labels), and that each is
+// The choices of each file (the Session's lsp.Lines), and that each is
 // saved without a problem.
 func TestLabelChoices(t *testing.T) {
 	dir := repo(t)
@@ -541,7 +558,7 @@ func TestLabelChoices(t *testing.T) {
 	b := open(t, s, 1, "gitstatus:"+dir)
 	choices := func(p string) string {
 		t.Helper()
-		cs, col, end, ok := s.LabelChoices(b.lines[b.at(p)])
+		cs, col, end, ok := s.Choices(b.lines[b.at(p)])
 		if !ok || b.lines[b.at(p)][col:end] != idRe.ReplaceAllString(b.lines[b.at(p)], "") {
 			t.Fatalf("%s: ok %v [%d, %d)", p, ok, col, end)
 		}
@@ -567,15 +584,15 @@ func TestLabelChoices(t *testing.T) {
 		}
 	}
 	// No choices for a directory; no line of an entry: not ok.
-	if cs, _, _, ok := s.LabelChoices(b.lines[b.at("sub")]); !ok || len(cs) != 0 {
+	if cs, _, _, ok := s.Choices(b.lines[b.at("sub")]); !ok || len(cs) != 0 {
 		t.Errorf("sub: %v %v", cs, ok)
 	}
-	if _, _, _, ok := s.LabelChoices("  new"); ok {
+	if _, _, _, ok := s.Choices("  new"); ok {
 		t.Error("a line with no ID")
 	}
 	// Each choice is taken.
 	for _, p := range []string{"a.txt", "b.txt", "sub/c.txt", "sub/d.txt", "new.txt", "added.txt"} {
-		cs, _, _, _ := s.LabelChoices(b.lines[b.at(p)])
+		cs, _, _, _ := s.Choices(b.lines[b.at(p)])
 		for _, c := range cs {
 			saved := slices.Clone(b.lines)
 			b.relabel(p, c.Label)
@@ -588,14 +605,14 @@ func TestLabelChoices(t *testing.T) {
 	// The meaning of the label as written now.
 	b.relabel("b.txt", "M.")
 	for line, want := range map[string]string{
-		b.lines[b.at("b.txt")]:   "ステージ済み: 変更、作業ツリー: なし",
-		b.lines[b.at("new.txt")]: "未追跡",
+		b.lines[b.at("b.txt")]:   "`M.` ステージ済み: 変更、作業ツリー: なし",
+		b.lines[b.at("new.txt")]: "`??` 未追跡",
 	} {
-		if got, _, _, ok := s.LabelMeaning(line); !ok || got != want {
+		if got, _, _, ok := s.Describe(line); !ok || got != want {
 			t.Errorf("%q: %q %v", line, got, ok)
 		}
 	}
-	if _, _, _, ok := s.LabelMeaning(b.lines[b.at("sub")]); ok {
-		t.Error("meaning of a directory")
+	if got, _, _, _ := s.Describe(b.lines[b.at("sub")]); got != "" {
+		t.Errorf("meaning of a directory: %q", got)
 	}
 }

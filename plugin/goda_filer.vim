@@ -11,7 +11,7 @@ let g:loaded_goda_filer = 1
 
 " The actions, for the maps of the filer buffers (see ftplugin/goda_filer.vim):
 "   nmap <buffer> <Leader>. <Plug>(goda-filer-toggle-hidden)
-for s:action in ['select', 'parent', 'toggle', 'expand', 'collapse', 'collapse_all',
+for s:action in ['select', 'parent', 'toggle', 'expand', 'expand_recursive', 'expand_all', 'collapse', 'collapse_all',
       \ 'system_open', 'refresh', 'enter', 'toggle_hidden']
   execute printf('nnoremap <silent> <Plug>(goda-filer-%s) <Cmd>lua require(''goda_filer'').run(''%s'')<CR>',
         \ substitute(s:action, '_', '-', 'g'), s:action)

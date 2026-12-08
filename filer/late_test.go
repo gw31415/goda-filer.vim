@@ -21,7 +21,7 @@ type slowMarker struct {
 
 func (*slowMarker) Late() bool { return true }
 
-func (m *slowMarker) Marks(ctx context.Context, _ backend.Backend, _ string, names []string) (map[string]plugins.Mark, error) {
+func (m *slowMarker) Marks(ctx context.Context, _ backend.Backend, _ string, names []string) (map[string]backend.Mark, error) {
 	m.mu.Lock()
 	delay, text := m.delay, m.text
 	m.mu.Unlock()
@@ -30,9 +30,9 @@ func (m *slowMarker) Marks(ctx context.Context, _ backend.Backend, _ string, nam
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	out := map[string]plugins.Mark{}
+	out := map[string]backend.Mark{}
 	for _, n := range names {
-		out[n] = plugins.Mark{Text: text, Group: "G"}
+		out[n] = backend.Mark{Text: text, Group: "G"}
 	}
 	return out, nil
 }

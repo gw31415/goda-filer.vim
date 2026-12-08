@@ -47,10 +47,8 @@ func main() {
 		// A delete of a local file goes to the trash (leave it out for
 		// deletes for good).
 		Trashes: []plugins.Trash{trash.New()},
-		// The entries in a Git work tree show their status, and the
-		// status letters of gitstatus: are coloured (before git.New(), which
-		// would mark them again); the changes of a commit and the refs of the
-		// log are marked.
-		Markers: []plugins.Marker{gitstatus.Marker(), gitlog.Marker(), git.New()},
+		// The entries in a Git work tree show their status (gitstatus: and
+		// the log mark their own entries themselves).
+		Markers: []plugins.Marker{git.New()},
 	}))
 }

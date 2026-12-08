@@ -253,7 +253,7 @@ run('never replaces', function()
   check('not saved', asked, nil)
   check('message', msg and msg:find('already exists') ~= nil, true)
   vim.wait(200, function() return false end)
-  check('shown', vim.tbl_map(function(d) return d.code end, vim.diagnostic.get(buf, { namespace = filer.diagnostic_namespace() })), { 'exists' })
+  check('shown', vim.tbl_map(function(d) return d.code end, filer._problems(buf)), { 'exists' })
   check('kept', vim.fn.readfile(dir .. '/.b'), { 'content of .b' })
   check('both kept', ls(dir), { '.b', 'a' })
   vim.api.nvim_buf_delete(buf, { force = true })
@@ -1058,28 +1058,25 @@ run('lines put take the depth of where they land', function()
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
--- The problems that keep the edits from being saved, in the three modes of
--- g:goda_filer_diagnostics, and the list for a display of your own.
-run('problems, shown or not, and the list', function()
+-- The problems that keep the edits from being saved come from the built-in
+-- language server, as diagnostics of the buffer.
+run('problems, from the language server', function()
   local dir = tmp .. '/diag'
   write(dir, { 'a', 'b' })
-  local function dup(buf)
-    set(buf, find(buf, 'b'), (line(buf, find(buf, 'b')):gsub('b$', 'a')))
-    changed(buf)
-    vim.wait(200, function() return false end)
-  end
   local function lnums(ds)
     local out = vim.tbl_map(function(d) return d.lnum .. ' ' .. d.code end, ds)
     table.sort(out)
     return out
   end
-  -- 'diagnostic', the default in Neovim.
-  vim.g.goda_filer_diagnostics = nil
   local buf = filer.open('local:' .. dir)
-  dup(buf)
-  local ns = filer.diagnostic_namespace()
-  check('diagnostic ns', ns, require('goda_filer.diagnostic').ns)
-  check('diagnostic', lnums(vim.diagnostic.get(buf, { namespace = ns })), { '0 duplicate', '1 duplicate' })
+  check('attached', vim.wait(3000, function()
+    return #vim.lsp.get_clients({ name = 'goda_filer', bufnr = buf }) > 0
+  end), true)
+  set(buf, find(buf, 'b'), (line(buf, find(buf, 'b')):gsub('b$', 'a')))
+  changed(buf)
+  vim.wait(3000, function() return #vim.diagnostic.get(buf) == 2 end)
+  check('diagnostics', lnums(vim.diagnostic.get(buf)), { '0 duplicate', '1 duplicate' })
+  check('related', #(vim.diagnostic.get(buf)[1].user_data.lsp.relatedInformation or {}), 1)
   local msg
   local notify = vim.notify
   vim.notify = function(m) msg = m end
@@ -1091,39 +1088,36 @@ run('problems, shown or not, and the list', function()
   -- Undone: nothing shown.
   set(buf, 2, (line(buf, 2):gsub('a$', 'b')))
   changed(buf)
-  vim.wait(200, function() return false end)
-  check('cleared', #vim.diagnostic.get(buf, { namespace = ns }), 0)
+  vim.wait(3000, function() return #vim.diagnostic.get(buf) == 0 end)
+  check('cleared', #vim.diagnostic.get(buf), 0)
   vim.api.nvim_buf_delete(buf, { force = true })
-  -- The list and the event, for a display of your own.
-  local events = 0
-  local au = vim.api.nvim_create_autocmd('User', { pattern = 'GodaFilerProblems', callback = function() events = events + 1 end })
-  buf = filer.open('local:' .. dir)
-  dup(buf)
-  check('event', events, 1)
-  check('problems', vim.tbl_map(function(p) return p.line .. ' ' .. p.code end, vim.fn['goda_filer#problems'](buf)), { '0 duplicate', '1 duplicate' })
-  check('problems of all', vim.tbl_keys(vim.fn['goda_filer#problems']()), { tostring(buf) })
-  check('related', vim.fn['goda_filer#problems'](buf)[1].related[1].line, 1)
-  set(buf, 2, (line(buf, 2):gsub('a$', 'b')))
-  changed(buf)
-  vim.wait(200, function() return false end)
-  check('event gone', events, 2)
-  check('problems gone', vim.fn['goda_filer#problems'](buf), {})
-  check('none of all', vim.fn['goda_filer#problems'](), vim.empty_dict())
+end)
+
+-- Directories start closed; User GodaFilerRead lets the configuration open
+-- them each time the buffer reads the disk.
+run('GodaFilerRead opens what the configuration likes', function()
+  local dir = tmp .. '/readev'
+  write(dir, { 'sub/deep/x', 'y' })
+  local seen = 0
+  local au = vim.api.nvim_create_autocmd('User', {
+    pattern = 'GodaFilerRead',
+    callback = function(a)
+      if a.data.spec == 'local:' .. dir then
+        seen = seen + 1
+        vim.api.nvim_buf_call(a.data.buf, function() filer.run('expand_all') end)
+      end
+    end,
+  })
+  local buf = filer.open('local:' .. dir)
+  check('read event', seen, 1)
+  check('all open', shown(buf), { 'sub/', '  deep/', '    x', 'y' })
+  check('not modified', vim.bo[buf].modified, false)
+  filer.actions.collapse_all()
+  vim.cmd('edit')
+  check('read again', seen, 2)
+  check('open again', shown(buf), { 'sub/', '  deep/', '    x', 'y' })
   vim.api.nvim_del_autocmd(au)
   vim.api.nvim_buf_delete(buf, { force = true })
-  -- 'none': nothing shown, :write still refuses.
-  vim.g.goda_filer_diagnostics = 'none'
-  buf = filer.open('local:' .. dir)
-  dup(buf)
-  check('none ns', filer.diagnostic_namespace(), nil)
-  check('none', #vim.diagnostic.get(buf), 0)
-  vim.notify = function() end
-  save()
-  vim.notify = notify
-  check('none not saved', asked, nil)
-  check('none files kept', ls(dir), { 'a', 'b' })
-  vim.api.nvim_buf_delete(buf, { force = true })
-  vim.g.goda_filer_diagnostics = nil
 end)
 
 run('the marks of a late marker come after the listing', function()
@@ -1169,8 +1163,7 @@ run('the history of a Git repository: the log, a tree, its changes', function()
   local head = git('rev-parse', '--short', 'HEAD')
   local buf = filer.open('gitlog:' .. dir)
   -- The labels, newest first (the names are beside them, not text).
-  local today = os.date('%Y-%m-%d')
-  check('log', shown(buf), { today .. ' second', today .. ' first' })
+  check('log', shown(buf), { 'second', 'first' })
   check('log editable', vim.bo[buf].modifiable, true)
   -- The date of a commit, the hash and the refs are coloured.
   local groups = {}
@@ -1236,58 +1229,62 @@ run('rewriting the history in the log', function()
   end
   local tree = git('rev-parse', 'HEAD^{tree}')
   local buf = filer.open('gitlog:' .. dir)
-  local today = os.date('%Y-%m-%d')
-  check('rewrite log', shown(buf), { today .. ' three', today .. ' two', today .. ' one' })
+  check('rewrite log', shown(buf), { 'three', 'two', 'one' })
   -- dd on three, p on two: the new order.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
   vim.cmd('normal! dd')
   vim.cmd('normal! p')
   -- Reword one.
-  local i = find(buf, today .. ' one')
+  local i = find(buf, 'one')
   set(buf, i, (line(buf, i):gsub('one$', 'first')))
   save()
-  check('rewrite asked', asked and asked.ops[1].kind, 'arrange')
+  check('rewrite asked', asked and asked.ops[1].kind, 'edit')
   check('rewrite subjects', vim.split(git('log', '--format=%s'), '\n'), { 'two', 'three', 'first' })
   check('rewrite tree', git('rev-parse', 'HEAD^{tree}'), tree)
-  check('rewrite shown', shown(buf), { today .. ' two', today .. ' three', today .. ' first' })
+  check('rewrite shown', shown(buf), { 'two', 'three', 'first' })
   check('rewrite unmodified', vim.bo[buf].modified, false)
   -- A conflict-free fixup: three right under two (open).
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
   filer.actions.expand()
-  check('rewrite open', shown(buf), { today .. ' two', '  ', today .. ' three', today .. ' first' })
+  check('rewrite open', shown(buf), { 'two', '  ', 'three', 'first' })
   vim.api.nvim_win_set_cursor(0, { 3, 0 })
   vim.cmd('normal! dd')
   put(buf, 1, 'p')
-  check('fixup put', shown(buf), { today .. ' two', '  ' .. today .. ' three', '  ', today .. ' first' })
+  check('fixup put', shown(buf), { 'two', '  three', '  ', 'first' })
   save()
   check('fixup subjects', vim.split(git('log', '--format=%s'), '\n'), { 'two', 'first' })
   check('fixup files', vim.split(git('show', '--format=', '--name-only', 'HEAD'), '\n'), { 'three.txt', 'two.txt' })
-  -- The whole message of first (long_label, set_long_label): the line
-  -- shows its subject, and the filer saves it all.
-  local lnum = find(buf, today .. ' first')
-  local long = filer.long_label(buf, lnum)
-  check('long label', { long.text, long.filetype }, { 'first\n', 'gitcommit' })
-  check('set long', filer.set_long_label(buf, long.id, 'the first\nof all\n\nA body\n\n# kept\n'), true)
-  check('long line', shown(buf)[lnum], today .. ' the first of all')
-  check('long modified', changed(buf), true)
-  check('long pending', filer.long_label(buf, lnum).text, 'the first\nof all\n\nA body\n\n# kept\n')
-  local bad, err = filer.set_long_label(buf, long.id, '\n')
-  check('no subject', { bad, err ~= nil }, { nil, true })
+  -- The whole message of first (label, set_label): the line shows its
+  -- first line, and the filer saves it all.
+  local lnum = find(buf, 'first')
+  local whole = filer.label(buf, lnum)
+  check('label', whole.text, 'first\n')
+  check('set label', filer.set_label(buf, whole.id, 'the first\nof all\n\nA body\n\n# kept\n'), true)
+  check('label line', shown(buf)[lnum], 'the first')
+  check('label modified', changed(buf), true)
+  check('label pending', filer.label(buf, lnum).text, 'the first\nof all\n\nA body\n\n# kept\n')
   save()
   check('whole message', git('log', '-1', '--format=%B', 'HEAD~1'), 'the first\nof all\n\nA body\n\n# kept')
+  -- Editing the line edits the first line only.
+  lnum = find(buf, 'the first')
+  set(buf, lnum, (line(buf, lnum):gsub('the first$', 'The first')))
+  save()
+  check('first line', git('log', '-1', '--format=%B', 'HEAD~1'), 'The first\nof all\n\nA body\n\n# kept')
   -- The body alone: the line stays, the buffer is modified all the same.
-  lnum = find(buf, today .. ' the first of all')
-  long = filer.long_label(buf, lnum)
-  filer.set_long_label(buf, long.id, (long.text:gsub('A body', 'Another body')))
+  whole = filer.label(buf, lnum)
+  filer.set_label(buf, whole.id, (whole.text:gsub('A body', 'Another body')))
   check('body modified', changed(buf), true)
   save()
   check('body', git('log', '-1', '--format=%b', 'HEAD~1'), 'Another body\n\n# kept')
-  -- The date cannot be changed: not saved.
-  set(buf, 1, (line(buf, 1):gsub('%d%d%d%d%-%d%d%-%d%d', '1999-01-01')))
+  -- An empty subject is refused: not saved.
+  set(buf, lnum, (line(buf, lnum):gsub('The first$', '')))
   asked = nil
+  local notify = vim.notify
+  vim.notify = function() end
   pcall(save)
-  check('date refused', asked, nil)
-  check('date still modified', changed(buf), true)
+  vim.notify = notify
+  check('empty refused', asked, nil)
+  check('empty still modified', changed(buf), true)
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 

@@ -37,51 +37,19 @@ README に書いていない細かい動きと、設定の仕方。UI は [fyler
 
 同じ場所に 2 行（同じディレクトリの同じ名前）、ファイルの下の行、使えない名前（`/` を含む、`.`・`..`）、ディレクトリをその中へ移す、などがあると保存しない。どれも一度に全部見つけ、編集している間からその行に出す。`:write` はどの出し方でも断り、最初の 1 つと残りの数を知らせる。見えていない場所にもう同じ名前がある（`exists`）、書き込めない（`read-only`）は保存のときにだけ分かり、そのバッファを変えるまで出たままになる。
 
-見つけるのは Go の側で、LSP の Diagnostic と同じ形（0 始まりの行、名前の部分のバイトの桁、severity、code、message、同じ場所のもう一方の行 = related）の一覧を返す。エディタの側はそれを描くだけ。
+見つけるのは Go の側で、goda-filer に組み込みの言語サーバーが LSP の診断（`textDocument/publishDiagnostics`）として出す。エディタの側に診断のコードは無い。
 
-| `g:goda_filer_diagnostics` | 出し方 |
-|---|---|
-| `'diagnostic'`（Neovim の既定） | `vim.diagnostic` の namespace `goda_filer` に置く。`]d`・`[d`、サイン、virtual text、float、`setloclist`、Trouble は `vim.diagnostic.config()` のとおり |
-| `'none'` | 何も出さない。`:write` のメッセージだけ |
+### 組み込みの言語サーバー
 
-`require('goda_filer').diagnostic_namespace()` は `'diagnostic'` での namespace を返す（`'none'` では nil）。`vim.diagnostic.config(opts, ns)` で goda-filer の分だけ見た目を変えるときに使う。
+ファイラのバッファを開くと、goda-filer は自分の言語サーバー（`goda_filer`）を host のプロセスの中で立て、Neovim の LSP クライアント（`vim.lsp.start`）でそのバッファにつなぐ。設定は要らない。サーバーは最初のファイラのバッファで立ち、Unix のソケット（`$TMPDIR/goda-filer-<uid>/lsp-<pid>.sock`。Windows では `127.0.0.1` の TCP）で待つ。
 
-自分で出すときは、`goda_filer#problems(buf)`（`require('goda_filer').problems(buf)`）が今の一覧を返し、変わるたびに `User GodaFilerProblems` が出る。引数なしでは全部のバッファの分（バッファ番号 → 一覧）。
+- 診断: 保存できない編集（`duplicate`・`exists`・`read-only`・`bad-edit` など。同じ場所のもう一方の行は `relatedInformation`）と、保存はできるが知っておくこと（`edit-warning`。Warning）。`]d`・`[d`、サイン、virtual text、float、`setloclist`、Trouble は `vim.diagnostic.config()` のとおり。保存のときにだけ分かる `exists`・`read-only` は、そのバッファが変わるまで出たまま。
+- 補完（`textDocument/completion`）: バックエンドが `backend.Guide`（[プラグイン](plugins.md)）のバッファ（`gitstatus:` など）で、項目の行に書けるラベルと、それぞれで何が起きるか（`detail`）、意味（`documentation`）。候補はラベル全体を置き換える（`textEdit`）。
+- ホバー（`textDocument/hover`）: カーソルの行の項目の説明（`backend.Guide` の `Describe`。コミットなら `git show`）。
 
-### LSP で出す
+キーは割り当てないので、組み込みの補完（`vim.lsp.completion`、`<C-x><C-o>`）や ddc・nvim-cmp の LSP のソース、`K` など、クライアントのもので使う。goda-filer の分だけ見た目を変えるときは、`vim.lsp.get_clients({ name = 'goda_filer' })` のクライアントの namespace（`vim.lsp.diagnostic.get_namespace(client.id)`）に `vim.diagnostic.config(opts, ns)` する。位置は `positionEncoding` に utf-8 を挙げたクライアント（Neovim）にはバイトで、ほかには UTF-16 に直して送る。
 
-goda-filer は LSP のコードを持たない。Go の側の `godafiler.Options` の `Reporters`（`plugins.Reporter`）が、確かめるたびにバッファごとの一覧をバッファ名つきで受け取る（消えたら空の一覧）。保存のときにだけ分かる `exists`・`read-only` も、そのバッファが変わるまで含む。これを言語サーバーに渡せば、どの LSP クライアントからも見える。
-
-組み込みのプラグイン `plugins/lsp` が、それを出す言語サーバー（診断だけ）を host のプロセスの中で立てる。`lsp.Reporter(addr)` を `Reporters` に並べる。`addr` は `unix:PATH`（ディレクトリは本人だけが入れる形で作り、止まったプロセスが残したソケットは引き継ぐ）か `tcp:HOST:PORT`。標準入出力しか使えないクライアント（vim-lsp など）は、ソケットに標準入出力をつなぐコマンドを起動する（`nc -U PATH`）。Lua のコードは無く、クライアントはエディタのものを自分の設定でつなぐ。位置は `positionEncoding` に utf-8 を挙げたクライアント（Neovim）にはバイトで、ほかには開いたときの本文から UTF-16 に直して送る。LSP で出すなら `g:goda_filer_diagnostics` は `'none'` にする（二重に出ないように）。
-
-同じ言語サーバーは、ラベルの補完（`textDocument/completion`）とホバー（`textDocument/hover`）にも答える。バックエンドが `backend.LabelGuide`（[プラグイン](plugins.md)）のバッファ（`gitstatus:` など）で、項目の行のラベルに、書ける候補とそれぞれで何が起きるか（`detail`）、候補の意味（`documentation`）を返す。候補はラベル全体を置き換える（`textEdit`。ラベルの先頭からカーソルか行末まで）。ホバーはカーソルの行のラベルの意味を返す。ほかのバッファや行には何も返さない。キーは割り当てないので、組み込みの補完（`vim.lsp.completion`、`<C-x><C-o>`）や ddc・nvim-cmp の LSP のソース、`K` など、クライアントのもので使う。
-
-```go
-// main.go: Neovim ごとのソケットを $GODA_FILER_LSP で受け取る
-if addr := os.Getenv("GODA_FILER_LSP"); addr != "" {
-	if r, err := lsp.Reporter(addr); err == nil {
-		opts.Reporters = append(opts.Reporters, r)
-	}
-}
-```
-
-```lua
--- Neovim: ファイラのバッファは buftype が acwrite なので vim.lsp.enable はつながない。FileType で vim.lsp.start する
-vim.api.nvim_create_autocmd('FileType', {
-  pattern = 'goda_filer',
-  callback = function(args)
-    vim.lsp.start({ name = 'goda_filer', cmd = vim.lsp.rpc.connect('/path/to.sock') }, { bufnr = args.buf })
-  end,
-})
-```
-
-Vim で使えるようにするときは、既定を `'none'` にし、同じ一覧を次で出す予定（まだ無い）。Vim 9 には `vim.diagnostic` も組み込みの LSP クライアントも無い。
-
-- ロケーションリスト（`setloclist()`）: `:lopen`・`:lnext` で巡る。Vim で一番素直な形。
-- サイン（`sign_place()`）と、行末の virtual text（`prop_add()` の `text`、Vim 9.0 以降）。
-- カーソルの行の説明は `CursorHold` で `popup_atcursor()`。
-- ALE を使っている人向けに `ale#other_source#ShowResults()` へ渡す出し方も足せる。
-- LSP なら上の言語サーバーに、vim-lsp や yegappan/lsp から標準入出力（`nc -U`）でつなぐ。
+Vim で使えるようにするときは、同じサーバーに vim-lsp や yegappan/lsp から標準入出力（`nc -U`）でつなぐ形にする予定（まだ無い）。Vim 9 には組み込みの LSP クライアントが無い。
 
 ## undo
 
@@ -132,10 +100,24 @@ nmap <buffer> <C-]> <Plug>(goda-filer-enter)
 | `(goda-filer-select)` | ディレクトリなら開閉、ファイルなら開く |
 | `(goda-filer-parent)` | 親ディレクトリへ |
 | `(goda-filer-toggle)` / `(goda-filer-expand)` / `(goda-filer-collapse)` / `(goda-filer-collapse-all)` | 開閉 / 開く / 閉じる / 全部閉じる |
+| `(goda-filer-expand-recursive)` / `(goda-filer-expand-all)` | カーソルのディレクトリを下まで全部開く / 全部開く（既定は `zO` / `zR`） |
 | `(goda-filer-system-open)` | OS の既定のアプリで開く |
 | `(goda-filer-refresh)` | 読み直す |
 | `(goda-filer-enter)` | カーソルのディレクトリをルートにする（既定のキーなし） |
 | `(goda-filer-toggle-hidden)` | 隠しファイルの表示を切り替える（既定のキーなし） |
+
+ディレクトリは最初はどれも閉じて出る。バッファがディスクを読むたび（開いた・読み直した・保存した）に `User GodaFilerRead`（`data` は `{buf, spec}`）が出るので、最初から開いておきたいもの（Git の変更の一覧など）は設定がそこで開く。
+
+```lua
+vim.api.nvim_create_autocmd('User', {
+  pattern = 'GodaFilerRead',
+  callback = function(a)
+    if a.data.spec:match('^gitstatus:') then
+      vim.api.nvim_buf_call(a.data.buf, function() require('goda_filer').run('expand_all') end)
+    end
+  end,
+})
+```
 
 ## ウィンドウと見た目
 

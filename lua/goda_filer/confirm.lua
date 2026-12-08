@@ -13,6 +13,7 @@ local function hl()
   set('GodaFilerOpCopy', 'DiagnosticInfo')
   set('GodaFilerOpTrash', 'DiagnosticWarn')
   set('GodaFilerOpDelete', 'DiagnosticError')
+  set('GodaFilerOpWarning', 'DiagnosticWarn')
   set('GodaFilerOpFailed', 'DiagnosticError')
   set('GodaFilerOpNotRun', 'Comment')
 end
@@ -23,9 +24,8 @@ local labels = {
   create = { 'Create', 'GodaFilerOpCreate' },
   move = { 'Move', 'GodaFilerOpMove' },
   copy = { 'Copy', 'GodaFilerOpCopy' },
-  relabel = { 'Change', 'GodaFilerOpMove' },
-  arrange = { 'Rewrite', 'GodaFilerOpMove' },
-  remove = { 'Remove', 'GodaFilerOpDelete' },
+  edit = { 'Change', 'GodaFilerOpMove' },
+  warning = { 'Warning', 'GodaFilerOpWarning' },
   trash = { 'Trash', 'GodaFilerOpTrash' },
   delete = { 'Delete for good', 'GodaFilerOpDelete' },
 }
@@ -34,13 +34,13 @@ local function dirmark(op, p)
   return p .. (op.dir and '/' or '')
 end
 
--- The label of an op: a delete that the backend says is not a plain one
--- (it gives a note) is a "Remove".
+-- The label of an op: a change of a backend that saves its buffers
+-- itself (backend.Editor) that cannot be undone is coloured as a delete.
 local function label_of(op)
-  if op.kind == 'delete' and (op.note or '') ~= '' then
-    return labels.remove
+  if op.kind == 'edit' and not op.undoable then
+    return { labels.edit[1], 'GodaFilerOpDelete' }
   end
-  return labels[op.kind]
+  return labels[op.kind] or { op.kind, 'GodaFilerOpMove' }
 end
 
 local function describe(op)
@@ -49,10 +49,8 @@ local function describe(op)
     text = dirmark(op, op.src) .. ' → ' .. dirmark(op, op.dst)
   elseif op.kind == 'create' then
     text = dirmark(op, op.dst)
-  elseif op.kind == 'relabel' then
-    text = dirmark(op, op.src) .. '  ' .. (op.from or '') .. ' → ' .. (op.to or '')
-  elseif op.kind == 'arrange' then
-    -- A step of a new arrangement (backend.Arranger): the backend says it.
+  elseif op.kind == 'edit' or op.kind == 'warning' then
+    -- What the backend says.
     return op.note or ''
   else
     text = dirmark(op, op.src)

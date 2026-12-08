@@ -37,7 +37,7 @@ type Node struct {
 	Type backend.Type
 	// LinkDir: a symbolic link to a directory (expandable).
 	LinkDir bool
-	// Label: of a backend.Labeler, as last read.
+	// Label: the whole label (backend.Entry.Label), as last read.
 	Label string
 }
 
@@ -53,13 +53,10 @@ type View struct {
 	Root       int // the node of the root directory
 	ShowHidden bool
 	Expanded   map[int]bool // directories shown open
-	// Labeled: the backend is a backend.Labeler, whose labels are not the
-	// names. Its directories are shown open when first seen (but those a
-	// backend.Folded keeps closed).
+	// Labeled: the lines are the labels of the entries (Info.Labeled).
 	Labeled bool
-	// Arranged: the backend is a backend.Arranger, whose lines move too.
-	Arranged bool
-	seen     map[int]bool
+	// Edited: the backend is a backend.Editor, which saves the buffer.
+	Edited bool
 	// hiddenIn: by directory listed last, how many of its entries are dot
 	// files not shown.
 	hiddenIn map[int]int
@@ -86,10 +83,14 @@ type Options struct {
 	Backends map[string]backend.Opener
 	// Trashes: a delete goes to the first that takes it, else it is for good.
 	Trashes []plugins.Trash
-	// Markers mark the entries; for an entry two mark, the first wins.
+	// Markers mark the entries, after the backend's own marks
+	// (backend.Marker); for an entry two mark, the first wins.
 	Markers []plugins.Marker
-	// Reporters are told the problems that keep the edits from being saved.
-	Reporters []plugins.Reporter
+	// Diagnostics is told the problems of the buffers each time the edits
+	// are checked (to send them to the editor's LSP client): those of each
+	// buffer with edits, and an empty list for a buffer told before that
+	// has none any more.
+	Diagnostics func([]BufProblems)
 	// MarksLater is told the marks that a late marker (plugins.Late) gave
 	// after the listing it was asked for: the marks of the entries of one
 	// directory, the other markers' with them, by entry. Without it, a
@@ -108,7 +109,7 @@ const DefaultLateWait = 50 * time.Millisecond
 // after its listing.
 type MarkUpdate struct {
 	ID   int          `json:"id"`
-	Mark plugins.Mark `json:"mark"`
+	Mark backend.Mark `json:"mark"`
 }
 
 var domainRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
@@ -148,12 +149,13 @@ type Session struct {
 	plans    map[int]*Plan
 	nextPlan int
 	found    map[int]found  // buf -> the problems only a plan finds
-	told     map[int]string // buf -> name: told the reporters, with problems
+	told     map[int]string // buf -> URI: told Diagnostics, with problems
 	// The marks of each marker (by its index) for each directory listed
 	// (pathKey): the last it gave, and those shown.
-	markCache map[string][]map[string]plugins.Mark
-	markShown map[string][]map[string]plugins.Mark
-	late      map[lateKey]*lateRun // the late markers at work
+	markCache map[string][]map[string]backend.Mark
+	markShown map[string][]map[string]backend.Mark
+	ownMarks  map[string]map[string]backend.Mark // the backend's own, by directory
+	late      map[lateKey]*lateRun               // the late markers at work
 }
 
 type lateKey struct {
@@ -166,7 +168,7 @@ type lateKey struct {
 // again meanwhile).
 type lateRun struct {
 	done  chan struct{}
-	marks map[string]plugins.Mark
+	marks map[string]backend.Mark
 	again bool
 }
 
@@ -193,24 +195,10 @@ func NewSession(opts Options) *Session {
 		told:     map[int]string{},
 		nextPlan: 1,
 
-		markCache: map[string][]map[string]plugins.Mark{},
-		markShown: map[string][]map[string]plugins.Mark{},
+		markCache: map[string][]map[string]backend.Mark{},
+		markShown: map[string][]map[string]backend.Mark{},
+		ownMarks:  map[string]map[string]backend.Mark{},
 		late:      map[lateKey]*lateRun{},
-	}
-	var users []any
-	for _, t := range opts.Trashes {
-		users = append(users, t)
-	}
-	for _, m := range opts.Markers {
-		users = append(users, m)
-	}
-	for _, r := range opts.Reporters {
-		users = append(users, r)
-	}
-	for _, u := range users {
-		if u, ok := u.(plugins.LabelsUser); ok {
-			u.UseLabels(s)
-		}
 	}
 	return s
 }
@@ -341,13 +329,8 @@ func (s *Session) Open(ctx context.Context, buf int, spec string) (*View, error)
 	defer s.mu.Unlock()
 	s.backends[r.Key] = r.B
 	root := s.node(r.Key, r.Dir, backend.Dir, e.LinkDir)
-	v := &View{Buf: buf, Spec: spec, Key: r.Key, Root: root.ID, Expanded: map[int]bool{}}
-	if _, ok := r.B.(backend.Labeler); ok {
-		v.Labeled, v.seen = true, map[int]bool{}
-	}
-	if _, ok := r.B.(backend.Arranger); ok {
-		v.Arranged = true
-	}
+	v := &View{Buf: buf, Spec: spec, Key: r.Key, Root: root.ID, Expanded: map[int]bool{}, Labeled: r.B.Info().Labeled}
+	_, v.Edited = r.B.(backend.Editor)
 	s.views[buf] = v
 	return v, nil
 }
@@ -381,8 +364,10 @@ type Line struct {
 	// not shown (so that one with only those does not look empty).
 	Hidden int          `json:"hidden,omitempty"`
 	Exec   bool         `json:"exec,omitempty"`
-	Mark   plugins.Mark `json:"mark"`
-	Label  string       `json:"label,omitempty"`
+	Mark   backend.Mark `json:"mark"`
+	// Label: the whole label of the entry, in a labeled view (its line
+	// shows the first line).
+	Label string `json:"label,omitempty"`
 }
 
 // LineText is the text of a line of an entry.
@@ -394,42 +379,35 @@ func LineText(depth, id int, name string, dir bool) string {
 	return t
 }
 
-// LabelText is the text of a line of an entry of a labeled view: its
-// label (of a backend.Labeler), the name not in it.
+// LabelText is the text of a line of an entry of a labeled view: the first
+// line of its label, the name not in it.
 func LabelText(depth, id int, label string) string {
-	return strings.Repeat("  ", depth) + fmt.Sprintf("/%d ", id) + label
+	return strings.Repeat("  ", depth) + fmt.Sprintf("/%d ", id) + backend.FirstLine(label)
 }
 
-func sortEntries(es []backend.Entry) {
-	sort.SliceStable(es, func(i, j int) bool {
-		di := es[i].Type == backend.Dir || es[i].LinkDir
-		dj := es[j].Type == backend.Dir || es[j].LinkDir
-		if di != dj {
-			return di
-		}
-		a, b := strings.ToLower(es[i].Name), strings.ToLower(es[j].Name)
-		if a != b {
-			return a < b
-		}
-		return es[i].Name < es[j].Name
-	})
-}
-
-// marks asks every Marker plugin for the marks of the entries es of dir
-// (of the backend of key); for an entry two mark, the first in order wins.
+// marks gives the marks of the entries es of dir (of the backend b of
+// key): the backend's own (backend.Marker), then those of every Marker
+// plugin; for an entry two mark, the first in order wins.
 // A late marker (plugins.Late) is waited for until deadline: past it, its
 // last marks for dir are used, and MarksLater gets the new ones. Called
 // without s.mu.
-func (s *Session) marks(ctx context.Context, b backend.Backend, key, dir string, es []backend.Entry, deadline time.Time) map[string]plugins.Mark {
-	if len(s.opts.Markers) == 0 {
-		return nil
-	}
+func (s *Session) marks(ctx context.Context, b backend.Backend, key, dir string, es []backend.Entry, deadline time.Time) map[string]backend.Mark {
 	names := make([]string, len(es))
 	for i, e := range es {
 		names[i] = e.Name
 	}
+	var own map[string]backend.Mark
+	if m, ok := b.(backend.Marker); ok {
+		own = m.Marks(ctx, dir, names)
+	}
+	if len(s.opts.Markers) == 0 {
+		return own
+	}
 	dk := pathKey(key, dir)
-	slots := make([]map[string]plugins.Mark, len(s.opts.Markers))
+	s.mu.Lock()
+	s.ownMarks[dk] = own
+	s.mu.Unlock()
+	slots := make([]map[string]backend.Mark, len(s.opts.Markers))
 	runs := map[int]*lateRun{}
 	for i, mk := range s.opts.Markers {
 		if l, ok := mk.(plugins.Late); ok && l.Late() && s.opts.MarksLater != nil {
@@ -483,24 +461,24 @@ func (s *Session) marks(ctx context.Context, b backend.Backend, key, dir string,
 		shown[i] = slots[i]
 	}
 	s.mu.Unlock()
-	return mergeMarks(slots)
+	return mergeMarks(append([]map[string]backend.Mark{own}, slots...))
 }
 
-func (s *Session) slots(m map[string][]map[string]plugins.Mark, dk string) []map[string]plugins.Mark {
+func (s *Session) slots(m map[string][]map[string]backend.Mark, dk string) []map[string]backend.Mark {
 	if m[dk] == nil {
-		m[dk] = make([]map[string]plugins.Mark, len(s.opts.Markers))
+		m[dk] = make([]map[string]backend.Mark, len(s.opts.Markers))
 	}
 	return m[dk]
 }
 
 // mergeMarks: for an entry two mark, the first wins.
-func mergeMarks(slots []map[string]plugins.Mark) map[string]plugins.Mark {
-	var out map[string]plugins.Mark
+func mergeMarks(slots []map[string]backend.Mark) map[string]backend.Mark {
+	var out map[string]backend.Mark
 	for _, ms := range slots {
 		for name, m := range ms {
 			if _, ok := out[name]; !ok {
 				if out == nil {
-					out = map[string]plugins.Mark{}
+					out = map[string]backend.Mark{}
 				}
 				out[name] = m
 			}
@@ -544,7 +522,7 @@ func (s *Session) runLate(k lateKey, r *lateRun, mk plugins.Marker, b backend.Ba
 		shown := s.markShown[k.dir]
 		if shown != nil && !sameMarks(shown[k.marker], ms) {
 			shown[k.marker] = ms
-			merged := mergeMarks(s.markCache[k.dir])
+			merged := mergeMarks(append([]map[string]backend.Mark{s.ownMarks[k.dir]}, s.markCache[k.dir]...))
 			for _, name := range names {
 				if id, ok := s.byPath[pathKey(key, backend.Join(dir, name))]; ok {
 					updates = append(updates, MarkUpdate{ID: id, Mark: merged[name]})
@@ -568,7 +546,7 @@ func (s *Session) runLate(k lateKey, r *lateRun, mk plugins.Marker, b backend.Ba
 	}
 }
 
-func sameMarks(a, b map[string]plugins.Mark) bool {
+func sameMarks(a, b map[string]backend.Mark) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -580,14 +558,15 @@ func sameMarks(a, b map[string]plugins.Mark) bool {
 	return true
 }
 
-// render lists dir (a node) at depth, and the expanded directories in it.
-// Called with s.mu held; it unlocks around the backend calls.
-func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out *[]Line, deadline time.Time) error {
+// render lists dir (a node) at depth, and the expanded directories in it
+// (every directory in it, deep). Called with s.mu held; it unlocks around
+// the backend calls.
+func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out *[]Line, deadline time.Time, deep bool) error {
 	b := s.backends[dir.Key]
 	key, p := dir.Key, dir.Path
 	s.mu.Unlock()
 	es, err := b.List(ctx, p)
-	var marks map[string]plugins.Mark
+	var marks map[string]backend.Mark
 	if err == nil {
 		marks = s.marks(ctx, b, key, p, es, deadline)
 	}
@@ -595,10 +574,9 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	if err != nil {
 		return err
 	}
-	if o, ok := b.(backend.Ordered); !ok || !o.InOrder(p) {
-		sortEntries(es)
+	if !b.Info().Ordered {
+		backend.Sort(es)
 	}
-	folded, _ := b.(backend.Folded)
 	if v.hiddenIn == nil {
 		v.hiddenIn = map[int]int{}
 	}
@@ -614,12 +592,9 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		text := LineText(depth, n.ID, e.Name, n.isDir())
 		if v.Labeled {
 			text = LabelText(depth, n.ID, e.Label)
-			if n.isDir() && !v.seen[n.ID] {
-				v.seen[n.ID] = true
-				if folded == nil || !folded.Folded(n.Path) {
-					v.Expanded[n.ID] = true
-				}
-			}
+		}
+		if deep && n.isDir() {
+			v.Expanded[n.ID] = true
 		}
 		l := Line{
 			Text: text, ID: n.ID, Depth: depth, Label: e.Label,
@@ -634,7 +609,7 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		*out = append(*out, l)
 		if open {
 			at := len(*out) - 1
-			if err := s.render(ctx, v, n, depth+1, out, deadline); err != nil {
+			if err := s.render(ctx, v, n, depth+1, out, deadline, deep); err != nil {
 				// A directory that cannot be read is shown closed.
 				delete(v.Expanded, n.ID)
 				(*out)[at].Expanded = false
@@ -671,15 +646,16 @@ func (s *Session) Render(ctx context.Context, buf int, st State) ([]Line, error)
 		return nil, fmt.Errorf("%s is gone", v.Spec)
 	}
 	lines := []Line{}
-	if err := s.render(ctx, v, root, 0, &lines, s.lateDeadline()); err != nil {
+	if err := s.render(ctx, v, root, 0, &lines, s.lateDeadline(), false); err != nil {
 		return nil, err
 	}
 	return lines, nil
 }
 
 // Expand shows the directory id of buf at depth: the lines to insert
-// under it (and under the directories in it that st has open).
-func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State) ([]Line, error) {
+// under it, and under the directories in it that st has open (every one,
+// deep).
+func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State, deep bool) ([]Line, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.view(buf)
@@ -696,7 +672,7 @@ func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State) ([]L
 	}
 	v.Expanded[id] = true
 	lines := []Line{}
-	if err := s.render(ctx, v, n, depth, &lines, s.lateDeadline()); err != nil {
+	if err := s.render(ctx, v, n, depth, &lines, s.lateDeadline(), deep); err != nil {
 		delete(v.Expanded, id)
 		return nil, err
 	}
@@ -722,8 +698,9 @@ type EntryInfo struct {
 	LocalPath string `json:"local_path,omitempty"`
 	Dir       bool   `json:"dir"`
 	Name      string `json:"name"`
-	// Link: the spec the entry opens in place of itself (backend.Neighbor).
-	Link string `json:"link,omitempty"`
+	// Enter: the spec the entry opens, entered, in place of itself
+	// (backend.Neighbor).
+	Enter string `json:"enter,omitempty"`
 }
 
 // Entry describes the entry id.
@@ -736,7 +713,7 @@ func (s *Session) Entry(id int) (EntryInfo, error) {
 	}
 	info := EntryInfo{ID: id, Spec: s.display(n.Key, n.Path), Dir: n.isDir(), Name: backend.Base(n.Path)}
 	if nb, ok := s.backends[n.Key].(backend.Neighbor); ok {
-		info.Link = nb.Link(n.Path)
+		info.Enter = nb.Enter(n.Path)
 	}
 	if l, ok := s.backends[n.Key].(backend.Localizer); ok {
 		if p, ok := l.LocalPath(n.Path); ok {
@@ -744,60 +721,6 @@ func (s *Session) Entry(id int) (EntryInfo, error) {
 		}
 	}
 	return info, nil
-}
-
-// LongLabel is the whole label of the entry id, as read, to edit in a
-// buffer of its own (backend.LongLabeler).
-type LongLabel struct {
-	Text     string `json:"text"`
-	Filetype string `json:"filetype"`
-	// Line is its label on the line.
-	Line string `json:"line"`
-}
-
-// LongLabel reads the whole label of the entry id.
-func (s *Session) LongLabel(ctx context.Context, id int) (LongLabel, error) {
-	s.mu.Lock()
-	n, ok := s.nodes[id]
-	var ll backend.LongLabeler
-	if ok {
-		ll, _ = s.backends[n.Key].(backend.LongLabeler)
-	}
-	s.mu.Unlock()
-	if !ok {
-		return LongLabel{}, fmt.Errorf("unknown entry %d", id)
-	}
-	if ll == nil {
-		return LongLabel{}, fmt.Errorf("%s has no label to edit in a buffer", s.display(n.Key, n.Path))
-	}
-	text, ft, ok, err := ll.LongLabel(ctx, n.Path)
-	if err != nil {
-		return LongLabel{}, err
-	}
-	if !ok {
-		return LongLabel{}, fmt.Errorf("%s has no label to edit in a buffer", s.display(n.Key, n.Path))
-	}
-	line, err := ll.LineLabel(n.Path, text)
-	if err != nil {
-		return LongLabel{}, err
-	}
-	return LongLabel{Text: text, Filetype: ft, Line: line}, nil
-}
-
-// LineLabel is the label of the line of the entry id whose whole label is
-// text (backend.LongLabeler).
-func (s *Session) LineLabel(id int, text string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n, ok := s.nodes[id]
-	if !ok {
-		return "", fmt.Errorf("unknown entry %d", id)
-	}
-	ll, ok := s.backends[n.Key].(backend.LongLabeler)
-	if !ok {
-		return "", fmt.Errorf("%s has no label to edit in a buffer", s.display(n.Key, n.Path))
-	}
-	return ll.LineLabel(n.Path, text)
 }
 
 // RootInfo describes the root of buf: its spec and that of its parent.
@@ -810,13 +733,15 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	}
 	n := s.nodes[v.Root]
 	b := s.backends[v.Key]
+	bi := b.Info()
 	info := map[string]any{
 		"spec":    s.display(n.Key, n.Path),
 		"name":    s.display(n.Key, n.Path),
-		"backend": b.Info().Name,
+		"backend": bi.Name,
 		// How many entries of the root are dot files not shown.
-		"hidden":    v.hiddenIn[v.Root],
-		"read_only": b.Info().ReadOnly,
+		"hidden": v.hiddenIn[v.Root],
+		// The lines of a labeled view are edited only through an Editor.
+		"read_only": bi.ReadOnly || (v.Labeled && !v.Edited),
 		"labeled":   v.Labeled,
 	}
 	if n.Path != "" {
@@ -826,7 +751,7 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	}
 	if nb, ok := b.(backend.Neighbor); ok {
 		if n.Path == "" {
-			if spec, name := nb.Up(); spec != "" {
+			if spec, name := nb.Parent(); spec != "" {
 				info["parent"], info["parent_name"] = spec, name
 			}
 		}
@@ -866,14 +791,17 @@ func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 	if _, err := io.Copy(&b, rc); err != nil {
 		return File{}, err
 	}
-	return File{Text: b.String(), ReadOnly: fileReadOnly(r.B), Path: r.Dir}, nil
+	return File{Text: b.String(), ReadOnly: fileReadOnly(ctx, r), Path: r.Dir}, nil
 }
 
-// fileReadOnly: the files of b are not written. Those of a Labeler are
-// not (its lines are labels: what it opens is to read).
-func fileReadOnly(b backend.Backend) bool {
-	_, labeler := b.(backend.Labeler)
-	return b.Info().ReadOnly || labeler
+// fileReadOnly: the file of r cannot be written (the backend, or the
+// entry, is read-only).
+func fileReadOnly(ctx context.Context, r backend.Root) bool {
+	if r.B.Info().ReadOnly {
+		return true
+	}
+	e, err := r.B.Stat(ctx, r.Dir)
+	return err == nil && e.ReadOnly
 }
 
 // Write writes text to the file of spec, replacing it.
@@ -882,7 +810,7 @@ func (s *Session) Write(ctx context.Context, spec, text string) error {
 	if err != nil {
 		return err
 	}
-	if fileReadOnly(r.B) {
+	if fileReadOnly(ctx, r) {
 		return fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
 	}
 	_, err = r.B.Put(ctx, r.Dir, strings.NewReader(text), backend.PutHint{Size: int64(len(text)), Overwrite: true})

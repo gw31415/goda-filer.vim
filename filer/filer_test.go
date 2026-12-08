@@ -155,7 +155,7 @@ func (b *buf) expand(name string) {
 	l := b.lines[i]
 	depth = (len(l) - len(strings.TrimLeft(l, " "))) / 2
 	fmt.Sscanf(strings.TrimSpace(l), "/%d ", &id)
-	ls, err := b.s.Expand(ctx, b.n, id, depth+1, filer.State{Hidden: !b.noHidden, Expanded: b.expanded})
+	ls, err := b.s.Expand(ctx, b.n, id, depth+1, filer.State{Hidden: !b.noHidden, Expanded: b.expanded}, false)
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -554,7 +554,7 @@ func TestExpandGone(t *testing.T) {
 	fmt.Sscanf(b.id("d/"), "/%d ", &id)
 	b.del("d/")
 	save(t, s, b)
-	if _, err := s.Expand(ctx, 1, id, 1, filer.State{}); err == nil {
+	if _, err := s.Expand(ctx, 1, id, 1, filer.State{}, false); err == nil {
 		t.Fatal("expanded a deleted directory")
 	}
 }
@@ -744,31 +744,31 @@ func TestPlanExists(t *testing.T) {
 
 type reporter struct{ got [][]string }
 
-func (r *reporter) Report(bufs []plugins.BufferProblems) {
+func (r *reporter) report(bufs []filer.BufProblems) {
 	var out []string
 	for _, b := range bufs {
 		for _, p := range b.Problems {
-			out = append(out, fmt.Sprintf("%s %s:%d", p.Code, b.Name, p.Line+1))
+			out = append(out, fmt.Sprintf("%s %s:%d", p.Code, b.URI, p.Line+1))
 		}
 		if len(b.Problems) == 0 {
-			out = append(out, "none "+b.Name)
+			out = append(out, "none "+b.URI)
 		}
 	}
 	r.got = append(r.got, out)
 }
 
-// The Reporters are told the problems by buffer name, and that they are
-// gone; what only a plan finds stays while the buffer is as it is.
-func TestReporters(t *testing.T) {
+// Diagnostics is told the problems by the URI of the buffer, and that they
+// are gone; what only a plan finds stays while the buffer is as it is.
+func TestDiagnostics(t *testing.T) {
 	dir := t.TempDir()
 	tree(t, dir, "a", "b", ".h")
 	r := &reporter{}
-	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{"local": local.Opener()}, Reporters: []plugins.Reporter{r}})
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{"local": local.Opener()}, Diagnostics: r.report})
 	b := open(t, s, 1, dir)
 	b.noHidden = true
 	b.render()
 	edit := func() []filer.Edit {
-		return []filer.Edit{{Buf: 1, Name: "x://1", Lines: b.lines, Visible: b.visible}}
+		return []filer.Edit{{Buf: 1, URI: "x://1", Lines: b.lines, Visible: b.visible}}
 	}
 	s.Check(edit()) // nothing to tell
 	if len(r.got) != 0 {

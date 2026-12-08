@@ -3,9 +3,13 @@
 -- A buffer shows a root (a directory of the local file system or of an
 -- rclone remote). Its lines are "/ID label", the ID hidden: edit them as
 -- text and :write. The label of an entry is its name, unless its backend
--- has labels of its own (the Git status of gitstatus:, say; the name is then
--- shown beside it). Every modified filer buffer is saved together, so a line
--- cut in one buffer and put in another is a move.
+-- has labels of its own (the Git status of gitstatus:, the message of a
+-- commit; the name is then shown beside it). A label may be of more than
+-- one line: the line shows the first, and the whole is read and set with
+-- label() and set_label(). Every modified filer buffer is saved together,
+-- so a line cut in one buffer and put in another is a move. The problems
+-- that keep the edits from being saved are the diagnostics of the
+-- language server of the filer, which every filer buffer is attached to.
 --
 -- The Go side (the plugin "filer" of goda.vim) lists, plans and applies;
 -- this side shows and edits.
@@ -14,7 +18,6 @@ local confirm = require('goda_filer.confirm')
 local config = require('goda_filer.config')
 local history = require('goda_filer.history')
 local paste = require('goda_filer.paste')
-local diagnostic = require('goda_filer.diagnostic')
 
 local M = {}
 
@@ -85,21 +88,21 @@ local function current(buf)
   return s
 end
 
--- Whole labels of entries of buf edited in buffers of their own
--- (M.set_long_label), not saved yet.
-local function has_long(buf)
-  return next(M.bufs[buf].long or {}) ~= nil
+-- Whole labels of entries of buf set apart from their lines
+-- (M.set_label), not saved yet.
+local function has_labels(buf)
+  return next(M.bufs[buf].labels or {}) ~= nil
 end
 
--- 'modified' of buf: its text is not its base, or a whole label was
--- edited. (Vim's own flag would say that a directory opened is a change.)
+-- 'modified' of buf: its text is not its base, or a whole label was set.
+-- (Vim's own flag would say that a directory opened is a change.)
 local function update_modified(buf)
   if not live(buf) then
     return
   end
   local s = M.bufs[buf].base
   if s then
-    vim.bo[buf].modified = not same_text(buf, s.lines) or has_long(buf)
+    vim.bo[buf].modified = not same_text(buf, s.lines) or has_labels(buf)
   end
 end
 
@@ -202,17 +205,17 @@ end
 local function edits()
   local out = {}
   for buf, st in pairs(M.bufs) do
-    if live(buf) and st.base and (not same_text(buf, st.base.lines) or has_long(buf)) then
-      local long = {}
-      for id, text in pairs(st.long or {}) do
-        table.insert(long, { id = id, text = text })
+    if live(buf) and st.base and (not same_text(buf, st.base.lines) or has_labels(buf)) then
+      local labels = {}
+      for id, text in pairs(st.labels or {}) do
+        table.insert(labels, { id = id, text = text })
       end
       table.insert(out, {
         buf = buf,
-        name = vim.api.nvim_buf_get_name(buf),
+        uri = vim.uri_from_bufnr(buf),
         lines = lines_of(buf),
         visible = ids_of(st.base.lines),
-        long = long,
+        labels = labels,
       })
     end
   end
@@ -220,16 +223,16 @@ local function edits()
 end
 
 -- The problems of each filer buffer, as the last check found them: buf ->
--- list (M.problems()).
+-- list (for the tests: the language server shows them).
 local problems = {}
 
 -- Colour the lines of every filer buffer by what saving does (new, a copy,
--- moved or renamed): st.states, line text -> state, and show the problems
--- that keep the edits from being saved (diagnostic.lua). What a line is
--- can hang on the edits of another buffer (a line cut there and put here is
--- a move), so all of them are read again. The Go side is asked even when
--- no buffer has edits: its Reporters are told that the problems are gone.
--- A change of the problems is a User GodaFilerProblems.
+-- moved or renamed): st.states, line text -> state. The check sends the
+-- problems that keep the edits from being saved to the language server.
+-- What a line is can hang on the edits of another buffer (a line cut
+-- there and put here is a move), so all of them are read again. The Go
+-- side is asked even when no buffer has edits once there were problems: it
+-- tells the language server that they are gone.
 local function recolor()
   local es = edits()
   local ok, res = true, { states = {}, problems = {} }
@@ -266,17 +269,13 @@ local function recolor()
       table.insert(probs[p.buf], p)
     end
   end
-  diagnostic.show(probs)
   local now = {}
   for buf, list in pairs(probs) do
     if #list > 0 then
       now[buf] = list
     end
   end
-  if not vim.deep_equal(now, problems) then
-    problems = now
-    vim.api.nvim_exec_autocmds('User', { pattern = 'GodaFilerProblems', modeline = false })
-  end
+  problems = now
 end
 
 local recolor_pending = false
@@ -317,6 +316,47 @@ local function exp_kept(old, lines)
   return exp
 end
 
+-- User GodaFilerRead, data {buf, spec}: buf read the disk (opened, read
+-- again, saved). Which directories to open then is the user's: the Git
+-- status all open, say (actions.expand_all in the buffer).
+local function read_event(buf)
+  local st = M.bufs[buf]
+  if st then
+    vim.api.nvim_exec_autocmds('User', { pattern = 'GodaFilerRead', data = { buf = buf, spec = st.spec }, modeline = false })
+  end
+end
+
+-- Where the language server listens ({pipe} or {host, port}), false when
+-- it cannot be started.
+local lsp_addr
+
+-- Attach buf to the language server of the filer (the client
+-- "goda_filer", shared by every filer buffer): the problems that keep the
+-- edits from being saved are its diagnostics, and it completes and
+-- describes the labels. Set it up as any client (vim.diagnostic.config,
+-- LspAttach).
+local function attach_lsp(buf)
+  if lsp_addr == nil then
+    local ok, addr = pcall(req, 'lsp')
+    if not ok then
+      notify('no language server: ' .. errmsg(addr), vim.log.levels.WARN)
+      lsp_addr = false
+    else
+      lsp_addr = addr
+    end
+  end
+  if not lsp_addr then
+    return
+  end
+  local cmd
+  if lsp_addr.pipe then
+    cmd = vim.lsp.rpc.connect(lsp_addr.pipe)
+  else
+    cmd = vim.lsp.rpc.connect(lsp_addr.host, lsp_addr.port)
+  end
+  vim.lsp.start({ name = 'goda_filer', cmd = cmd }, { bufnr = buf })
+end
+
 -- Read the disk again for buf, with the directories of its state open
 -- (and the dot files flipped when flip_hidden). The edits are dropped, and
 -- so is the undo history: an undo does not go back past a read.
@@ -332,13 +372,14 @@ local function reload(buf, flip_hidden)
     return false
   end
   st.root = page.root
-  st.long = {}
+  st.labels = {}
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
   st.holds = {}
   set_base(buf, exp_kept(st.base.exp, page.lines), state.hidden, texts)
   vim.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
+  read_event(buf)
   return true
 end
 
@@ -381,6 +422,7 @@ local function setup_buffer(buf)
         M.bufs[buf].unloaded = nil
         buffer_options(buf)
         reload(buf)
+        attach_lsp(buf)
         return recolor_later()
       end
       update_modified(buf)
@@ -487,6 +529,8 @@ local function load(buf, spec)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     view.window_options(win)
   end
+  attach_lsp(buf)
+  read_event(buf)
   return buf
 end
 
@@ -711,7 +755,9 @@ local function warn(msg)
   notify(msg, vim.log.levels.WARN)
 end
 
-local function expand(buf, lnum, p)
+-- Open the directory of line lnum (p) of buf: every directory in it too,
+-- deep.
+local function expand(buf, lnum, p, deep)
   local st = M.bufs[buf]
   local s, err = current(buf)
   if not s then
@@ -731,7 +777,7 @@ local function expand(buf, lnum, p)
   local exp = vim.deepcopy(s.exp)
   exp[p.id] = true
   local state = state_of({ exp = exp, hidden = s.hidden })
-  local ok, res = pcall(req, 'expand', buf, p.id, math.floor(bp.indent / 2) + 1, state)
+  local ok, res = pcall(req, 'expand', buf, p.id, math.floor(bp.indent / 2) + 1, state, deep and true or false)
   if not ok then
     return notify(errmsg(res), vim.log.levels.ERROR)
   end
@@ -959,10 +1005,10 @@ local function collapse(buf, lnum, p)
 end
 
 local function open_entry(e)
-  if e.link then
+  if e.enter then
     -- An entry that leads to the root of another backend (a commit of a
     -- log, to its tree).
-    return move(e.link)
+    return move(e.enter)
   end
   if e.dir then
     return move(e.spec)
@@ -1073,6 +1119,45 @@ function M.actions.expand()
   end
 end
 
+-- Open the directory of the cursor line and every directory in it (as zO
+-- opens the folds under the cursor).
+function M.actions.expand_recursive()
+  local buf, lnum, p = cursor_entry()
+  local meta = p.id and M.bufs[buf].meta[p.id]
+  if not (meta and (meta.type == 'dir' or meta.linkdir)) then
+    return
+  end
+  if is_open(buf, lnum, p) then
+    -- Open: the directories closed in it.
+    local text = lines_of(buf)
+    local last = subtree(text, lnum, p.indent)
+    for i = last, lnum + 1, -1 do
+      local q = view.parse(text[i])
+      local m = q.id and M.bufs[buf].meta[q.id]
+      if m and (m.type == 'dir' or m.linkdir) and not is_open(buf, i, q) then
+        expand(buf, i, q, true)
+      end
+    end
+  else
+    expand(buf, lnum, p, true)
+  end
+end
+
+-- Open every directory of the buffer (as zR opens every fold).
+function M.actions.expand_all()
+  local buf = vim.api.nvim_get_current_buf()
+  local text = lines_of(buf)
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  for i = #text, 1, -1 do
+    local q = view.parse(text[i])
+    local m = q.id and M.bufs[buf].meta[q.id]
+    if m and (m.type == 'dir' or m.linkdir) and not is_open(buf, i, q) then
+      expand(buf, i, q, true)
+    end
+  end
+  vim.api.nvim_win_set_cursor(0, { math.min(cursor[1], vim.api.nvim_buf_line_count(buf)), cursor[2] })
+end
+
 -- Close the directory of the cursor line, or the one it is in.
 function M.actions.collapse()
   local buf, lnum, p = cursor_entry()
@@ -1141,8 +1226,8 @@ function M.actions.enter()
     return
   end
   local e = entry(p.id)
-  if e and e.link then
-    move(e.link)
+  if e and e.enter then
+    move(e.enter)
   elseif e and e.dir then
     move(e.spec)
   end
@@ -1372,96 +1457,81 @@ function M._marks(updates)
   end
 end
 
--- Run the action name in the current buffer, when it is a filer buffer
--- (the <Plug>(goda-filer-...) maps of plugin/goda_filer.vim).
--- Whole labels (a backend.LongLabeler: the message of a commit, whose line
--- shows only its subject). The filer shows one line; how to edit the whole
--- (a buffer of its own, a float, a prompt) is the user's, with these two.
+-- Whole labels. A label of more than one line (the message of a commit)
+-- shows its first line, and editing the line edits the first line; the
+-- whole is read and set with these two, to be edited as the user likes (a
+-- buffer of its own, a float, a prompt): the filer has no UI for it.
 
 -- The whole label of the entry of line lnum of the filer buffer buf: {id,
--- text, filetype}, the text as set (set_long_label) and not saved yet, else
--- as read. nil and an error when the line has none.
-function M.long_label(buf, lnum)
+-- text}, the text as the line says it (its first line) after the label set
+-- (set_label) or read. nil and an error when the line is not an entry of
+-- a labeled buffer.
+function M.label(buf, lnum)
   if buf == 0 then
     buf = vim.api.nvim_get_current_buf()
   end
   if not live(buf) then
     return nil, 'not a filer buffer'
   end
+  local st = M.bufs[buf]
+  if not (st.root and st.root.labeled) then
+    return nil, 'the lines of this buffer are names, not labels'
+  end
   local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1] or ''
-  local id = view.parse(line).id
-  if not id then
+  local p = view.parse(line)
+  local meta = p.id and st.meta[p.id]
+  if not meta then
     return nil, 'no entry on this line'
   end
-  local ok, info = pcall(req, 'long_label', id)
-  if not ok then
-    return nil, errmsg(info)
-  end
-  local st = M.bufs[buf]
-  local text = st.long and st.long[id] or info.text
-  return { id = id, text = text, filetype = info.filetype }
+  local whole = st.labels and st.labels[p.id] or meta.label or ''
+  local rest = whole:match('^[^\n]*(\n.*)$') or ''
+  return { id = p.id, text = line:sub(p.col + 1):gsub('%s+$', '') .. rest }
 end
 
 -- Set the whole label of the entry id in the filer buffer buf to text, to
 -- be saved with the buffer (:write, the confirmation as for any edit): its
--- line shows the label made of it, and the buffer is modified (also when
--- the line stays the same). Once the line says something else (edited,
--- undone), it is not used. true, or nil and an error (a text the backend
--- refuses, a line gone).
-function M.set_long_label(buf, id, text)
+-- line shows the first line, and the buffer is modified. true, or nil and
+-- an error (a line gone). The backend checks it as it checks the lines.
+function M.set_label(buf, id, text)
   if buf == 0 then
     buf = vim.api.nvim_get_current_buf()
   end
   if not live(buf) then
     return nil, 'not a filer buffer'
   end
-  local ok, label = pcall(req, 'line_label', id, text)
-  if not ok then
-    return nil, errmsg(label)
-  end
+  local st = M.bufs[buf]
   local ls = lines_of(buf)
   local i = find(ls, id)
   if not i then
     return nil, 'the line of the entry is gone'
   end
   local q = view.parse(ls[i])
-  local new = ls[i]:sub(1, q.col) .. label
+  local new = ls[i]:sub(1, q.col) .. text:match('^[^\n]*')
   if new ~= ls[i] then
     vim.api.nvim_buf_set_lines(buf, i - 1, i, false, { new })
   end
-  local st = M.bufs[buf]
-  st.long = st.long or {}
-  st.long[id] = text
+  st.labels = st.labels or {}
+  if st.meta[id] and st.meta[id].label == text then
+    st.labels[id] = nil
+  else
+    st.labels[id] = text
+  end
   update_modified(buf)
   recolor()
   return true
 end
 
+-- Run the action name in the current buffer, when it is a filer buffer
+-- (the <Plug>(goda-filer-...) maps of plugin/goda_filer.vim).
 function M.run(name)
   if is_filer(vim.api.nvim_get_current_buf()) then
     M.actions[name]()
   end
 end
 
--- The namespace of the diagnostics of the filer buffers, for
--- vim.diagnostic.config() and the like (diagnostic.lua): nil in the mode
--- 'none'.
-function M.diagnostic_namespace()
-  return diagnostic.namespace()
-end
-
--- The problems that keep the edits of buf from being saved, as the last
--- check found them (a list in the shape of LSP diagnostics: line, col,
--- end_col (0-based, bytes), severity, code, message, related); without buf,
--- those of every filer buffer, buf -> list. User GodaFilerProblems says
--- they changed. Same as goda_filer#problems().
-function M.problems(buf)
-  if buf == nil or buf == vim.NIL then
-    return vim.deepcopy(problems)
-  end
-  if buf == 0 then
-    buf = vim.api.nvim_get_current_buf()
-  end
+-- The problems of buf as the last check found them, for a test (the
+-- language server shows them).
+function M._problems(buf)
   return vim.deepcopy(problems[buf] or {})
 end
 

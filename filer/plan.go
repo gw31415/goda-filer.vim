@@ -17,40 +17,41 @@ import (
 // holds: an ID of the base that is on no line is deleted. An entry the
 // buffer did not read (made since, by something else) is never deleted.
 type Edit struct {
-	Buf     int      `json:"buf"`
-	Name    string   `json:"name"` // the buffer's name, for the Reporters
+	Buf int `json:"buf"`
+	// URI is the URI of the document of the buffer, as the editor's LSP
+	// client names it, for the diagnostics.
+	URI     string   `json:"uri"`
 	Lines   []string `json:"lines"`
 	Visible []int    `json:"visible"`
-	// Long are the whole labels edited in buffers of their own (of a
-	// backend.LongLabeler), by entry.
-	Long []LongEdit `json:"long,omitempty"`
+	// Labels are whole labels set apart (in place of those read, see
+	// parseEdited), by entry.
+	Labels []LabelEdit `json:"labels,omitempty"`
 }
 
-// LongEdit is the whole label of an entry, edited in a buffer of its own.
-type LongEdit struct {
+// LabelEdit is the whole label of an entry, set apart from its line.
+type LabelEdit struct {
 	ID   int    `json:"id"`
 	Text string `json:"text"`
 }
 
 // Op is one change of a plan, for the user to confirm.
 type Op struct {
-	Kind string `json:"kind"` // create, move, copy, relabel, arrange, trash, delete
+	Kind string `json:"kind"` // create, move, copy, edit, warning, trash, delete
 	Src  string `json:"src,omitempty"`
 	Dst  string `json:"dst,omitempty"`
 	Dir  bool   `json:"dir"`
-	// A relabel: the label from and to. Note: what a relabel or a delete
-	// of a backend.Labeler does, when it says.
-	From   string `json:"from,omitempty"`
-	To     string `json:"to,omitempty"`
-	Note   string `json:"note,omitempty"`
-	Status string `json:"status,omitempty"` // done, failed, not_run
-	Error  string `json:"error,omitempty"`
+	// Note: what an edit does, as its backend.Editor says it; a warning.
+	Note string `json:"note,omitempty"`
+	// Undoable: an edit that can be undone.
+	Undoable bool   `json:"undoable,omitempty"`
+	Status   string `json:"status,omitempty"` // done, failed, not_run
+	Error    string `json:"error,omitempty"`
 
 	pl    *pline
 	node  *Node         // the source (move, copy, delete)
 	trash plugins.Trash // the trash of a trash
-	// arrange: the arrangement an "arrange" op is a step of.
-	arrange *arrangeJob
+	// edit: the edit of a backend.Editor an "edit" (or a "warning") is of.
+	edit *editJob
 }
 
 // Plan is the changes that saving the buffers makes.
@@ -75,7 +76,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		// What only a plan finds stays shown while the buffer is as it is.
 		by := map[int][]Problem{}
 		for _, pr := range pe.Problems {
-			if pr.Code == "exists" || pr.Code == "read-only" || pr.Code == "bad-label" || pr.Code == "bad-arrange" {
+			if pr.Code == "exists" || pr.Code == "read-only" || pr.Code == "bad-edit" {
 				by[pr.Buf] = append(by[pr.Buf], pr)
 			}
 		}
@@ -97,17 +98,16 @@ type analysis struct {
 	deletes []*Node // the top one of each deleted tree
 	gone    map[int]*Node
 	bufs    []int
-	// arranged: the lines of each view of a backend.Arranger (by buffer),
+	// edited: the lines of each view of a backend.Editor (by buffer),
 	// which the backend checks as a whole, and the entries of its base on
 	// no line.
-	arranged []*arrangedView
+	edited []*editedView
 }
 
-type arrangedView struct {
+type editedView struct {
 	view  *View
 	lines []*pline
 	gone  []*Node
-	long  map[int]string // the whole labels edited, by entry
 }
 
 // analyze reads the edits against s.nodes. It goes on past a problem, so
@@ -138,33 +138,36 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 			ps.atBuf(e.Buf, "gone", v.Spec+" is gone")
 			continue
 		}
-		if v.Arranged {
-			av := &arrangedView{view: v, lines: s.parseArranged(v, e.Lines, &ps), long: map[int]string{}}
-			for _, l := range e.Long {
-				av.long[l.ID] = l.Text
+		if v.Edited {
+			labels := map[int]string{}
+			for _, l := range e.Labels {
+				labels[l.ID] = l.Text
 			}
-			for _, o := range a.arranged {
+			ev := &editedView{view: v, lines: s.parseEdited(v, e.Lines, labels, &ps)}
+			for _, o := range a.edited {
 				if o.view.Key == v.Key {
 					ps.atBuf(e.Buf, "views-differ", v.Spec+" is changed in two buffers: save one of them")
 				}
 			}
 			on := map[int]bool{}
-			for _, pl := range av.lines {
+			for _, pl := range ev.lines {
 				on[pl.id] = true
 			}
 			ids := slices.Clone(e.Visible)
 			sort.Ints(ids)
 			for _, id := range ids {
 				if n, ok := s.nodes[id]; ok && !on[id] && n.Key == v.Key {
-					av.gone = append(av.gone, n)
+					ev.gone = append(ev.gone, n)
 				}
 			}
-			a.arranged = append(a.arranged, av)
+			a.edited = append(a.edited, ev)
 			delete(visible, e.Buf)
 			continue
 		}
 		if v.Labeled {
-			a.lines = append(a.lines, s.parseLabeled(v, e.Lines, &ps)...)
+			// Its lines are labels, which only an Editor saves.
+			ps.atBuf(e.Buf, "read-only", v.Spec+": "+backend.ErrReadOnly.Error())
+			delete(visible, e.Buf)
 			continue
 		}
 		pls := s.parseBuffer(v, e.Lines, &ps)
@@ -195,8 +198,6 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	}
 	for _, pl := range a.lines {
 		switch {
-		case pl.labeled && pl.id != 0:
-			pl.kind = kStay
 		case pl.id == 0:
 			pl.kind = kNew
 		case real(pl):
@@ -272,10 +273,10 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 
 	s.checkInside(a.lines, &ps)
 
-	// The lines of the Arrangers are checked by their backends (in a
-	// plan); here they only get their kinds, for their colours.
-	for _, av := range a.arranged {
-		for _, pl := range av.lines {
+	// The lines of the Editors are checked by their backends; here they
+	// only get their kinds, for their colours.
+	for _, ev := range a.edited {
+		for _, pl := range ev.lines {
 			switch {
 			case pl.id == 0:
 				pl.kind = kNew
@@ -285,7 +286,7 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 				pl.kind = kStay
 			}
 		}
-		a.lines = append(a.lines, av.lines...)
+		a.lines = append(a.lines, ev.lines...)
 	}
 	return a, ps
 }
@@ -300,40 +301,17 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	// The ops, in the order of the lines, then the deletes.
 	counts := map[string]int{}
 	simple := true
-	for _, av := range a.arranged {
-		ops, err := s.arrangeOps(ctx, av, &ps)
-		if err != nil {
-			return nil, err
-		}
-		if len(ops) > 0 {
-			simple = false
+	for _, ev := range a.edited {
+		ops := s.editOps(ctx, ev, &ps)
+		for _, op := range ops {
+			if op.Kind != "edit" || !op.Undoable || !s.backends[ev.view.Key].Info().Local {
+				simple = false
+			}
 		}
 		p.Ops = append(p.Ops, ops...)
 	}
 	for _, pl := range p.lines {
-		if pl.arranged {
-			continue
-		}
-		if pl.labeled {
-			n := s.nodes[pl.id]
-			if pl.label == n.Label {
-				continue
-			}
-			op := &Op{Kind: "relabel", pl: pl, node: n, Dir: n.isDir(), Src: s.display(n.Key, n.Path), From: n.Label, To: pl.label}
-			if err := s.writable(n.Key, op.Src); err != nil {
-				ps.at(pl, "read-only", err.Error())
-				continue
-			}
-			what, undoable, err := s.backends[n.Key].(backend.Labeler).CheckRelabel(n.Path, n.Label, pl.label)
-			if err != nil {
-				ps.at(pl, "bad-label", err.Error())
-				continue
-			}
-			op.Note = what
-			if !undoable || !s.backends[n.Key].Info().Local {
-				simple = false
-			}
-			p.Ops = append(p.Ops, op)
+		if pl.edited {
 			continue
 		}
 		op := &Op{pl: pl, Dir: pl.dir, Dst: s.display(pl.view.Key, pl.final)}
@@ -372,9 +350,6 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			return nil, err
 		}
 		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), Dir: n.isDir(), node: n}
-		if l, ok := s.backends[n.Key].(backend.Labeler); ok {
-			op.Note = l.RemoveNote(n.Path)
-		}
 		for _, t := range s.opts.Trashes {
 			if t.Takes(s.backends[n.Key], n.Path) {
 				op.Kind, op.trash = "trash", t
@@ -398,112 +373,140 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	return p, nil
 }
 
-// arrangeOps asks the backend of av what saving its lines does: an op
-// for each step (all of them sharing the one arrangement, made at once),
-// or the problems at the lines.
-func (s *Session) arrangeOps(ctx context.Context, av *arrangedView, ps *problems) ([]*Op, error) {
-	v := av.view
+// editOps asks the backend of ev what saving its lines does: an op for
+// each change (all of them sharing the one edit, made at once), with the
+// warnings first, or the problems at the lines.
+func (s *Session) editOps(ctx context.Context, ev *editedView, ps *problems) []*Op {
+	v := ev.view
 	root := s.nodes[v.Root]
-	b := s.backends[v.Key]
 	src := s.display(v.Key, root.Path)
 	if err := s.writable(v.Key, src); err != nil {
 		ps.atBuf(v.Buf, "read-only", err.Error())
-		return nil, nil
+		return nil
 	}
-	for _, pl := range av.lines {
-		if pl.bad {
-			return nil, nil // told already
-		}
+	if slices.ContainsFunc(ev.lines, func(pl *pline) bool { return pl.bad }) {
+		return nil // told already
 	}
-	arr := s.arrangement(av)
-	steps, lps := b.(backend.Arranger).CheckArrange(ctx, arr)
-	if len(lps) > 0 {
-		for _, lp := range lps {
-			if lp.Line >= 0 && lp.Line < len(av.lines) {
-				ps.at(av.lines[lp.Line], "bad-arrange", lp.Msg)
-			} else {
-				ps.atBuf(v.Buf, "bad-arrange", lp.Msg)
-			}
-		}
-		return nil, nil
-	}
-	job := &arrangeJob{key: v.Key, arr: arr}
+	e := s.editOf(ev)
+	changes, probs := s.backends[v.Key].(backend.Editor).Check(ctx, e, false)
+	job := &editJob{key: v.Key, edit: e}
 	var ops []*Op
-	for _, st := range steps {
-		op := &Op{Kind: "arrange", Src: src, Dir: true, Note: st.What, arrange: job}
-		if st.Line >= 0 && st.Line < len(av.lines) {
-			op.pl = av.lines[st.Line]
+	refused := false
+	for _, p := range probs {
+		if p.Warning {
+			op := &Op{Kind: "warning", Src: src, Dir: true, Note: p.Msg, edit: job}
+			if pl := ev.at(p.Item); pl != nil {
+				op.pl, op.Src, op.Dir = pl, s.display(v.Key, pl.final), pl.dir
+			}
+			ops = append(ops, op)
+			continue
+		}
+		refused = true
+		ev.problem(p, "bad-edit", SeverityError, ps)
+	}
+	if refused || len(changes) == 0 {
+		return nil
+	}
+	for _, c := range changes {
+		op := &Op{Kind: "edit", Src: src, Dir: true, Note: c.What, Undoable: c.Undoable, edit: job}
+		if pl := ev.at(c.Item); pl != nil {
+			op.pl, op.Src, op.Dir = pl, s.display(v.Key, pl.final), pl.dir
 		}
 		ops = append(ops, op)
 	}
-	return ops, nil
+	return ops
 }
 
-// arrangement is the backend.Arrangement of the lines of av.
-func (s *Session) arrangement(av *arrangedView) backend.Arrangement {
-	root := s.nodes[av.view.Root]
-	arr := backend.Arrangement{Root: root.Path, Lines: make([]backend.Placed, len(av.lines))}
+// at is the line of the item i of the edit of ev (nil for none).
+func (ev *editedView) at(i int) *pline {
+	if i >= 0 && i < len(ev.lines) {
+		return ev.lines[i]
+	}
+	return nil
+}
+
+// problem adds the problem p of the backend at its line (or the buffer).
+func (ev *editedView) problem(p backend.Problem, code string, severity int, ps *problems) {
+	pr := Problem{Buf: ev.view.Buf, Severity: severity, Code: code, Message: p.Msg}
+	if pl := ev.at(p.Item); pl != nil {
+		pr.Line, pr.Col, pr.EndCol = pl.lnum-1, pl.col, pl.endCol
+	}
+	if !slices.ContainsFunc(*ps, func(q Problem) bool {
+		return q.Buf == pr.Buf && q.Line == pr.Line && q.Message == pr.Message
+	}) {
+		*ps = append(*ps, pr)
+	}
+}
+
+// editOf is the backend.Edit of the lines of ev.
+func (s *Session) editOf(ev *editedView) backend.Edit {
+	root := s.nodes[ev.view.Root]
+	e := backend.Edit{Root: root.Path, Items: make([]backend.Item, len(ev.lines))}
 	index := map[*pline]int{}
-	for i, pl := range av.lines {
+	for i, pl := range ev.lines {
 		index[pl] = i
 	}
-	for i, pl := range av.lines {
-		pc := backend.Placed{At: pl.final, Parent: -1, Label: pl.label, Dir: pl.dir}
+	for i, pl := range ev.lines {
+		it := backend.Item{At: pl.final, Parent: -1, Label: pl.label, Old: pl.old, Dir: pl.dir}
 		if pl.id != 0 {
-			pc.Path = s.nodes[pl.id].Path
-			// The whole label, while the line shows it (not when it was
-			// edited or undone since).
-			if text, ok := av.long[pl.id]; ok {
-				if ll, ok := s.backends[av.view.Key].(backend.LongLabeler); ok {
-					if line, err := ll.LineLabel(pc.Path, text); err == nil && line == pl.label {
-						pc.Long = text
-					}
-				}
-			}
+			it.Path = s.nodes[pl.id].Path
 		}
 		if pl.parent != nil {
-			pc.Parent = index[pl.parent]
+			it.Parent = index[pl.parent]
 		}
-		arr.Lines[i] = pc
+		e.Items[i] = it
 	}
-	for _, n := range av.gone {
-		arr.Gone = append(arr.Gone, n.Path)
+	for _, n := range ev.gone {
+		e.Gone = append(e.Gone, n.Path)
 	}
-	return arr
+	if len(s.opts.Trashes) > 0 {
+		e.Trash = editTrash{s: s, b: s.backends[ev.view.Key]}
+	}
+	return e
 }
 
-// diagnoseArranged asks the backends that are ArrangeDiagnosers what they
-// will say of the lines of a when they are saved (warnings with the rest).
-func (s *Session) diagnoseArranged(ctx context.Context, a *analysis, ps *problems) {
-	for _, av := range a.arranged {
-		d, ok := s.backends[av.view.Key].(backend.ArrangeDiagnoser)
-		if !ok || slices.ContainsFunc(av.lines, func(pl *pline) bool { return pl.bad }) {
+// editTrash is the backend.Trash of an Edit: the first of the trashes
+// that takes an entry.
+type editTrash struct {
+	s *Session
+	b backend.Backend
+}
+
+func (t editTrash) Takes(p string) bool {
+	return slices.ContainsFunc(t.s.opts.Trashes, func(tr plugins.Trash) bool { return tr.Takes(t.b, p) })
+}
+
+func (t editTrash) Trash(ctx context.Context, p string) error {
+	for _, tr := range t.s.opts.Trashes {
+		if tr.Takes(t.b, p) {
+			return tr.Trash(ctx, t.b, p)
+		}
+	}
+	return fmt.Errorf("%s: no trash takes it", p)
+}
+
+// diagnoseEdited asks the Editors what they say of the lines of a as they
+// are edited (quick): the problems and the warnings, with the rest.
+func (s *Session) diagnoseEdited(ctx context.Context, a *analysis, ps *problems) {
+	for _, ev := range a.edited {
+		if slices.ContainsFunc(ev.lines, func(pl *pline) bool { return pl.bad }) {
 			continue
 		}
-		for _, lp := range d.DiagnoseArrange(ctx, s.arrangement(av)) {
-			sev, code := SeverityError, "bad-arrange"
-			if lp.Warning {
-				sev, code = SeverityWarning, "arrange-warning"
-			}
-			p := Problem{Buf: av.view.Buf, Severity: sev, Code: code, Message: lp.Msg}
-			if lp.Line >= 0 && lp.Line < len(av.lines) {
-				pl := av.lines[lp.Line]
-				p.Line, p.Col, p.EndCol = pl.lnum-1, pl.col, pl.endCol
-			}
-			if !slices.ContainsFunc(*ps, func(q Problem) bool {
-				return q.Buf == p.Buf && q.Line == p.Line && q.Message == p.Message
-			}) {
-				*ps = append(*ps, p)
+		_, probs := s.backends[ev.view.Key].(backend.Editor).Check(ctx, s.editOf(ev), true)
+		for _, p := range probs {
+			if p.Warning {
+				ev.problem(p, "edit-warning", SeverityWarning, ps)
+			} else {
+				ev.problem(p, "bad-edit", SeverityError, ps)
 			}
 		}
 	}
 }
 
-// arrangeJob is an arrangement to make (backend.Arranger), shared by the
-// ops of its steps.
-type arrangeJob struct {
+// editJob is an edit to save (backend.Editor), shared by its ops.
+type editJob struct {
 	key  string
-	arr  backend.Arrangement
+	edit backend.Edit
 	done bool
 }
 
@@ -808,13 +811,13 @@ type BufStates struct {
 }
 
 // Check is what saving the edits would do, without asking the backends
-// (but an ArrangeDiagnoser, which is quick):
+// (but the quick check of an Editor):
 // for each line, its state ("new", "copy", "moved" (moved or renamed) or ""
 // (in place, or carried with its directory), "" too on a line with a
 // problem), and the problems that keep the edits from being saved (and
 // the warnings, which do not). Plan
 // finds more, as it asks the backends ("exists", "read-only",
-// "bad-label"). It changes nothing.
+// "bad-edit"). It changes nothing.
 type Check struct {
 	States   []BufStates `json:"states"`
 	Problems []Problem   `json:"problems"`
@@ -827,7 +830,7 @@ func (s *Session) Check(edits []Edit) Check {
 }
 
 // check is Check: the problems of the edits, with those a plan found while
-// their buffer is as it was (s.found), told the Reporters.
+// their buffer is as it was (s.found), told Diagnostics.
 func (s *Session) check(edits []Edit) Check {
 	a, ps := s.analyze(edits)
 	if ps == nil {
@@ -835,7 +838,7 @@ func (s *Session) check(edits []Edit) Check {
 	}
 	names := map[int]string{}
 	for _, e := range edits {
-		names[e.Buf] = e.Name
+		names[e.Buf] = e.URI
 		if f, ok := s.found[e.Buf]; ok {
 			if slices.Equal(f.lines, e.Lines) {
 				ps = append(ps, f.problems...)
@@ -849,10 +852,10 @@ func (s *Session) check(edits []Edit) Check {
 			delete(s.found, buf)
 		}
 	}
-	s.diagnoseArranged(context.Background(), a, &ps)
+	s.diagnoseEdited(context.Background(), a, &ps)
 	for i := range ps {
 		for j := range ps[i].Related {
-			ps[i].Related[j].Name = names[ps[i].Related[j].Buf]
+			ps[i].Related[j].URI = names[ps[i].Related[j].Buf]
 		}
 	}
 	ps.sort()
@@ -860,41 +863,38 @@ func (s *Session) check(edits []Edit) Check {
 	return Check{States: states(edits, a), Problems: ps}
 }
 
-// report tells the Reporters the problems of each buffer with edits, and
+// report tells Diagnostics the problems of each buffer with edits, and
 // that a buffer told before has none any more.
 func (s *Session) report(edits []Edit, ps problems) {
-	if len(s.opts.Reporters) == 0 {
+	if s.opts.Diagnostics == nil {
 		return
 	}
 	by := map[int][]Problem{}
 	for _, p := range ps {
 		by[p.Buf] = append(by[p.Buf], p)
 	}
-	var out []plugins.BufferProblems
+	var out []BufProblems
 	told := map[int]string{}
 	for _, e := range edits {
 		if len(by[e.Buf]) == 0 && s.told[e.Buf] == "" {
 			continue
 		}
-		out = append(out, plugins.BufferProblems{Buf: e.Buf, Name: e.Name, Problems: append([]Problem{}, by[e.Buf]...)})
+		out = append(out, BufProblems{Buf: e.Buf, URI: e.URI, Problems: append([]Problem{}, by[e.Buf]...)})
 		if len(by[e.Buf]) > 0 {
-			told[e.Buf] = e.Name
+			told[e.Buf] = e.URI
 		}
 	}
-	for buf, name := range s.told {
+	for buf, uri := range s.told {
 		if _, ok := told[buf]; ok {
 			continue
 		}
-		if !slices.ContainsFunc(out, func(b plugins.BufferProblems) bool { return b.Buf == buf }) {
-			out = append(out, plugins.BufferProblems{Buf: buf, Name: name, Problems: []Problem{}})
+		if !slices.ContainsFunc(out, func(b BufProblems) bool { return b.Buf == buf }) {
+			out = append(out, BufProblems{Buf: buf, URI: uri, Problems: []Problem{}})
 		}
 	}
 	s.told = told
-	if len(out) == 0 {
-		return
-	}
-	for _, r := range s.opts.Reporters {
-		r.Report(out)
+	if len(out) > 0 {
+		s.opts.Diagnostics(out)
 	}
 }
 

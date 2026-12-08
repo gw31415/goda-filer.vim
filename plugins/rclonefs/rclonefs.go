@@ -89,18 +89,11 @@ func New(f fs.Fs) *Remote { return &Remote{f: f} }
 type readOnly interface{ ReadOnly() bool }
 
 func (r *Remote) Info() backend.Info {
-	ft := r.f.Features()
 	ro := false
 	if x, ok := r.f.(readOnly); ok {
 		ro = x.ReadOnly()
 	}
-	return backend.Info{
-		Name:             "rclone " + fs.ConfigString(r.f),
-		ReadOnly:         ro,
-		EmptyDirs:        ft.CanHaveEmptyDirectories,
-		CaseInsensitive:  ft.CaseInsensitive,
-		ModTimePrecision: r.f.Precision(),
-	}
+	return backend.Info{Name: "rclone " + fs.ConfigString(r.f), ReadOnly: ro}
 }
 
 func mapErr(err error) error {

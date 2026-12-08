@@ -124,32 +124,21 @@ func (r *run) do(p *Plan) error {
 		}
 	}
 
-	// 3. The arrangements (each made at once), relabels, then deletes.
+	// 3. The edits of the Editors (each made at once), then the deletes.
 	for _, op := range p.Ops {
-		j := op.arrange
-		if op.Kind != "arrange" || j.done {
+		j := op.edit
+		if j == nil || j.done {
 			continue
 		}
 		j.done = true
-		if err := s.backends[j.key].(backend.Arranger).Arrange(r.ctx, j.arr); err != nil {
+		if err := s.backends[j.key].(backend.Editor).Apply(r.ctx, j.edit); err != nil {
 			return fail(op, err)
 		}
 		for _, o := range p.Ops {
-			if o.arrange == j {
+			if o.edit == j {
 				o.Status = "done"
 			}
 		}
-	}
-	for _, op := range p.Ops {
-		if op.Kind != "relabel" {
-			continue
-		}
-		n := op.node
-		if err := s.backends[n.Key].(backend.Labeler).Relabel(r.ctx, n.Path, op.From, op.To); err != nil {
-			return fail(op, err)
-		}
-		n.Label = op.To
-		op.Status = "done"
 	}
 	for _, op := range p.deletes {
 		n := op.node
@@ -170,7 +159,7 @@ func (r *run) do(p *Plan) error {
 	// in it.
 	for _, pl := range p.lines {
 		op := ops[pl]
-		if op == nil || op.Kind == "relabel" || op.Kind == "arrange" {
+		if op == nil || op.edit != nil {
 			continue
 		}
 		key := pl.view.Key

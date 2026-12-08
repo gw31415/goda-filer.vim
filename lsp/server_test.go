@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 type client struct {
@@ -96,7 +95,7 @@ func chars(t *testing.T, m map[string]any) []float64 {
 }
 
 func TestUnixUTF16(t *testing.T) {
-	s := New("test")
+	s := New("test", nil)
 	sock := filepath.Join(t.TempDir(), "d", "s.sock")
 	l, err := Listen("unix:" + sock)
 	if err != nil {
@@ -147,7 +146,7 @@ func TestUnixUTF16(t *testing.T) {
 }
 
 func TestTCPUTF8(t *testing.T) {
-	s := New("test")
+	s := New("test", nil)
 	l, err := Listen("tcp:127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -182,21 +181,24 @@ func TestURIFromName(t *testing.T) {
 	}
 }
 
-func TestReporter(t *testing.T) {
+// Publish: the diagnostics of a document, with a related line.
+func TestPublish(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "r.sock")
-	r, err := Reporter("unix:" + sock)
+	l, err := Listen("unix:" + sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.(reporter).s.Close()
+	s := New("test", nil)
+	go s.Serve(l)
+	defer s.Close()
 	c := dial(t, "unix", sock)
 	c.request("initialize", map[string]any{"capabilities": map[string]any{"general": map[string]any{"positionEncodings": []string{"utf-8"}}}})
 	uri := "goda-filer://local:/tmp"
 	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "text": "/1 a\n/2 a\n"}})
-	r.Report([]plugins.BufferProblems{{Buf: 3, Name: uri, Problems: []plugins.Problem{{
-		Line: 1, Col: 3, EndCol: 4, Severity: plugins.SeverityError, Code: "duplicate", Message: "two lines",
-		Related: []plugins.Related{{Name: uri, Line: 0, Col: 3, EndCol: 4, Message: "the other"}},
-	}}}})
+	s.Publish(uri, []Diagnostic{{
+		Range: RangeOf(1, 3, 4), Severity: 1, Code: "duplicate", Source: "goda-filer", Message: "two lines",
+		RelatedInformation: []RelatedInformation{{Location: Location{URI: uri, Range: RangeOf(0, 3, 4)}, Message: "the other"}},
+	}})
 	m := c.read()
 	d := m["params"].(map[string]any)["diagnostics"].([]any)[0].(map[string]any)
 	rel := d["relatedInformation"].([]any)[0].(map[string]any)["location"].(map[string]any)
@@ -218,24 +220,29 @@ func (fakeLabels) split(line string) (string, int, int, bool) {
 	return line[col:], col, len(line), true
 }
 
-func (f fakeLabels) LabelChoices(line string) ([]backend.LabelChoice, int, int, bool) {
+func (f fakeLabels) Choices(line string) ([]backend.Choice, int, int, bool) {
 	_, col, end, ok := f.split(line)
 	if !ok {
 		return nil, 0, 0, false
 	}
-	return []backend.LabelChoice{{Label: "M.", Action: "stage", Meaning: "staged"}, {Label: "日.", Action: "odd"}}, col, end, true
+	return []backend.Choice{{Label: "M.", Action: "stage", Meaning: "`M.` staged"}, {Label: "日.", Action: "odd"}}, col, end, true
 }
 
-func (f fakeLabels) LabelMeaning(line string) (string, int, int, bool) {
+func (f fakeLabels) Describe(line string) (string, int, int, bool) {
 	l, col, end, ok := f.split(line)
 	if !ok {
 		return "", 0, 0, false
 	}
-	return "means " + l, col, end, true
+	return "`" + l + "` means " + l, col, end, true
 }
 
-func TestLabels(t *testing.T) {
-	s := New("test")
+func TestLines(t *testing.T) {
+	testLines(t, nil)
+	testLines(t, fakeLabels{})
+}
+
+func testLines(t *testing.T, lines Lines) {
+	s := New("test", lines)
 	l, err := Listen("tcp:127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -252,11 +259,13 @@ func TestLabels(t *testing.T) {
 		t.Fatalf("capabilities %v", caps)
 	}
 	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "text": "sub/\n  /12 日M\n"}})
-	// Without Labels: nothing.
-	if items := c.request("textDocument/completion", pos(1, 6))["result"].(map[string]any)["items"].([]any); len(items) != 0 {
-		t.Fatalf("items without labels: %v", items)
+	// Without Lines: nothing.
+	if lines == nil {
+		if items := c.request("textDocument/completion", pos(1, 6))["result"].(map[string]any)["items"].([]any); len(items) != 0 {
+			t.Fatalf("items without lines: %v", items)
+		}
+		return
 	}
-	s.UseLabels(fakeLabels{})
 	// Before the label (in the ID): nothing; on a line of no entry: nothing.
 	for _, p := range []map[string]any{pos(1, 3), pos(0, 2)} {
 		if items := c.request("textDocument/completion", p)["result"].(map[string]any)["items"].([]any); len(items) != 0 {

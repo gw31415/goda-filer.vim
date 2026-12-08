@@ -15,23 +15,21 @@
 //		git.Log: git.LogOpener(), git.Tree: git.TreeOpener(), "gitdiff": git.ChangesOpener(),
 //	}
 //
-// A line of the log is a commit: its label (the text of the line) is its
-// date and subject, and its name, the short hash, is shown beside it (the
-// log is a backend.Labeler). It is a directory, closed at first
-// (backend.Folded), of the files it changed. Entering it opens its tree
-// (backend.Neighbor), whose parent is the log again (so is the parent of
-// the changes). Going
-// between the tree and the changes of a commit is the user's: their specs
-// differ only in the domain. Both show a file the commit deleted too, as it
-// was in the parent; a file reads as it is in the commit.
+// A line of the log is a commit: its label is its message (the line shows
+// the first line, the subject), and its name, the short hash, is shown
+// beside it (Info.Labeled), with its date before it and its refs after it
+// (backend.Marker). It is a directory of the files it changed. Entering it
+// opens its tree (backend.Neighbor), whose parent is the log again (so is
+// the parent of the changes). Going between the tree and the changes of a
+// commit is the user's: their specs differ only in the domain. Both show a
+// file the commit deleted too, as it was in the parent; a file reads as it
+// is in the commit. The files that a commit changed are marked with the
+// letter of the change (A, M, D, R, C, T), in the log, the tree and the
+// changes.
 //
 // The revision of the tree or the changes may be any that names a commit
 // ("main", "v1.0", "HEAD~2"): it is read as the commit it names when opened.
 // A spec is "repo:rev:dir" (the path of the repository has no ":").
-//
-// Marker marks the files a commit changed (A, M, D, R, C, T) in the tree
-// and the changes, and shows the refs of a commit (branches, tags) after its
-// name in the log; list it in godafiler.Options.Markers.
 package gitlog
 
 import (
@@ -50,7 +48,6 @@ import (
 	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
-	"github.com/gw31415/goda-filer.vim/plugins"
 )
 
 // DefaultMax is how many commits the log lists when Domains.Max is 0.
@@ -165,6 +162,7 @@ type repo struct {
 	commits map[string]*commit
 	changes map[string]*tree           // by the hash of a commit
 	dirs    map[string][]backend.Entry // the tree of a commit: by hash + "\x00" + dir
+	msgs    map[string]string          // the message of a commit, as it is in it, by hash
 }
 
 var (
@@ -187,7 +185,7 @@ func openRepo(ctx context.Context, p string) (*repo, error) {
 	r := repos[top]
 	if r == nil {
 		r = &repo{top: top, hist: map[int]*history{}, commits: map[string]*commit{},
-			changes: map[string]*tree{}, dirs: map[string][]backend.Entry{}}
+			changes: map[string]*tree{}, dirs: map[string][]backend.Entry{}, msgs: map[string]string{}}
 		repos[top] = r
 	}
 	return r, nil
@@ -218,9 +216,10 @@ type commit struct {
 	subject     string
 	author      string
 	refs        string // the refs that point at it ("HEAD -> main, tag: v1")
+	// message is the whole message, byte for byte (read for the commits of
+	// the log only).
+	message string
 }
-
-func (c *commit) label() string { return c.date.Format("2006-01-02") + " " + c.subject }
 
 // The fields of a commit in the `git log` format, and their separators.
 const logFormat = "%H%x1f%h%x1f%P%x1f%at%x1f%an%x1f%D%x1f%s%x1e"
@@ -272,11 +271,69 @@ func (r *repo) history(ctx context.Context, max int) (*history, error) {
 				h.byName[c.short] = c
 			}
 		}
+		if err := r.messages(ctx, h.commits); err != nil {
+			return nil, err
+		}
 	}
 	r.mu.Lock()
 	r.hist[max] = h
 	r.mu.Unlock()
 	return h, nil
+}
+
+// messages reads the messages of cs as they are in the commits (git log
+// gives them with a newline of its own), those not read before at once.
+func (r *repo) messages(ctx context.Context, cs []*commit) error {
+	var want []string
+	r.mu.Lock()
+	for _, c := range cs {
+		if _, ok := r.msgs[c.hash]; !ok {
+			want = append(want, c.hash)
+		}
+	}
+	r.mu.Unlock()
+	if len(want) > 0 {
+		out, err := r.gitIn(ctx, strings.Join(want, "\n")+"\n", nil, "cat-file", "--batch")
+		if err != nil {
+			return err
+		}
+		raw := []byte(out + "\n") // (gitIn trims the last newline)
+		got := map[string]string{}
+		for len(raw) > 0 {
+			// "<hash> commit <size>\n<the commit>\n"
+			nl := bytes.IndexByte(raw, '\n')
+			if nl < 0 {
+				break
+			}
+			f := strings.Fields(string(raw[:nl]))
+			raw = raw[nl+1:]
+			if len(f) < 3 {
+				break
+			}
+			n, err := strconv.Atoi(f[2])
+			if err != nil || n > len(raw) {
+				break
+			}
+			_, msg, _ := strings.Cut(string(raw[:n]), "\n\n")
+			got[f[0]] = msg
+			raw = raw[min(n+1, len(raw)):]
+		}
+		r.mu.Lock()
+		for h, m := range got {
+			r.msgs[h] = m
+		}
+		r.mu.Unlock()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range cs {
+		m, ok := r.msgs[c.hash]
+		if !ok {
+			return fmt.Errorf("git cat-file: no message of %s", c.short)
+		}
+		c.message = m
+	}
+	return nil
 }
 
 // commit is the commit rev names (kept by its short hash and by rev, when
@@ -483,21 +540,14 @@ type Log struct {
 
 func (r *repo) log(d Domains) *Log { return &Log{r: r, d: d} }
 
+// Info: the commits are listed newest first (Ordered), each line its
+// message (Labeled).
 func (b *Log) Info() backend.Info {
-	return backend.Info{Name: "git log", ModTimePrecision: time.Second}
+	return backend.Info{Name: "git log", Labeled: true, Ordered: true}
 }
 
-// InOrder: the commits are listed newest first (backend.Ordered); the
-// files of a commit are sorted by the filer.
-func (b *Log) InOrder(dir string) bool { return dir == "" }
-
-// Folded: the commits are shown closed at first (backend.Folded): each
-// opens to the files it changed. The directories of those are open, as in
-// every Labeler.
-func (b *Log) Folded(p string) bool { return p != "" && !strings.Contains(p, "/") }
-
 func commitEntry(c *commit) backend.Entry {
-	return backend.Entry{Name: c.short, Type: backend.Dir, Size: -1, ModTime: c.date, Label: c.label()}
+	return backend.Entry{Name: c.short, Type: backend.Dir, Size: -1, ModTime: c.date, Label: c.message}
 }
 
 // changes is the changes of the commit of the first element of p, and the
@@ -530,14 +580,16 @@ func (b *Log) Stat(ctx context.Context, p string) (backend.Entry, error) {
 }
 
 // List lists the commits, or the files a commit changed (as the changes
-// do).
+// do, sorted).
 func (b *Log) List(ctx context.Context, dir string) ([]backend.Entry, error) {
 	if dir != "" {
 		ch, rest, err := b.changes(ctx, dir)
 		if err != nil {
 			return nil, err
 		}
-		return ch.List(ctx, rest)
+		es, err := ch.List(ctx, rest)
+		backend.Sort(es)
+		return es, err
 	}
 	h, err := b.r.history(ctx, b.d.max())
 	if err != nil {
@@ -570,37 +622,29 @@ func (b *Log) Readlink(ctx context.Context, p string) (string, error) {
 	return ch.Readlink(ctx, rest)
 }
 
-// Link: a commit, entered, opens its tree.
-func (b *Log) Link(p string) string {
+// Enter: a commit, entered, opens its tree.
+func (b *Log) Enter(p string) string {
 	if p == "" || strings.Contains(p, "/") {
 		return ""
 	}
 	return spec(b.d.Tree, b.r.top, p)
 }
 
-func (b *Log) Up() (string, string) { return "", "" }
+func (b *Log) Parent() (string, string) { return "", "" }
 
-// The labels are edited as lines of an arrangement (Arrange, rewrite.go),
-// not one by one.
+// Choices: none (backend.Guide).
+func (b *Log) Choices(ctx context.Context, p string) []backend.Choice { return nil }
 
-func (b *Log) CheckRelabel(p, old, new string) (string, bool, error) {
-	return "", false, readOnly(p)
-}
-
-func (b *Log) Relabel(ctx context.Context, p, old, new string) error { return readOnly(p) }
-
-func (b *Log) RemoveNote(p string) string { return "" }
-
-// LabelChoices: none, as the labels are not edited (backend.LabelGuide).
-func (b *Log) LabelChoices(p, old string) []backend.LabelChoice { return nil }
-
-// LabelMeaning is the commit in full: hash, author, date and message.
-func (b *Log) LabelMeaning(p, label string) string {
-	out, err := b.r.git(context.Background(), "show", "-s", "--no-color", "--format=%H%n%an <%ae>%n%ad%n%n%B", p, "--")
+// Describe: a commit in full, with its hash, author and date.
+func (b *Log) Describe(ctx context.Context, p, text string) string {
+	if p == "" || strings.Contains(p, "/") {
+		return ""
+	}
+	out, err := b.r.git(ctx, "show", "-s", "--no-color", "--format=%H%n%an <%ae>%n%ad%n%n%B", p, "--")
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return "```\n" + strings.TrimSpace(string(out)) + "\n```"
 }
 
 // commitView is what the tree and the changes of a commit share.
@@ -611,9 +655,9 @@ type commitView struct {
 	c *commit
 }
 
-func (b *commitView) Up() (string, string) { return spec(b.d.Log, b.r.top), b.c.short }
+func (b *commitView) Parent() (string, string) { return spec(b.d.Log, b.r.top), b.c.short }
 
-func (b *commitView) Link(p string) string { return "" }
+func (b *commitView) Enter(p string) string { return "" }
 
 // change is the change of the file p, if c changed it.
 func (b *commitView) change(ctx context.Context, p string) (*change, *tree, error) {
@@ -627,7 +671,7 @@ func (b *commitView) change(ctx context.Context, p string) (*change, *tree, erro
 // deleted is the entry of a file c deleted.
 func (b *commitView) deleted(ch *change) backend.Entry {
 	t, mode := typeOf(ch.mode)
-	return backend.Entry{Name: backend.Base(ch.path), Type: t, Size: -1, ModTime: b.c.date, Mode: mode}
+	return backend.Entry{Name: backend.Base(ch.path), Type: t, Size: -1, ModTime: b.c.date, Mode: mode, ReadOnly: true}
 }
 
 // open reads the file p of the commit (as it was in the parent, when the
@@ -667,7 +711,7 @@ type Tree struct {
 }
 
 func (b *Tree) Info() backend.Info {
-	return backend.Info{Name: "git tree " + b.c.short, ReadOnly: true, ModTimePrecision: time.Second}
+	return backend.Info{Name: "git tree " + b.c.short, ReadOnly: true}
 }
 
 func (b *Tree) List(ctx context.Context, dir string) ([]backend.Entry, error) {
@@ -727,7 +771,7 @@ type Changes struct {
 }
 
 func (b *Changes) Info() backend.Info {
-	return backend.Info{Name: "git diff " + b.c.short, ReadOnly: true, ModTimePrecision: time.Second}
+	return backend.Info{Name: "git diff " + b.c.short, ReadOnly: true}
 }
 
 func (b *Changes) entry(t *tree, p string) (backend.Entry, error) {
@@ -776,62 +820,63 @@ func (b *Changes) List(ctx context.Context, dir string) ([]backend.Entry, error)
 
 func (b *Changes) Open(ctx context.Context, p string) (io.ReadCloser, error) { return b.open(ctx, p) }
 
-// Marker marks the files a commit changed with the letter of the change, in
-// its tree and its changes (a rename with its source), and a commit of the
-// log with its refs. Other backends get none.
-func Marker() plugins.Marker {
-	return plugins.MarkerFunc(func(ctx context.Context, bb backend.Backend, dir string, names []string) (map[string]plugins.Mark, error) {
-		var cv *commitView
-		switch b := bb.(type) {
-		case *Log:
-			if dir != "" {
-				ch, rest, err := b.changes(ctx, dir)
-				if err != nil {
-					return nil, nil
-				}
-				cv, dir = &ch.commitView, rest
-				break
-			}
-			h, err := b.r.history(ctx, b.d.max())
-			if err != nil {
-				return nil, nil
-			}
-			marks := map[string]plugins.Mark{}
-			for _, n := range names {
-				c, ok := h.byName[n]
-				if !ok {
-					continue
-				}
-				m := plugins.Mark{
-					Spans:     labelSpans(c),
-					NameGroup: "GodaFilerGitHash",
-					Icon:      commitIcon, IconGroup: "GodaFilerGitCommit",
-				}
-				if c.refs != "" {
-					m.Text, m.Group = "("+c.refs+")", "GodaFilerGitRefs"
-				}
-				marks[n] = m
-			}
-			return marks, nil
-		case *Tree:
-			cv = &b.commitView
-		case *Changes:
-			cv = &b.commitView
-		default:
-			return nil, nil
-		}
-		t, err := cv.r.diff(ctx, cv.c)
+// Marks: the date, the refs and the icon of a commit, and the scope of its
+// subject (backend.Marker); in a commit, the files it changed with the
+// letter of the change.
+func (b *Log) Marks(ctx context.Context, dir string, names []string) map[string]backend.Mark {
+	if dir != "" {
+		ch, rest, err := b.changes(ctx, dir)
 		if err != nil {
-			return nil, nil
+			return nil
 		}
-		marks := map[string]plugins.Mark{}
-		for _, n := range names {
-			if ch, ok := t.files[backend.Join(dir, n)]; ok {
-				marks[n] = mark(ch)
-			}
+		return ch.commitView.marks(ctx, rest, names)
+	}
+	h, err := b.r.history(ctx, b.d.max())
+	if err != nil {
+		return nil
+	}
+	marks := map[string]backend.Mark{}
+	for _, n := range names {
+		c, ok := h.byName[n]
+		if !ok {
+			continue
 		}
-		return marks, nil
-	})
+		m := backend.Mark{
+			Prefix: c.date.Format("2006-01-02") + " ", PrefixGroup: "GodaFilerGitDate",
+			Spans:     labelSpans(c),
+			NameGroup: "GodaFilerGitHash",
+			Icon:      commitIcon, IconGroup: "GodaFilerGitCommit",
+		}
+		if c.refs != "" {
+			m.Text, m.Group = "("+c.refs+")", "GodaFilerGitRefs"
+		}
+		marks[n] = m
+	}
+	return marks
+}
+
+// Marks: the files the commit changed, with the letter of the change.
+func (b *Tree) Marks(ctx context.Context, dir string, names []string) map[string]backend.Mark {
+	return b.marks(ctx, dir, names)
+}
+
+// Marks: the letter of the change of each file.
+func (b *Changes) Marks(ctx context.Context, dir string, names []string) map[string]backend.Mark {
+	return b.marks(ctx, dir, names)
+}
+
+func (b *commitView) marks(ctx context.Context, dir string, names []string) map[string]backend.Mark {
+	t, err := b.r.diff(ctx, b.c)
+	if err != nil {
+		return nil
+	}
+	marks := map[string]backend.Mark{}
+	for _, n := range names {
+		if ch, ok := t.files[backend.Join(dir, n)]; ok {
+			marks[n] = mark(ch)
+		}
+	}
+	return marks
 }
 
 // commitIcon is the icon of a commit (nf-oct-git_commit of Nerd Fonts).
@@ -841,44 +886,39 @@ const commitIcon = "\uf417"
 // "feat(ui)!:", "Revert").
 var scopeRe = regexp.MustCompile(`^(?:[\w./-]+(?:\([^)]*\))?!?:|Revert\b)`)
 
-// labelSpans colour the label of a commit: the date and the scope of its
-// subject.
-func labelSpans(c *commit) []plugins.Span {
-	date := len("2006-01-02")
-	spans := []plugins.Span{{Col: 0, End: date, Group: "GodaFilerGitDate"}}
-	if m := scopeRe.FindStringIndex(c.subject); m != nil {
-		spans = append(spans, plugins.Span{Col: date + 1 + m[0], End: date + 1 + m[1], Group: "GodaFilerGitScope"})
+// labelSpans colour the scope of the subject of a commit, on its line.
+func labelSpans(c *commit) []backend.Span {
+	if m := scopeRe.FindStringIndex(backend.FirstLine(c.message)); m != nil {
+		return []backend.Span{{Col: m[0], End: m[1], Group: "GodaFilerGitScope"}}
 	}
-	return spans
+	return nil
 }
 
-func mark(ch *change) plugins.Mark {
+func mark(ch *change) backend.Mark {
 	text := string(ch.status)
 	if ch.orig != "" {
 		text += " ← " + ch.orig
 	}
 	switch ch.status {
 	case 'A', 'C':
-		return plugins.Mark{Text: text, Group: "GodaFilerGitAdded"}
+		return backend.Mark{Text: text, Group: "GodaFilerGitAdded"}
 	case 'D':
-		return plugins.Mark{Text: text, Group: "GodaFilerGitDeleted"}
+		return backend.Mark{Text: text, Group: "GodaFilerGitDeleted"}
 	}
-	return plugins.Mark{Text: text, Group: "GodaFilerGitModified"}
+	return backend.Mark{Text: text, Group: "GodaFilerGitModified"}
 }
 
 // The backends are of these capabilities.
 var (
-	_ backend.Labeler          = (*Log)(nil)
-	_ backend.Arranger         = (*Log)(nil)
-	_ backend.ArrangeDiagnoser = (*Log)(nil)
-	_ backend.LongLabeler      = (*Log)(nil)
-	_ backend.LabelGuide       = (*Log)(nil)
-	_ backend.Ordered          = (*Log)(nil)
-	_ backend.Folded           = (*Log)(nil)
-	_ backend.Linker           = (*Log)(nil)
-	_ backend.Neighbor         = (*Log)(nil)
-	_ backend.Neighbor         = (*Tree)(nil)
-	_ backend.Neighbor         = (*Changes)(nil)
-	_ backend.Linker           = (*Tree)(nil)
-	_ backend.Linker           = (*Changes)(nil)
+	_ backend.Editor   = (*Log)(nil)
+	_ backend.Marker   = (*Log)(nil)
+	_ backend.Guide    = (*Log)(nil)
+	_ backend.Linker   = (*Log)(nil)
+	_ backend.Neighbor = (*Log)(nil)
+	_ backend.Neighbor = (*Tree)(nil)
+	_ backend.Neighbor = (*Changes)(nil)
+	_ backend.Marker   = (*Tree)(nil)
+	_ backend.Marker   = (*Changes)(nil)
+	_ backend.Linker   = (*Tree)(nil)
+	_ backend.Linker   = (*Changes)(nil)
 )

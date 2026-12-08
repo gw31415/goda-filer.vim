@@ -1,10 +1,10 @@
 package gitlog
 
 // Editing the log rewrites the history of HEAD (the log is a
-// backend.Arranger). What a saved buffer of the log means:
+// backend.Editor). What a saved buffer of the log means:
 //
 //	a commit line in another place among the commits   the new order
-//	the subject after the date changed                 reword
+//	the message changed (the line: its first line)     reword
 //	a commit line right under another commit line      fixup: put into it
 //	a file (or a directory) line under another commit  its change moves there
 //	a commit line deleted                              drop the commit
@@ -14,12 +14,12 @@ package gitlog
 // commit at the same path (a new directory line may be typed to hold it).
 // The rest is refused before it is saved: a line copied or added (but a
 // directory), a file at the top, a commit that would have no change left,
-// a date changed, a merge in the commits to rewrite, a commit already
+// an empty message, a merge in the commits to rewrite, a commit already
 // pushed (in a remote-tracking branch) when Domains.Pushed is
 // PushedRefuse, a rebase or a merge going on. Otherwise a rewrite of
 // pushed commits is asked with a warning, whatever the setting; the setting
-// says whether the diagnostics warn while the log is edited
-// (DiagnoseArrange).
+// says whether the diagnostics warn while the log is edited (the quick
+// Check).
 //
 // The new commits are made in memory (git merge-tree), from the oldest
 // changed one up, before anything is asked: a conflict refuses the save and
@@ -47,11 +47,9 @@ import (
 // message and the author of (own), and the changes it takes, by the commit
 // they are of.
 type newCommit struct {
-	own   *commit
-	line  int
-	label string
-	// message: the whole message, when it was edited in a buffer of its
-	// own and is not the one read ("" otherwise).
+	own  *commit
+	line int
+	// message: the new message, when it is not that of own ("" otherwise).
 	message string
 	fixups  []*commit
 	items   map[*commit][]string // origin -> paths of its changes (sorted)
@@ -59,8 +57,8 @@ type newCommit struct {
 
 // rewrite is what an arrangement of the log does.
 type rewrite struct {
-	steps    []backend.Step
-	problems []backend.LineProblem
+	steps    []backend.Change
+	problems []backend.Problem
 	old      []*commit // oldest first
 	news     []*newCommit
 	from     int    // the index in old (and news) of the first commit made anew
@@ -69,40 +67,45 @@ type rewrite struct {
 }
 
 func (rw *rewrite) refuse(line int, format string, args ...any) {
-	rw.problems = append(rw.problems, backend.LineProblem{Line: line, Msg: fmt.Sprintf(format, args...)})
+	rw.problems = append(rw.problems, backend.Problem{Item: line, Msg: fmt.Sprintf(format, args...)})
+}
+
+func (rw *rewrite) warn(line int, format string, args ...any) {
+	rw.problems = append(rw.problems, backend.Problem{Item: line, Msg: fmt.Sprintf(format, args...), Warning: true})
+}
+
+// refused: a problem refuses it (not only warnings).
+func (rw *rewrite) refused() bool {
+	return slices.ContainsFunc(rw.problems, func(p backend.Problem) bool { return !p.Warning })
 }
 
 func (rw *rewrite) step(line int, format string, args ...any) {
-	rw.steps = append(rw.steps, backend.Step{Line: line, What: fmt.Sprintf(format, args...)})
+	// Undone with git reset --keep ORIG_HEAD.
+	rw.steps = append(rw.steps, backend.Change{Item: line, What: fmt.Sprintf(format, args...), Undoable: true})
 }
 
-// subjectOf is the subject of a label ("2026-12-07 subject"), and whether
-// the date is that of c.
-func subjectOf(c *commit, label string) (string, bool) {
-	date := c.date.Format("2006-01-02") + " "
-	if !strings.HasPrefix(label, date) {
-		return "", false
-	}
-	return strings.TrimSpace(label[len(date):]), true
-}
-
-// analyze reads an arrangement of the lines of the log against h.
-func (b *Log) analyze(ctx context.Context, h *history, a backend.Arrangement) *rewrite {
+// analyze reads an edit of the lines of the log against h.
+func (b *Log) analyze(ctx context.Context, h *history, a backend.Edit) *rewrite {
 	rw := &rewrite{}
 	if a.Root != "" {
 		rw.refuse(-1, "the history is edited from the top of the log, not from a commit")
 		return rw
 	}
-	lines := a.Lines
+	lines := a.Items
 	gone := map[string]bool{}
 	for _, p := range a.Gone {
 		gone[p] = true
 	}
 	at := map[string]int{} // path as read -> line
 	for i, l := range lines {
-		if l.Path != "" {
+		if _, dup := at[l.Path]; dup && l.Path != "" {
+			rw.refuse(i, "lines cannot be copied here: delete this one")
+		} else if l.Path != "" {
 			at[l.Path] = i
 		}
+	}
+	if len(rw.problems) > 0 {
+		return rw
 	}
 	// top is the commit line a line is under (itself for one at the top).
 	top := func(i int) int {
@@ -128,21 +131,12 @@ func (b *Log) analyze(ctx context.Context, h *history, a backend.Arrangement) *r
 				rw.refuse(i, "%s is not in the log any more: reload it", l.Path)
 				continue
 			}
-			subject, ok := subjectOf(c, l.Label)
+			nc := &newCommit{own: c, line: i, items: map[*commit][]string{}}
 			switch {
-			case !ok:
-				rw.refuse(i, "the date of a commit cannot be changed: edit the subject after it")
-			case subject == "":
+			case strings.TrimSpace(backend.FirstLine(l.Label)) == "":
 				rw.refuse(i, "the subject is empty")
-			}
-			nc := &newCommit{own: c, line: i, label: l.Label, items: map[*commit][]string{}}
-			if l.Long != "" {
-				raw, err := b.r.message(ctx, c)
-				if err != nil {
-					rw.refuse(i, "%v", err)
-				} else if trimEnd(l.Long) != trimEnd(raw) {
-					nc.message = trimEnd(l.Long) + "\n"
-				}
+			case l.Label != c.message:
+				nc.message = l.Label
 			}
 			fate[c] = nc
 			order = append(order, nc)
@@ -160,7 +154,7 @@ func (b *Log) analyze(ctx context.Context, h *history, a backend.Arrangement) *r
 		if c == nil || into == nil {
 			continue
 		}
-		if l.Label != c.label() || l.Long != "" {
+		if l.Label != c.message {
 			rw.refuse(i, "the message of a commit fixed up is dropped: do not edit it")
 			continue
 		}
@@ -191,7 +185,7 @@ func (b *Log) analyze(ctx context.Context, h *history, a backend.Arrangement) *r
 		if l.Path == "" {
 			if !l.Dir {
 				rw.refuse(i, "a file cannot be added to a commit here: only a directory line, to hold the lines moved into it")
-			} else if !slices.ContainsFunc(lines, func(o backend.Placed) bool { return o.Parent == i }) {
+			} else if !slices.ContainsFunc(lines, func(o backend.Item) bool { return o.Parent == i }) {
 				rw.refuse(i, "an empty directory: put the lines of the changes to move in it, or delete it")
 			}
 			continue
@@ -300,7 +294,7 @@ func (b *Log) analyze(ctx context.Context, h *history, a backend.Arrangement) *r
 		}
 	}
 	unchanged := func(nc *newCommit) bool {
-		return len(nc.fixups) == 0 && len(nc.items) == 1 && whole[nc.own] && nc.items[nc.own] == nil && nc.label == nc.own.label() && nc.message == ""
+		return len(nc.fixups) == 0 && len(nc.items) == 1 && whole[nc.own] && nc.items[nc.own] == nil && nc.message == ""
 	}
 	for rw.from < len(rw.old) && rw.from < len(rw.news) && rw.news[rw.from].own == rw.old[rw.from] && unchanged(rw.news[rw.from]) {
 		rw.from++
@@ -313,10 +307,12 @@ func (b *Log) analyze(ctx context.Context, h *history, a backend.Arrangement) *r
 		if len(nc.items) == 0 {
 			rw.refuse(nc.line, "%s would have no change left: delete its line to drop it, or put it under another commit (fixup)", nc.own.short)
 		}
-		if s, _ := subjectOf(nc.own, nc.label); nc.message != "" {
-			rw.step(nc.line, "reword %s: %s → %s (the whole message)", nc.own.short, nc.own.subject, s)
-		} else if nc.label != nc.own.label() {
-			rw.step(nc.line, "reword %s: %s → %s", nc.own.short, nc.own.subject, s)
+		if nc.message != "" {
+			if was, now := backend.FirstLine(nc.own.message), backend.FirstLine(nc.message); was != now {
+				rw.step(nc.line, "reword %s: %s → %s", nc.own.short, was, now)
+			} else {
+				rw.step(nc.line, "reword %s: the message after the subject", nc.own.short)
+			}
 		}
 		for _, f := range nc.fixups {
 			rw.step(nc.line, "fixup %s %s into %s", f.short, f.subject, nc.own.short)
@@ -364,15 +360,16 @@ func (b *Log) analyze(ctx context.Context, h *history, a backend.Arrangement) *r
 }
 
 // rewriteOf reads the log afresh and analyzes a against it, and checks
-// that the repository can be rewritten.
-func (b *Log) rewriteOf(ctx context.Context, a backend.Arrangement) (*rewrite, error) {
+// that the repository can be rewritten: a rewrite of commits pushed
+// already is refused (PushedRefuse) or warned of, whatever the setting.
+func (b *Log) rewriteOf(ctx context.Context, a backend.Edit) (*rewrite, error) {
 	b.r.forget()
 	h, err := b.r.history(ctx, b.d.max())
 	if err != nil {
 		return nil, err
 	}
 	rw := b.analyze(ctx, h, a)
-	if len(rw.problems) > 0 || len(rw.steps) == 0 {
+	if rw.refused() || len(rw.steps) == 0 {
 		return rw, nil
 	}
 	if len(rw.news) == 0 {
@@ -396,20 +393,34 @@ func (b *Log) rewriteOf(ctx context.Context, a backend.Arrangement) (*rewrite, e
 			return rw, nil
 		}
 	}
-	ref, err := b.pushed(ctx, rw)
-	if err != nil {
+	as := PushedWarn // whatever the setting, but PushedRefuse
+	if b.d.Pushed == PushedRefuse {
+		as = PushedRefuse
+	}
+	if err := b.checkPushed(ctx, rw, as); err != nil {
 		return nil, err
 	}
-	if ref != "" {
-		first := rw.old[rw.from]
-		if b.d.Pushed == PushedRefuse {
-			rw.refuse(rw.lineOf(first), "%s is pushed already (in %s): pushed commits are not rewritten", first.short, ref)
-		} else {
-			// Whatever the setting: the confirmation says it.
-			rw.step(rw.lineOf(first), "warning: %s is pushed already (in %s): the new history needs a force push", first.short, ref)
-		}
-	}
 	return rw, nil
+}
+
+// checkPushed: a rewrite of commits pushed already is refused
+// (PushedRefuse) or warned of (else, but with PushedAllow when as is
+// PushedAllow).
+func (b *Log) checkPushed(ctx context.Context, rw *rewrite, as Pushed) error {
+	if as == PushedAllow || rw.from >= len(rw.old) {
+		return nil
+	}
+	ref, err := b.pushed(ctx, rw)
+	if err != nil || ref == "" {
+		return err
+	}
+	first := rw.old[rw.from]
+	if as == PushedRefuse {
+		rw.refuse(rw.lineOf(first), "%s is pushed already (in %s): pushed commits are not rewritten", first.short, ref)
+	} else {
+		rw.warn(rw.lineOf(first), "%s is pushed already (in %s): the new history needs a force push", first.short, ref)
+	}
+	return nil
 }
 
 // pushed is a remote-tracking branch that has the first commit rw makes
@@ -425,33 +436,6 @@ func (b *Log) pushed(ctx context.Context, rw *rewrite) (string, error) {
 	return "", nil
 }
 
-// DiagnoseArrange: while the log is edited, whether the lines rewrite
-// commits already pushed, as Domains.Pushed says: an error (PushedRefuse),
-// a warning (PushedWarn), or nothing. The rest is found on saving.
-func (b *Log) DiagnoseArrange(ctx context.Context, a backend.Arrangement) []backend.LineProblem {
-	if b.d.Pushed == PushedAllow {
-		return nil
-	}
-	h, err := b.r.history(ctx, b.d.max())
-	if err != nil {
-		return nil
-	}
-	rw := b.analyze(ctx, h, a)
-	if len(rw.problems) > 0 || len(rw.steps) == 0 || rw.from >= len(rw.old) {
-		return nil
-	}
-	ref, err := b.pushed(ctx, rw)
-	if err != nil || ref == "" {
-		return nil
-	}
-	first := rw.old[rw.from]
-	if b.d.Pushed == PushedRefuse {
-		return []backend.LineProblem{{Line: rw.lineOf(first), Msg: fmt.Sprintf("%s is pushed already (in %s): pushed commits are not rewritten", first.short, ref)}}
-	}
-	return []backend.LineProblem{{Line: rw.lineOf(first), Warning: true,
-		Msg: fmt.Sprintf("%s is pushed already (in %s): the new history needs a force push", first.short, ref)}}
-}
-
 // lineOf is the line of the new commit that c is in (-1 for none).
 func (rw *rewrite) lineOf(c *commit) int {
 	for _, nc := range rw.news {
@@ -465,18 +449,29 @@ func (rw *rewrite) lineOf(c *commit) int {
 	return -1
 }
 
-// CheckArrange: what saving the lines of the log does to the history, the
-// new commits made (in memory) to find the conflicts.
-func (b *Log) CheckArrange(ctx context.Context, a backend.Arrangement) ([]backend.Step, []backend.LineProblem) {
-	rw, err := b.rewriteOf(ctx, a)
-	if err != nil {
-		return nil, []backend.LineProblem{{Line: -1, Msg: err.Error()}}
-	}
-	if len(rw.problems) > 0 {
+// Check: what saving the lines of the log does to the history
+// (backend.Editor). Quick: the lines read against the log, and whether the
+// commits to rewrite are pushed already, as Domains.Pushed says (refused,
+// warned of, or not). Else the new commits are made (in memory) to find the
+// conflicts, and a rewrite of pushed commits is always warned of.
+func (b *Log) Check(ctx context.Context, e backend.Edit, quick bool) ([]backend.Change, []backend.Problem) {
+	if quick {
+		h, err := b.r.history(ctx, b.d.max())
+		if err != nil {
+			return nil, []backend.Problem{{Item: -1, Msg: err.Error()}}
+		}
+		rw := b.analyze(ctx, h, e)
+		if !rw.refused() && len(rw.steps) > 0 {
+			b.checkPushed(ctx, rw, b.d.Pushed)
+		}
 		return nil, rw.problems
 	}
-	if len(rw.steps) == 0 {
-		return nil, nil
+	rw, err := b.rewriteOf(ctx, e)
+	if err != nil {
+		return nil, []backend.Problem{{Item: -1, Msg: err.Error()}}
+	}
+	if rw.refused() || len(rw.steps) == 0 {
+		return nil, rw.problems
 	}
 	head, err := b.build(ctx, rw)
 	if err != nil {
@@ -484,7 +479,7 @@ func (b *Log) CheckArrange(ctx context.Context, a backend.Arrangement) ([]backen
 	}
 	same, err := b.sameTree(ctx, head, rw.oldHead)
 	if err != nil {
-		return nil, []backend.LineProblem{{Line: -1, Msg: err.Error()}}
+		return nil, []backend.Problem{{Item: -1, Msg: err.Error()}}
 	}
 	n := len(rw.news) - rw.from
 	what := fmt.Sprintf("rewrite %d commit(s)", n)
@@ -494,18 +489,20 @@ func (b *Log) CheckArrange(ctx context.Context, a backend.Arrangement) ([]backen
 		what += "; the files of the work tree change (git reset --keep)"
 	}
 	rw.step(-1, "%s (undo: git reset --keep ORIG_HEAD)", what)
-	return rw.steps, nil
+	return rw.steps, rw.problems
 }
 
-// Arrange rewrites the history as the lines say.
-func (b *Log) Arrange(ctx context.Context, a backend.Arrangement) error {
+// Apply rewrites the history as the lines say.
+func (b *Log) Apply(ctx context.Context, e backend.Edit) error {
 	defer b.r.forget()
-	rw, err := b.rewriteOf(ctx, a)
+	rw, err := b.rewriteOf(ctx, e)
 	if err != nil {
 		return err
 	}
-	if len(rw.problems) > 0 {
-		return fmt.Errorf("%s", rw.problems[0].Msg)
+	for _, p := range rw.problems {
+		if !p.Warning {
+			return fmt.Errorf("%s", p.Msg)
+		}
 	}
 	if len(rw.steps) == 0 {
 		return nil
@@ -617,7 +614,7 @@ func (b *Log) build(ctx context.Context, rw *rewrite) (string, error) {
 	cur := rw.base
 	for _, nc := range rw.news[rw.from:] {
 		// Reused as it is: the same changes on the same parent.
-		if len(nc.fixups) == 0 && len(nc.items) == 1 && nc.items[nc.own] == nil && nc.label == nc.own.label() &&
+		if len(nc.fixups) == 0 && len(nc.items) == 1 && nc.items[nc.own] == nil &&
 			nc.message == "" && nc.own.parent == cur {
 			if _, ok := nc.items[nc.own]; ok {
 				cur = nc.own.hash
@@ -713,8 +710,8 @@ func (b *Log) partial(ctx context.Context, c *commit, base string, paths []strin
 
 // commitAs makes the commit of nc: its tree, on parent ("" for none), with
 // the author and the message of nc.own, byte for byte (the raw commit, not
-// a format of git log, which adds a newline), but its subject (the first
-// paragraph, which may be of more than one line) as nc's label says.
+// a format of git log, which adds a newline), or nc's message (ended with
+// a newline).
 func (b *Log) commitAs(ctx context.Context, nc *newCommit, tree, parent string) (string, error) {
 	r := b.r
 	raw, err := r.git(ctx, "cat-file", "commit", nc.own.hash)
@@ -741,78 +738,15 @@ func (b *Log) commitAs(ctx context.Context, nc *newCommit, tree, parent string) 
 	}
 	if nc.message != "" {
 		msg = nc.message
-	} else if subject, _ := subjectOf(nc.own, nc.label); nc.label != nc.own.label() {
-		msg = reword(msg, subject)
+		if !strings.HasSuffix(msg, "\n") {
+			msg += "\n"
+		}
 	}
 	args := []string{"-c", "i18n.commitEncoding=" + encodingOf(env), "commit-tree", tree, "-F", "-"}
 	if parent != "" {
 		args = append(args, "-p", parent)
 	}
 	return r.gitIn(ctx, msg, env, args...)
-}
-
-// message is the whole message of c, as it is in the commit.
-func (r *repo) message(ctx context.Context, c *commit) (string, error) {
-	raw, err := r.git(ctx, "cat-file", "commit", c.hash)
-	if err != nil {
-		return "", err
-	}
-	_, msg, _ := strings.Cut(string(raw), "\n\n")
-	return msg, nil
-}
-
-func trimEnd(s string) string { return strings.TrimRight(s, " \t\n") }
-
-// subjectOfMessage is the subject of a message as git shows it: its first
-// paragraph, the lines joined with spaces.
-func subjectOfMessage(msg string) string {
-	var parts []string
-	for _, l := range strings.Split(msg, "\n") {
-		l = strings.TrimSpace(l)
-		if l == "" {
-			if len(parts) > 0 {
-				break
-			}
-			continue
-		}
-		parts = append(parts, l)
-	}
-	return strings.Join(parts, " ")
-}
-
-// LongLabel: the whole message of a commit, to edit in a buffer
-// (backend.LongLabeler); the files have none.
-func (b *Log) LongLabel(ctx context.Context, p string) (string, string, bool, error) {
-	if p == "" || strings.Contains(p, "/") {
-		return "", "", false, nil
-	}
-	h, err := b.r.history(ctx, b.d.max())
-	if err != nil {
-		return "", "", false, err
-	}
-	c := h.byName[p]
-	if c == nil {
-		return "", "", false, fmt.Errorf("%s is not in the log any more: reload it", p)
-	}
-	msg, err := b.r.message(ctx, c)
-	return msg, "gitcommit", err == nil, err
-}
-
-// LineLabel: the date of the commit and the subject of the message.
-func (b *Log) LineLabel(p, text string) (string, error) {
-	h, err := b.r.history(context.Background(), b.d.max())
-	if err != nil {
-		return "", err
-	}
-	c := h.byName[p]
-	if c == nil {
-		return "", fmt.Errorf("%s is not a commit of the log", p)
-	}
-	subject := subjectOfMessage(text)
-	if subject == "" {
-		return "", fmt.Errorf("the message has no subject")
-	}
-	return c.date.Format("2006-01-02") + " " + subject, nil
 }
 
 // encodingOf is the encoding of the message the environment of commitAs
@@ -824,25 +758,6 @@ func encodingOf(env []string) string {
 		}
 	}
 	return "UTF-8"
-}
-
-// reword gives msg the subject: its first paragraph (the lines up to the
-// first blank one, all of which git shows joined as the subject) is
-// replaced; the body after it stays as it is.
-func reword(msg, subject string) string {
-	lines := strings.SplitAfter(msg, "\n")
-	i := 0
-	for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
-		i++ // blank lines before the subject
-	}
-	for i < len(lines) && strings.TrimSpace(lines[i]) != "" {
-		i++
-	}
-	rest := strings.Join(lines[i:], "")
-	if strings.TrimSpace(rest) == "" {
-		return subject + "\n"
-	}
-	return subject + "\n" + rest
 }
 
 // gitIn runs git with stdin and more environment, and gives its output

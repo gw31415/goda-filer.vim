@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 )
@@ -55,7 +54,7 @@ func localPath(path string) (string, error) {
 func (*FS) abs(p string) string { return "/" + p }
 
 func (*FS) Info() backend.Info {
-	return backend.Info{Name: "local", EmptyDirs: true, ModTimePrecision: time.Nanosecond, Local: true}
+	return backend.Info{Name: "local", Local: true}
 }
 
 func entry(name string, fi fs.FileInfo, full string) backend.Entry {
