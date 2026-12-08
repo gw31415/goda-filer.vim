@@ -4,6 +4,7 @@ package mount
 
 import (
 	"bufio"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -226,4 +227,43 @@ func TestJoin(t *testing.T) {
 	if ns := names(t, filepath.Join(state, holdsDir)); !slices.Equal(ns, []string{"unmount"}) {
 		t.Fatalf("holds: %v", ns)
 	}
+}
+
+func TestList(t *testing.T) {
+	canMount(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	src := t.TempDir()
+	write(t, filepath.Join(src, "a.txt"), "A")
+	state := filepath.Join(Base(), "abc")
+	start(t, state, "local:"+src, "unmount")
+	ctx := context.Background()
+	r, err := ListOpener("local").OpenRoot(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	es, err := r.B.List(ctx, "")
+	if err != nil || len(es) != 1 || es[0].Name != "abc" || es[0].Label != "local:"+src {
+		t.Fatalf("list: %v %v", es, err)
+	}
+	if got := r.B.(backend.Neighbor).Enter("abc"); got != "local:"+filepath.Join(state, mountDir) {
+		t.Fatalf("enter: %q", got)
+	}
+	if ms := r.B.(backend.Marker).Marks(ctx, "", []string{"abc"}); ms["abc"].Text != "unmount" {
+		t.Fatalf("marks: %v", ms)
+	}
+	ed := r.B.(backend.Editor)
+	// A changed label is refused.
+	_, ps := ed.Check(ctx, backend.Edit{Items: []backend.Item{{Path: "abc", At: "abc", Parent: -1, Dir: true, Label: "x", Old: "local:" + src}}}, false)
+	if len(ps) != 1 {
+		t.Fatalf("problems: %v", ps)
+	}
+	del := backend.Edit{Gone: []string{"abc"}}
+	cs, ps := ed.Check(ctx, del, false)
+	if len(ps) != 0 || len(cs) != 1 || cs[0].What != "unmount local:"+src {
+		t.Fatalf("check: %v %v", cs, ps)
+	}
+	if err := ed.Apply(ctx, del); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, state, 10*time.Second)
 }

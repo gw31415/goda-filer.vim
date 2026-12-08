@@ -1378,6 +1378,21 @@ run('mount: the local path of a spec, through a mount', function()
   -- A file as the root: only it is seen.
   local pf = path(root .. '/a.txt', { root = root .. '/a.txt', keep = 'unmount' })
   check('file root', pf and ls(vim.fs.dirname(pf)), { 'a.txt' })
+  -- The list of the mounts, as a filer buffer: a line is a mount.
+  local mounts = filer.open('mounts:')
+  local roots = shown(mounts)
+  table.sort(roots)
+  check('mounts shown', roots, { root, root .. '/a.txt' })
+  -- Entered: the mounted directory, with local paths.
+  vim.api.nvim_win_set_cursor(0, { find(mounts, root), 0 })
+  local e = filer.entry(mounts)
+  check('mount entered', e and e.enter, 'local:' .. vim.fs.dirname(vim.fs.dirname(p)))
+  -- A line deleted and saved: unmounted.
+  vim.api.nvim_buf_set_lines(mounts, find(mounts, root .. '/a.txt') - 1, find(mounts, root .. '/a.txt'), false, {})
+  save()
+  vim.wait(20000, function() return #mount.list() == 1 end)
+  check('unmounted by the list', vim.tbl_map(function(m) return m.root end, mount.list()), { root })
+  vim.api.nvim_buf_delete(mounts, { force = true })
   mount.unmount()
   vim.wait(20000, function() return #mount.list() == 0 and #events == 5 end)
   check('unmounted', mount.list(), {})

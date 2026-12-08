@@ -42,6 +42,23 @@ m.list()                                             -- {root, dir, pid, busy, l
 
 ファイラで書けないバックエンドと、ラベルのバックエンド（`gitstatus:`・`gitlog:` など。保存は Editor だけがする）は読み取り専用でマウントする。
 
+## マウントの一覧
+
+`mount.ListOpener(local)` は、マウントの一覧（どの Neovim がマウントしたものも）をファイラのバッファとして開くバックエンド。`main.go` でドメインの名前を付けて足す（同梱の `config/main.go` は `mounts`）。`local` はローカルのファイルのドメインの名前。
+
+```go
+Backends: map[string]backend.Opener{
+	"local":  local.Opener(),
+	"mounts": mount.ListOpener("local"), // mounts: でマウントの一覧
+},
+```
+
+- 行の文字はマウントの root の spec。後ろにいつ外すか（`nvim <pid>`・`10m0s`・`unmount`）と、使われていれば `in use` が出る。
+- 行に入る（`(goda-filer-enter)`。`<CR>` も）と、マウント先のディレクトリを `local` のドメインで開く。中のファイルにはローカルのパスがあるので、そのまま `gx` で開ける。
+- 行を消して `:w` すると、そのマウントを外す（開いているファイルがあっても）。確認の窓が出る。
+- 行を足す・書き換える・動かすことはできない（マウントは Lua の関数でする）。
+- 一覧はひとりでには読み直さない。`<C-l>` で読み直す。
+
 ## イベント
 
 - `User GodaFilerMount`（`data`: `{root, dir}`）: マウントを使えるようになったとき（使い回したときも）。

@@ -18,8 +18,13 @@ local function notify(msg, level)
   vim.notify('goda-filer-mount: ' .. msg, level or vim.log.levels.INFO)
 end
 
+-- The same as mount.Base() of the Go side (os.TempDir(): $TMPDIR, else /tmp).
 local function base()
-  return vim.fs.joinpath(uv.os_tmpdir(), 'goda-filer-' .. uv.getuid(), 'mnt')
+  local tmp = vim.env.TMPDIR
+  if tmp == nil or tmp == '' then
+    tmp = '/tmp'
+  end
+  return vim.fs.joinpath(tmp, 'goda-filer-' .. uv.getuid(), 'mnt')
 end
 
 local function state_of(root)
