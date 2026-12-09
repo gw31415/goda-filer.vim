@@ -511,12 +511,18 @@ func TestLuaVimDiff(t *testing.T) {
 local root, out = os.getenv('GODA_FILER_ROOT'), os.getenv('GODA_FILER_OUT')
 package.path = root .. '/lua/?.lua;' .. root .. '/lua/?/init.lua;' .. package.path
 local host = require('goda_filer.host')
-math.randomseed(1)
+-- The same numbers in every Lua (math.random differs between LuaJIT and
+-- Lua 5.4): a small congruential generator, from 0 to n.
+local seed = 1
+local function random(n)
+  seed = (seed * 75 + 74) % 65537
+  return seed % (n + 1)
+end
 local words = { 'a', 'b', 'c', 'd', '' }
 local function text()
   local l = {}
-  for i = 1, math.random(0, 8) do
-    l[i] = words[math.random(#words)]
+  for i = 1, random(8) do
+    l[i] = words[random(#words - 1) + 1]
   end
   return #l == 0 and '' or table.concat(l, '\n') .. '\n'
 end

@@ -3,9 +3,14 @@ if exists('g:loaded_goda_filer')
   finish
 endif
 let g:loaded_goda_filer = 1
-if goda_filer#internal#host#unsupported() !=# ''
+" The versions: here and in lua/goda_filer/host/init.lua, which refuses to
+" start the Lua side in an older editor.
+let s:unsupported = has('nvim') ? (has('nvim-0.11') ? '' : 'Neovim 0.11 or later is needed')
+      \ : !has('patch-9.2.0') ? 'Vim 9.2 or later is needed (this is ' . v:version / 100 . '.' . v:version % 100 . ')'
+      \ : !has('lua') ? 'Vim with +lua is needed' : ''
+if s:unsupported !=# ''
   echohl WarningMsg
-  echomsg 'goda-filer.vim: ' . goda_filer#internal#host#unsupported()
+  echomsg 'goda-filer.vim: ' . s:unsupported
   echohl None
   finish
 endif

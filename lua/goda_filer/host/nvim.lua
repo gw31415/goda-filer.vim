@@ -199,6 +199,8 @@ local features = {
       border = (vim.o.winborder or '') == '' and 'rounded' or nil, style = 'minimal',
       title = ' ' .. title .. ' ', title_pos = 'center',
     })
+    -- (a long line is read by moving in it)
+    vim.wo[win].wrap = false
     api.nvim_create_autocmd('WinClosed', {
       pattern = tostring(win), once = true,
       callback = function() vim.schedule(on_close) end,

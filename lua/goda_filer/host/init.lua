@@ -1,6 +1,6 @@
 -- The editor (lua/goda_filer/host/meta.lua): the adapter of Neovim, or of
 -- Vim. An editor too old is refused here, before anything else is done (as
--- goda_filer#internal#host#unsupported() does for the plugin).
+-- plugin/goda_filer.vim does).
 local nvim = vim.fn.has('nvim') == 1
 if nvim and vim.fn.has('nvim-0.11') == 0 then
   error('goda-filer.vim: Neovim 0.11 or later is needed', 0)

@@ -206,12 +206,16 @@ local function buf_call(buf, f)
   -- in a hidden popup.
   -- The sizes of the windows are kept: 'equalalways' off for the split and
   -- the close, and the sizes of before put back.
-  local was = vfn.win_getid()
+  -- The window before it (CTRL-W p) too.
+  local was, prev = vfn.win_getid(), vfn.win_getid(vfn.winnr('#'))
   local sizes, count = vfn.winrestcmd(), vfn.winnr('$')
   local ea = vfn.eval('&equalalways')
-  let('&equalalways', 0)
+  local function equalalways(v)
+    cmd('noautocmd let &equalalways = ' .. v)
+  end
+  equalalways(0)
   local split = pcall(cmd, 'noautocmd keepalt keepjumps botright 1split')
-  let('&equalalways', ea)
+  equalalways(ea)
   if not split then
     local popup = vfn.popup_create(buf, vim.dict({ hidden = 1 }))
     local r = pack(pcall(in_win, popup, f))
@@ -233,9 +237,12 @@ local function buf_call(buf, f)
   end))
   local n = vfn.win_id2win(tmp)
   if n > 0 then
-    let('&equalalways', 0)
+    equalalways(0)
     pcall(cmd, 'noautocmd ' .. n .. 'close!')
-    let('&equalalways', ea)
+    equalalways(ea)
+  end
+  if prev ~= 0 and prev ~= was and vfn.win_id2win(prev) > 0 then
+    pcall(cmd, 'noautocmd call win_gotoid(' .. prev .. ')')
   end
   if vfn.win_id2win(was) > 0 then
     pcall(cmd, 'noautocmd call win_gotoid(' .. was .. ')')
@@ -1046,8 +1053,10 @@ local features = {
     local win
     win = call('popup_create', { buf, {
       title = ' ' .. title .. ' ', border = {}, padding = { 0, 1, 0, 1 }, pos = 'center',
-      minwidth = width, maxwidth = width, minheight = height, maxheight = height,
-      mapping = 0, zindex = 200,
+      minwidth = width, maxwidth = width, minheight = height,
+      maxheight = math.max(height, vfn.eval('&lines') - 6),
+      -- (wrapped: a popup does not scroll sideways)
+      mapping = 0, zindex = 200, filtermode = 'n', wrap = 1,
       -- (closed by popup_close() or CTRL-C)
       callback = function()
         titles[win], dialogs[buf] = nil, nil
@@ -1059,6 +1068,9 @@ local features = {
     } }, 2)
     titles[win] = title
     dialogs[buf] = win
+    -- Vim decided whether to map the next key before the popup came (from a
+    -- timer): that key is taken again, now unmapped ('mapping' off).
+    cmd('call feedkeys("\\<Ignore>", "n")')
     return win
   end,
   dialog_footer = function(win, text)

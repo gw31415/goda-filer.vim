@@ -362,7 +362,9 @@ g:goda_filer_confirm		boolean or Lua function (default true)
 	  return not (plan.simple and (c.create or 0) <= 5
 	    and (c.move or 0) <= 1 and (c.copy or 0) == 0)
 	end
-<	The plan: {ops, counts, simple}. ops is the list of steps, each
+<	A function that returns 0 (as a |Funcref| of Vim script answers
+	false) does not ask either.
+	The plan: {ops, counts, simple}. ops is the list of steps, each
 	{kind, src, dst, dir, src_local, dst_local, note, undoable}; kind
 	is "create", "move", "copy", "trash", "delete", "edit" or
 	"warning"; undoable (of an "edit") is true when the backend can undo
@@ -701,8 +703,8 @@ For example, |gx| that mounts the entry when it has no local path: >lua
 ==============================================================================
 VIM						*goda-filer-vim*
 
-In Vim (9.2 or later, with |+lua|: tested with LuaJIT and Lua 5.4) the Lua side
-reaches the editor through require('goda_filer.host'): an interface of its
+In Vim (9.2 or later, with |+lua|: tested with LuaJIT and Lua 5.4) the Lua
+side reaches the editor through require('goda_filer.host'): an interface of its
 own (lua/goda_filer/host/meta.lua), in the words of neither editor, with an
 adapter for each (host/nvim.lua, host/vim.lua). 'encoding' must be "utf-8".
 What differs from Neovim:
@@ -712,12 +714,11 @@ What differs from Neovim:
 - The hidden IDs are hidden by the syntax only: with 'syntax' off they
   show.
 - |ZZ| in a filer buffer saves, and the window stays.
-- The window that asks before a save is a |popup|: its keys are the maps
-  of one key of its buffer (|ftplugin| goda_filer_confirm), and j, k,
-  CTRL-E, CTRL-Y, CTRL-D, CTRL-U, CTRL-F, CTRL-B and G scroll it. Any
-  other key is eaten (no |:|); CTRL-C closes it, which is "no".
-- A function of |g:goda_filer_confirm| that returns 0 (as a Funcref of Vim
-  script answers false) does not ask.
+- The window that asks before a save (and the one that tells a failure) is
+  a |popup|, whose long lines wrap. It takes the keys of Normal mode: the
+  maps of one key of its buffer (|ftplugin| goda_filer_confirm), and j, k,
+  CTRL-E, CTRL-Y, CTRL-D, CTRL-U, CTRL-F, CTRL-B and G, which scroll it.
+  Any other key is eaten (no |:|); CTRL-C closes it, which is "no".
 - Without LuaJIT (its ffi), whether a mount lives (|goda-filer-mount|) is
   told by its process id, not by its lock.
 - A global variable holds a |Funcref| only under a name with a capital

@@ -144,7 +144,6 @@ local function float(title, lines, marks, footer, on_close)
   width = math.min(width, host.o.columns - 4)
   local height = math.min(#lines, host.o.lines - 6)
   local win = host.dialog(buf, title, width, height, on_close)
-  host.wo[win].wrap = false
   -- In the window, so that a FileType autocommand's setlocal is in it; the
   -- footer names the keys the ftplugin maps.
   host.bo[buf].filetype = 'goda_filer_confirm'
@@ -169,6 +168,8 @@ end
 
 -- Ask about plan; cb(true) to apply it.
 function M.ask(plan, cb)
+  -- (a save from Insert mode, by a <Cmd> map: the keys answer)
+  host.cmd('stopinsert')
   local lines, marks = lines_of(plan.ops, false)
   local n = #plan.ops
   local finish
@@ -199,6 +200,13 @@ end
 
 -- Show what a plan that failed did (closed by either answer, or :close).
 function M.report(res)
+  -- Also in :messages: the window may be closed before it is read.
+  for _, op in ipairs(res.ops or {}) do
+    if op.status == 'failed' then
+      host.notify('goda-filer: the save stopped at a failure: ' .. label_of(op)[1] .. ' ' .. describe(op) .. ': '
+        .. (op.error or ''), host.levels.ERROR)
+    end
+  end
   local lines, marks = lines_of(res.ops, true)
   for _, l in ipairs(res.left or {}) do
     table.insert(lines, 'Left behind: ' .. l)

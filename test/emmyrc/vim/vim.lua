@@ -1,5 +1,5 @@
 ---@meta
--- The Lua interface of Vim (:help lua-vim, Vim 9.1), for EmmyLua: the
+-- The Lua interface of Vim (:help lua-vim, Vim 9.2), for EmmyLua: the
 -- global vim the adapter of Vim (lua/goda_filer/host/vim.lua) is written
 -- on (test/lua_test.go, TestLuaVimAdapter).
 

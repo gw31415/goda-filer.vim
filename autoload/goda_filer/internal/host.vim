@@ -2,22 +2,6 @@
 " Vim script. The Lua interface of Vim loses the message of an error of a
 " function or a command ("call_vim_function failed"): these catch it.
 
-" '' when this editor can run goda-filer, else why not: Neovim 0.11 or
-" later, or Vim 9.2 or later with +lua (the plugin checks it before it does
-" anything, and lua/goda_filer/host/init.lua the same versions).
-function! goda_filer#internal#host#unsupported() abort
-  if has('nvim')
-    return has('nvim-0.11') ? '' : 'Neovim 0.11 or later is needed'
-  endif
-  if !has('patch-9.2.0')
-    return 'Vim 9.2 or later is needed (this is ' . (v:version / 100) . '.' . (v:version % 100) . ')'
-  endif
-  if !has('lua')
-    return 'Vim with +lua is needed'
-  endif
-  return ''
-endfunction
-
 " The expressions of luaeval() in the variables names of the dict vars (s:
 " of a script) made for Vim: _A and the result converted between the values
 " of Vim script and those of Lua (from_vim(), to_vim()). Neovim takes them as
@@ -78,7 +62,8 @@ function! goda_filer#internal#host#popup_key(win, key) abort
   if get(m, 'buffer', 0)
     call popup_setoptions(a:win, #{mapping: 1})
     try
-      call win_execute(a:win, 'normal ' . a:key)
+      " (a count first: :normal skips a space or a tab at the start)
+      call win_execute(a:win, 'normal ' . (a:key =~# '^\s' ? '1' : '') . a:key)
     finally
       if !empty(popup_getpos(a:win))
         call popup_setoptions(a:win, #{mapping: 0})
