@@ -8,7 +8,7 @@ English | [日本語](README.ja.md)
 
 [Watch it as a video (MP4)](assets/demo.mp4)
 
-\* In the video, `g.` [0:26], `gs` [2:06, 2:54] and `<<` [2:16] are the user's own custom maps. goda-filer itself maps only `<CR>`, `-` and the `z` keys.
+\* In the video, `g.` [0:26], `gs` [2:06, 2:54] and `<<` [2:16] are the user's own custom maps. goda-filer itself maps only `<CR>`, `-`, `gx` and the `z` keys.
 
 <details>
 <summary>The custom maps in the video</summary>
