@@ -785,8 +785,10 @@ local function written_elsewhere(buf)
 end
 
 -- Filer buffers with on_bytes attached: buf -> true.
-local function setup_buffer(buf)
-  buffer_options(buf)
+-- again: read in a buffer that was not a filer buffer (a file of the same
+-- name): its syntax is set again (buffer_options).
+local function setup_buffer(buf, again)
+  buffer_options(buf, again)
   watch(buf)
   local group = host.augroup('goda_filer_buf_' .. buf)
   -- :edit reads the disk again, unless there are edits; :edit! drops them.
@@ -954,7 +956,7 @@ local function load(buf, spec, reason)
   host.bo[buf].modifiable = true
   st.spec = spec
   st.root = page.root
-  setup_buffer(buf)
+  setup_buffer(buf, not was)
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
   st.holds = {}
@@ -2199,6 +2201,25 @@ host.on_typed(function(typed)
   end
 end)
 
+-- Whether the current window is the last that :quit counts: as Vim's
+-- only_one_window(), the windows of help (unless in one), preview and
+-- popup (a floating window) are not.
+local function only_window()
+  if host.fn.tabpagenr('$') > 1 then
+    return false
+  end
+  local help = host.bo[host.current_buf()].buftype == 'help'
+  local n = 0
+  for w = 1, host.fn.winnr('$') do
+    local ty = host.fn.win_gettype(w)
+    local bt = host.fn.getbufvar(host.fn.winbufnr(w), '&buftype')
+    if w == host.fn.winnr() or ty ~= 'popup' and ty ~= 'preview' and (help or bt ~= 'help') then
+      n = n + 1
+    end
+  end
+  return n == 1
+end
+
 -- The whole of a plan being saved: {id, win, quit}.
 local function finish_save(res, err)
   local s = saving
@@ -2219,8 +2240,12 @@ local function finish_save(res, err)
   end
   if s and s.quit and host.current_win() == s.win then
     -- (why not, when another buffer is not saved: E37, E162)
-    -- Looked at here: a :quit that fails waits for a key in Neovim.
-    local last = s.quit:match('^qa') or #host.list_wins() == 1
+    -- Looked at here: a :quit that fails waits for a key in Neovim. Not
+    -- with 'confirm' (it asks) or 'autowriteall' (it writes): :quit does.
+    local last = false
+    if not (host.o.confirm or host.o.autowriteall) then
+      last = s.quit:match('^qa') ~= nil or only_window()
+    end
     local other
     for _, b in ipairs(host.fn.getbufinfo({ bufmodified = 1 })) do
       local bt = host.bo[b.bufnr].buftype
