@@ -68,7 +68,24 @@ Official syntax (helphelp.txt):
 - Code blocks: ` >` (optionally `>vim`, `>lua`) at the end of the line
   before, `<` in column 1 after; indent the block (Neovim requires it).
 - Last line, after a blank line: `vim:tw=78:ts=8:noet:ft=help:norl:`.
-- tw 78, Tabs with ts=8.
+- tw 78, ts=8. Lines are at most 78 display columns (a CJK character is 2).
+
+Formatting:
+
+- Help: `vimdoc-language-server --reflow never format doc/goda-filer.jax`
+  (0.2.2). It right-aligns heading tags with spaces, but counts a CJK
+  character as one column, so after it align the headings with Japanese text
+  to column 78 by display width. Do not let it reflow the .jax: it joins
+  Japanese lines with spaces. Check links with
+  `vimdoc-language-server check` (copy the .jax as a .txt into a temporary
+  directory; it only reads .txt). Unresolved Neovim tags (vim.lsp.start()
+  and the like) and |g:goda#workspace| (goda.vim's help) are expected.
+- Lua: luafmt (emmylua_formatter) with `.luafmt.toml` (from gw31415/dotfiles).
+  Check `git diff` for `--[[@as ...]]` casts: 0.25.1 can drop them or move
+  them after a comma. test/run.lua does not settle (round 6 flips).
+- Go: gofmt.
+- README: README.md (English) and README.ja.md (Japanese), the same content;
+  the demo is assets/demo.gif.
 
 Observed structure (hand-written Vim script / denops docs: fern, gin, ddu,
 skkeleton, fugitive; counts over all 12): CONTENTS (7) → INTRODUCTION (8)
