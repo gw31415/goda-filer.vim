@@ -723,12 +723,12 @@ local reopen
 -- buffer read while hidden (open() reads before it shows) gets it when it
 -- is first shown, so that the setlocal of an ftplugin is of that window
 -- and not of the window that Neovim makes for an autocommand.
-local function set_filetype(buf, ft)
+local function set_filetype(buf, ft, again)
   if host.bo[buf].filetype == ft then
     -- (:edit keeps 'filetype' and clears the syntax items, which hide the
     -- IDs in Vim)
     local syn = host.bo[buf].syntax
-    if syn ~= '' then
+    if again and syn ~= '' then
       host.bo[buf].syntax = syn
     end
     return
@@ -750,13 +750,13 @@ end
 
 -- The options of a filer buffer. :bdelete clears those that are not
 -- set when it is read again (filetype, so the syntax that hides the IDs).
-local function buffer_options(buf)
+local function buffer_options(buf, again)
   host.bo[buf].buftype = 'acwrite'
   host.bo[buf].bufhidden = 'hide'
   host.bo[buf].swapfile = false
   -- The IDs mean nothing in another session.
   host.bo[buf].undofile = false
-  set_filetype(buf, 'goda_filer')
+  set_filetype(buf, 'goda_filer', again)
 end
 
 -- Save every filer buffer (set below).
@@ -799,7 +799,7 @@ local function setup_buffer(buf)
       -- Read again after :bdelete: the text and its edits are gone.
       if bufs[buf].unloaded then
         bufs[buf].unloaded = nil
-        buffer_options(buf)
+        buffer_options(buf, true)
         reload(buf, 'reload')
         attach_lsp(buf)
         return recolor_later()
@@ -931,6 +931,10 @@ end
 -- Open spec in buf, with no undo history. Returns the buffer or nil.
 local function load(buf, spec, reason)
   local was = bufs[buf] ~= nil
+  if M._files and M._files[buf] then
+    M._files[buf] = nil
+    pcall(host.del_augroup, 'goda_filer_file_' .. buf)
+  end
   local st = { meta = {} }
   bufs[buf] = st
   local hidden = config.get('show_hidden')
@@ -1327,6 +1331,10 @@ local function open_dir(spec, opts, moving)
     return nil
   end
   local buf = buf_named(name)
+  if buf and M._files and M._files[buf] and not host.bo[buf].modified and #host.fn.win_findbuf(buf) == 0 then
+    host.wipe_buf(buf)
+    buf = nil
+  end
   if not buf then
     buf = host.new_buf(false)
     host.set_buf_name(buf, name)
@@ -2211,9 +2219,24 @@ local function finish_save(res, err)
   end
   if s and s.quit and host.current_win() == s.win then
     -- (why not, when another buffer is not saved: E37, E162)
-    local ok, e = pcall(host.cmd, s.quit)
-    if not ok then
-      notify('saved; ' .. errmsg(e), host.levels.WARN)
+    -- Looked at here: a :quit that fails waits for a key in Neovim.
+    local last = s.quit:match('^qa') or #host.list_wins() == 1
+    local other
+    for _, b in ipairs(host.fn.getbufinfo({ bufmodified = 1 })) do
+      local bt = host.bo[b.bufnr].buftype
+      if last and b.bufnr ~= host.current_buf() and (bt == '' or bt == 'acwrite') then
+        other = b
+        break
+      end
+    end
+    if other then
+      notify(('saved; E162: No write since last change for buffer "%s"'):format(
+        other.name ~= '' and other.name or '[No Name]'), host.levels.WARN)
+    else
+      local ok, e = pcall(host.cmd, s.quit)
+      if not ok then
+        notify('saved; ' .. errmsg(e), host.levels.WARN)
+      end
     end
   end
 end
