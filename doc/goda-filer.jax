@@ -637,17 +637,17 @@ HIGHLIGHTS                                             *goda-filer-highlights*
 定が優先される。|:colorscheme| のあとにも定義し直す。
 
 	グループ			リンク先	使う場所 ~
-                                                       *hl-GodaFilerDirectory*
-                                                            *hl-GodaFilerIcon*
-                                                         *hl-GodaFilerDirIcon*
-                                                            *hl-GodaFilerLink*
-                                                      *hl-GodaFilerLinkTarget*
-                                                      *hl-GodaFilerExecutable*
-                                                           *hl-GodaFilerEmpty*
-                                                       *hl-GodaFilerLabelName*
-                                                             *hl-GodaFilerNew*
-                                                            *hl-GodaFilerCopy*
-                                                           *hl-GodaFilerMoved*
+	*hl-GodaFilerDirectory*		Directory	ディレクトリの名前
+	*hl-GodaFilerIcon*		Special		アイコン
+	*hl-GodaFilerDirIcon*		Directory	ディレクトリのアイコン
+	*hl-GodaFilerLink*		Constant	シンボリックリンク
+	*hl-GodaFilerLinkTarget*	Comment		" -> リンク先"
+	*hl-GodaFilerExecutable*	Function	実行できるファイル
+	*hl-GodaFilerEmpty*		Comment		"(empty)" など
+	*hl-GodaFilerLabelName*		Normal		ラベルの後ろの名前
+	*hl-GodaFilerNew*		DiffAdd		保存で作る行
+	*hl-GodaFilerCopy*		DiffChange	保存で複製する行
+	*hl-GodaFilerMoved*		DiffText	移す・名前を変える行
 
 確認のウィンドウの段: GodaFilerOpCreate、GodaFilerOpMove、GodaFilerOpCopy、
 GodaFilerOpTrash、GodaFilerOpDelete、GodaFilerOpWarning、GodaFilerOpFailed、
@@ -655,17 +655,17 @@ GodaFilerOpNotRun。
 
 組み込みの Git のプラグイン（lua/goda_filer/plugins/git.lua）:
 
-                                                     *hl-GodaFilerGitModified*
-                                                        *hl-GodaFilerGitAdded*
-                                                       *hl-GodaFilerGitStaged*
-                                                      *hl-GodaFilerGitDeleted*
-                                                     *hl-GodaFilerGitConflict*
-                                                    *hl-GodaFilerGitUntracked*
-                                                      *hl-GodaFilerGitIgnored*
-                                                         *hl-GodaFilerGitRefs*
-                                                         *hl-GodaFilerGitDate*
-                                                         *hl-GodaFilerGitHash*
-                                                        *hl-GodaFilerGitScope*
+	*hl-GodaFilerGitModified*	DiagnosticWarn	変更
+	*hl-GodaFilerGitAdded*		DiagnosticOk	追加
+	*hl-GodaFilerGitStaged*		DiagnosticOk	ステージ済み
+	*hl-GodaFilerGitDeleted*	DiagnosticError	削除
+	*hl-GodaFilerGitConflict*	DiagnosticError	衝突
+	*hl-GodaFilerGitUntracked*	DiagnosticHint	未追跡
+	*hl-GodaFilerGitIgnored*	Comment		無視
+	*hl-GodaFilerGitRefs*		Special		ブランチ・タグ
+	*hl-GodaFilerGitDate*		Number		コミットの日付
+	*hl-GodaFilerGitHash*		Identifier	コミットのハッシュ
+	*hl-GodaFilerGitScope*		Type		件名の頭（feat(ui):）
 
 ==============================================================================
 LANGUAGE SERVER                                               *goda-filer-lsp*

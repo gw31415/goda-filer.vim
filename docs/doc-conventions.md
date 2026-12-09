@@ -93,6 +93,11 @@ Formatting:
   `vimdoc-language-server check` (copy the .jax as a .txt into a temporary
   directory; it only reads .txt). Unresolved Neovim tags (vim.lsp.start()
   and the like) and |g:goda#workspace| (goda.vim's help) are expected.
+  It also takes a table row that starts with a tag (`\t*hl-...*\tLink\tUse`)
+  for a heading tag and drops the rest of the row: it deleted the HIGHLIGHTS
+  tables in fe6b73f. After formatting, compare the text with the version
+  before, ignoring whitespace (`tr -s ' \t' ' '` on both, then `diff`), and
+  put back any such rows.
 - Lua: luafmt (emmylua_formatter) with `.luafmt.toml` (from gw31415/dotfiles).
   Check `git diff` for `--[[@as ...]]` casts: 0.25.1 can drop them or move
   them after a comma. test/run.lua does not settle (round 6 flips).
