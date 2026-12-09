@@ -502,15 +502,17 @@ after/ftplugin/goda_filer.vim か |FileType| の autocmd で自分で割り当�
 ------------------------------------------------------------------------------
 VARIABLES                                                 *goda-filer-options*
 
-オプションはグローバル変数で、使うときに読む。`setup()` は無く、変えればすぐ
-効く。関数を取る 2 つは Lua の関数を取る（Vim script の関数を小文字の g: 変
-数に入れられないため）。Vim script からは
+オプションはグローバル変数で、使うときに読む。`setup()` は無く、変えると次に
+読むときから効く。関数を取る 2 つは Lua の関数を取る（Vim script の関数を
+小文字の g: 変数に入れられないため）。Vim script からは
 `lua vim.g.goda_filer_confirm = function(plan) ... end` のように書く。Vim では
 |goda-filer-vim| も見る。
 
                                                     *g:goda_filer_show_hidden*
 g:goda_filer_show_hidden
-	真なら、ディレクトリを開いたときに隠しファイルも見せる。
+	真なら、ディレクトリを開いたときに隠しファイルも見せる。開いている
+	バッファは変わらず、変えたあとに開いた（読み直した）バッファから効
+	く。今のバッファだけ切り替えるのは |<Plug>(goda-filer-toggle-hidden)|。
 	Default: v:false
 
                                                         *g:goda_filer_confirm*

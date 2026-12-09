@@ -525,15 +525,18 @@ Its keys (ftplugin/goda_filer_confirm.vim) are also left out with
 VARIABLES                                                 *goda-filer-options*
 
 The options are global variables, read when they are used. There is no
-`setup()`; a change takes effect at once. The two that take a function take
-a Lua function (a Vim script function cannot be stored in a lowercase g:
-variable). From Vim script, write
+`setup()`; a change applies from the next time the option is read. The two
+that take a function take a Lua function (a Vim script function cannot be
+stored in a lowercase g: variable). From Vim script, write
 `lua vim.g.goda_filer_confirm = function(plan) ... end`. In Vim, see also
 |goda-filer-vim|.
 
                                                     *g:goda_filer_show_hidden*
 g:goda_filer_show_hidden
-	When true, opening a directory shows hidden files too.
+	When true, opening a directory shows hidden files too. Buffers
+	already shown keep their state; the change applies to directories
+	opened or reloaded afterwards. To switch the current buffer, use
+	|<Plug>(goda-filer-toggle-hidden)|.
 	Default: v:false
 
                                                         *g:goda_filer_confirm*
