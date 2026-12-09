@@ -201,7 +201,7 @@ func main() {
 	opts := godafiler.Options{
 		Backends: map[string]backend.Opener{
 			"local":     local.Opener(),     // local:~/src
-			"gd":        rclonefs.Opener(),  // gd:gdrive:docs（rclone から名前を変えた）
+			"rclone":    rclonefs.Opener(),  // rclone:gdrive:docs
 			"gitstatus": gitstatus.Opener(), // gitstatus:~/src/proj
 			"mounts":    mount.ListOpener(), // mounts:
 		},
