@@ -1,4 +1,5 @@
-# luafmt 0.25.1 breaks these files: it moves the comma before a
+# EmmyLua's luafmt (emmylua_formatter, from emmylua-analyzer-rust) 0.25.1
+# breaks these files: it moves the comma before a
 # --[[@as T]] cast (so the cast attaches to the wrong expression) and
 # writes "{ ... }[]" in ---@field types as "{ ... } []". Format them by
 # hand until that is fixed upstream.

@@ -121,15 +121,17 @@ Official syntax (helphelp.txt):
 
 Formatting. The style files are checked in: `.editorconfig` (encoding,
 line ends, indent per file type, 78 columns for help), `.luafmt.toml` and
-`.luafmtignore` (luafmt), `.rumdl.toml` (rumdl). Run, from the
-repository root:
+`.luafmtignore` (EmmyLua's luafmt), `.rumdl.toml` (rumdl), and
+`scripts/jaspace.py` (a space between Japanese text and the markup next to
+it, in Markdown and in Vim help; it keeps help lines within 78 columns).
+Run everything with:
 
 ```sh
-gofmt -l -w .
-luafmt --write --recursive .
-rumdl fmt .                                         # then rumdl check .
-vimdoc-language-server --reflow never format doc/   # see the caveats below
+scripts/format.sh           # format in place
+scripts/format.sh --check   # change nothing; fail if anything would change
 ```
+
+vimdoc-language-server is not part of it; run it by hand as below.
 
 - Help: vimdoc-language-server 0.2.2 has no config file; always pass
   `--reflow never` (it joins Japanese lines with spaces). This covers every
@@ -148,7 +150,9 @@ vimdoc-language-server --reflow never format doc/   # see the caveats below
   temporary directory; it only reads .txt). Unresolved Neovim tags
   (vim.lsp.start() and the like) and |g:goda#workspace| (goda.vim's help)
   are expected.
-- Lua: luafmt (emmylua_formatter) 0.25.1 with `.luafmt.toml` (from
+- Lua: EmmyLua's formatter, the `luafmt` command of the emmylua_formatter
+  crate (EmmyLuaLs/emmylua-analyzer-rust, the same project as emmylua_ls),
+  0.25.1, with `.luafmt.toml` (from
   gw31415/dotfiles). `.luafmtignore` lists the files it breaks: it moves
   the comma before a `--[[@as T]]` cast and writes `{ ... }[]` in
   `---@field` types as `{ ... } []` (host/meta.lua, nvim.lua, vim.lua), and

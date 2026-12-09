@@ -13,7 +13,7 @@
 - マルチバッファ・ツリー表示対応
 - 拡張性の高いバックエンド
   - ローカルファイルシステム (デフォルト設定)
-- 組み込みプラグイン（trash のほかは既定では入っていないので、[設定](#goda-filer-用プラグインの設定方法)で足します）
+- 組み込みプラグイン（trash のほかは既定では入っていないので、[設定](#goda-filer-用プラグインの設定方法) で足します）
   - [rclonefs](plugins/rclonefs/README.ja.md): rclone のリモート（Google Drive・S3・SFTP など）
   - [trash](plugins/trash/README.ja.md): 削除したファイルをゴミ箱へ
   - [git](plugins/git/README.ja.md): ファイル名の横に Git の状態を表示
