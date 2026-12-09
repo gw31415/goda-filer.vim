@@ -1,0 +1,68 @@
+*goda-filer-rclonefs.txt*	goda-filer で rclone のリモートを開く
+
+Author:  gw31415
+License: Apache-2.0
+
+==============================================================================
+CONTENTS                                        *goda-filer-rclonefs-contents*
+
+INTRODUCTION		|goda-filer-rclonefs|
+SETUP			|goda-filer-rclonefs-setup|
+USAGE			|goda-filer-rclonefs-usage|
+
+==============================================================================
+INTRODUCTION                                             *goda-filer-rclonefs*
+
+goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/rclonefs は、
+rclone のリモート（Google Drive・S3・SFTP など）をファイラで開くバックエンド。
+ローカルのファイルと同じ操作で編集でき、1 回の保存でローカルとリモートの間を移
+したり複製したりできる。
+
+リモートは rclone のコマンドと同じ設定ファイル（$RCLONE_CONFIG か既定の場所）
+から読むので、`rclone config` で作ったリモートがそのまま使える。操作は rclone
+の operations パッケージを通る。サーバーの上で移す・複製することのできないリ
+モートでは、rclone のコマンドと同じ別のやり方に切り替わる。
+
+==============================================================================
+SETUP                                              *goda-filer-rclonefs-setup*
+
+設定のモジュール（|goda-filer-config|）の main.go で、domain の名前を付けて
+Backends に入れ、使う種類の rclone のバックエンドを import する。import して
+いない種類のリモートは開けない。 >go
+	import (
+		"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
+
+		_ "github.com/rclone/rclone/backend/drive"
+		_ "github.com/rclone/rclone/backend/sftp"
+	)
+
+	Backends: map[string]backend.Opener{
+		"rclone": rclonefs.Opener(),
+	},
+<
+既定の config/main.go は "rclone" の名前で入れ、alias・crypt・drive・local・
+s3・sftp・webdav を import している。
+
+==============================================================================
+USAGE                                              *goda-filer-rclonefs-usage*
+
+spec は "{domain}:" の後ろに rclone のパスを書く（"remote:path"、
+":backend,opt=val:path"）。 >
+	rclone:gdrive:docs			リモート "gdrive" の docs
+	rclone:gdrive:				リモートの root
+	rclone::sftp,host=example.com:/srv	設定ファイルに無いリモート
+<
+spec の key（|goda-filer-spec|）はリモートの名前（"gdrive:"）。パスを "/" か
+ら書くとリモートの "/" から開く（sftp の "remote:/srv" は "/srv"、
+"remote:srv" はホームの下の srv）。
+
+隠しファイル（|<Plug>(goda-filer-toggle-hidden)|）は "." で始まる名前。
+
+ファイルにはローカルのパスが無い。ファイラで開くと "goda-filer://{spec}" と
+いう名前のバッファになり、|:write| で書き戻す（|goda_filer#open_file()|）。
+OS のアプリで開くにはマウントする（|goda-filer-mount|）。ゴミ箱のプラグイン
+（|goda-filer-trash|）はローカルのパスのある項目だけに効くので、消した項目は
+リモートから消える（リモートの側にゴミ箱があれば、その扱いは rclone のバック
+エンドによる）。
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

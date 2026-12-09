@@ -13,15 +13,13 @@
 - マルチバッファ・ツリー表示対応
 - 拡張性の高いバックエンド
   - ローカルファイルシステム (デフォルト設定)
-  - [rclone](https://rclone.org) のリモート
-    - Google Drive・S3・SFTP・WebDAV など、rclone が対応するストレージ
-    - アーカイブファイル（zip・squashfs、読み取り専用）
-    - ローカルとリモートの間の移動・コピー
-  - Git操作
-    - Git log の編集 (rebase)
-    - ステージング領域の編集
-    - 特定の rev 時点のファイル閲覧
-- 各バックエンドの Fuse/NFS によるマウント（`gx` で開く設定例は `:help goda-filer-mount`）
+- 組み込みプラグイン
+  - [rclonefs](plugins/rclonefs/README.ja.md): rclone のリモート（Google Drive・S3・SFTP など）
+  - [trash](plugins/trash/README.ja.md): 削除したファイルをゴミ箱へ
+  - [git](plugins/git/README.ja.md): ファイル名の横に Git の状態を表示
+  - [gitstatus](plugins/gitstatus/README.ja.md): ステージング領域の編集
+  - [gitlog](plugins/gitlog/README.ja.md): Git log の編集（rebase）と過去のファイルの閲覧
+  - [mount](plugins/mount/README.ja.md): FUSE・NFS によるマウント
 
 ## 動作要件
 

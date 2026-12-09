@@ -23,13 +23,10 @@ INTERFACE			|goda-filer-interface|
   AUTOCMDS			  |goda-filer-events|
   HIGHLIGHTS			  |goda-filer-highlights|
 LANGUAGE SERVER			|goda-filer-lsp|
-BACKENDS			|goda-filer-backends|
-  gitstatus			  |goda-filer-gitstatus|
-  gitlog・gittree・gitdiff	  |goda-filer-gitlog|
-  mounts			  |goda-filer-mounts|
+BUILT-IN PLUGINS		|goda-filer-backends|
+  local				  |goda-filer-local|
 CONFIGURATION MODULE		|goda-filer-config|
 LUA PLUGINS			|goda-filer-plugins|
-MOUNT				|goda-filer-mount|
 VIM				|goda-filer-vim|
 
 ==============================================================================
@@ -47,7 +44,7 @@ goda-filer はディレクトリを 1 項目 1 行のバッファとして見せ
 
 ディレクトリは Go の側のバックエンドを通して読む。ローカルのファイル、
 rclone のリモート（Google Drive・S3・SFTP など）、Git の変更や履歴、自分で
-書いたバックエンド（|goda-filer-config|）を同じ操作で扱う。1 回の保存が複数
+書いたバックエンドを同じ操作で扱う（|goda-filer-backends|）。1 回の保存が複数
 のバックエンドにまたがってもよい。ローカルのディレクトリから切り取った行を
 リモートのディレクトリに貼れば、ファイルがそこへ移る。
 
@@ -131,18 +128,18 @@ spec                                                         *goda-filer-spec*
 場所は spec で書く: "{domain}:{key}{path}"。domain はバックエンドの名前で、
 設定のモジュールが登録する（|goda-filer-config|）。既定の設定には次がある。
 
-	local:/home/me  local:~/src		ローカルのディレクトリ
-	rclone:gdrive:docs			rclone のリモート
-	rclone::sftp,host=example.com:/srv	（"rclone:" の後ろは rclone
-						のパスの書き方）
-	gitstatus:~/src/proj			作業ツリーの変更の一覧
-						（|goda-filer-gitstatus|）
-	gitlog:~/src/proj			HEAD のコミットの一覧
-						（|goda-filer-gitlog|）
-	gittree:~/src/proj:main			コミットのツリー
-	gitdiff:~/src/proj:main			コミットで変わったファイル
-	mounts:					マウントの一覧
-						（|goda-filer-mounts|）
+	local:/home/me  local:~/src	ローカルのディレクトリ
+					（|goda-filer-local|）
+	rclone:gdrive:docs		rclone のリモート
+					（|goda-filer-rclonefs|）
+	gitstatus:~/src/proj		作業ツリーの変更の一覧
+					（|goda-filer-gitstatus|）
+	gitlog:~/src/proj		HEAD のコミットの一覧
+	gittree:~/src/proj:main		コミットのツリー
+	gitdiff:~/src/proj:main		コミットで変わったファイル
+					（|goda-filer-gitlog|）
+	mounts:				マウントの一覧
+					（|goda-filer-mounts|）
 
 key は spec のうちバックエンドが root として持つ部分（rclone のリモート
 "gdrive:"、Git のリポジトリ）、path はその下の場所で "/" から始まる。
@@ -403,7 +400,7 @@ cancel()
 	保存を実行しているか。その保存を次の段の前に止める（済んだものはその
 	まま）。cancel() は保存が無ければ false を返す。
 
-マウントの関数は |goda-filer-mount|。
+マウントの関数は |goda-filer-mount-api|。
 
 ------------------------------------------------------------------------------
 KEY MAPPINGS                                                 *goda-filer-maps*
@@ -512,9 +509,10 @@ g:goda_filer_show_hidden
                                                         *g:goda_filer_confirm*
 g:goda_filer_confirm
 	保存の前に聞く。偽なら聞かない。ただし取り消せない変更（gitstatus: で
-	変更を捨てる）とバックエンドの警告（push 済みのコミットの書き換え）は
-	いつも聞く。Lua の関数なら、計画を受け取り、聞くかどうかを返す。0 を返
-	す関数（偽を返す Vim script の |Funcref| など）も聞かない。 >lua
+	変更を捨てるなど）とバックエンドの警告（gitlog: で push 済みのコミッ
+	トを書き換えるなど）はいつも聞く。Lua の関数なら、計画を受け取り、聞
+	くかどうかを返す。0 を返す関数（偽を返す Vim script の |Funcref| な
+	ど）も聞かない。 >lua
 	-- 少しの作成と 1 つの移動だけなら聞かない
 	vim.g.goda_filer_confirm = function(plan)
 	  local c = plan.counts
@@ -547,21 +545,21 @@ g:goda_filer_bufname
 	ションも読まない。自分の |BufReadCmd| から |goda_filer.open()| に
 	"buf" を渡して読む（セッションでは |SessionLoadPost| のあとにも。セッ
 	ションはバッファに名前を付けるだけで読まないため）。 >lua
-	-- gitstatus:{dir} を gitstatus://{dir（~ 付き）} という名前で開き、
-	-- その名前から読む
+	-- local:{dir} のディレクトリを filer://{dir（~ 付き）} という名前で
+	-- 開き、その名前から読む
 	vim.g.goda_filer_bufname = function(t)
-	  local dir = t.spec:match('^gitstatus:(.*)$')
+	  local dir = t.spec:match('^local:(.*)$')
 	  if dir and t.dir and t.n == 1 then
-	    return 'gitstatus://' .. vim.fn.fnamemodify(dir, ':~')
+	    return 'filer://' .. vim.fn.fnamemodify(dir, ':~')
 	  end
 	end
 	local function read(buf)
 	  local name = vim.api.nvim_buf_get_name(buf)
-	  local dir = vim.fn.expand(name:sub(#'gitstatus://' + 1))
-	  require('goda_filer').open('gitstatus:' .. dir, { buf = buf })
+	  local dir = vim.fn.expand(name:sub(#'filer://' + 1))
+	  require('goda_filer').open('local:' .. dir, { buf = buf })
 	end
 	vim.api.nvim_create_autocmd('BufReadCmd', {
-	  pattern = 'gitstatus://*',
+	  pattern = 'filer://*',
 	  callback = function(a) read(a.buf) end,
 	})
 	vim.api.nvim_create_autocmd('SessionLoadPost', {
@@ -569,7 +567,7 @@ g:goda_filer_bufname
 	    for _, w in ipairs(vim.api.nvim_list_wins()) do
 	      local b = vim.api.nvim_win_get_buf(w)
 	      local name = vim.api.nvim_buf_get_name(b)
-	      if name:match('^gitstatus://')
+	      if name:match('^filer://')
 	          and vim.bo[b].filetype ~= 'goda_filer' then
 	        vim.api.nvim_win_call(w, function() read(b) end)
 	      end
@@ -605,7 +603,7 @@ User GodaFilerRead
 	vim.api.nvim_create_autocmd('User', {
 	  pattern = 'GodaFilerRead',
 	  callback = function(a)
-	    if a.data.spec:match('^gitstatus:') then
+	    if a.data.spec:match('/notes$') then
 	      require('goda_filer').run('expand_all', a.data.buf)
 	    end
 	  end,
@@ -619,13 +617,8 @@ User GodaFilerSaved
 	に残した隠れた ".goda-filer-..." の項目（確かめるため）。保存のあと
 	バッファは読み直すので、済まなかった段の行は消える。
 
-                                                              *GodaFilerMount*
-                                                            *GodaFilerUnmount*
-User GodaFilerMount
-User GodaFilerUnmount
-	マウントが使えるようになった（使い回したときも。data は {root,
-	dir}）・この Neovim が使ったマウントが外れた（data は {root}）。
-	|goda-filer-mount|
+マウントのイベント（|GodaFilerMount|、|GodaFilerUnmount|）は
+|goda-filer-mount-events|。
 
 ファイラのバッファの filetype は "goda_filer"。バッファごとにすることは
 |FileType| と ftplugin で書く。
@@ -653,19 +646,8 @@ HIGHLIGHTS                                             *goda-filer-highlights*
 GodaFilerOpTrash、GodaFilerOpDelete、GodaFilerOpWarning、GodaFilerOpFailed、
 GodaFilerOpNotRun。
 
-組み込みの Git のプラグイン（lua/goda_filer/plugins/git.lua）:
-
-	*hl-GodaFilerGitModified*	DiagnosticWarn	変更
-	*hl-GodaFilerGitAdded*		DiagnosticOk	追加
-	*hl-GodaFilerGitStaged*		DiagnosticOk	ステージ済み
-	*hl-GodaFilerGitDeleted*	DiagnosticError	削除
-	*hl-GodaFilerGitConflict*	DiagnosticError	衝突
-	*hl-GodaFilerGitUntracked*	DiagnosticHint	未追跡
-	*hl-GodaFilerGitIgnored*	Comment		無視
-	*hl-GodaFilerGitRefs*		Special		ブランチ・タグ
-	*hl-GodaFilerGitDate*		Number		コミットの日付
-	*hl-GodaFilerGitHash*		Identifier	コミットのハッシュ
-	*hl-GodaFilerGitScope*		Type		件名の頭（feat(ui):）
+Git の組み込みのプラグインのグループ（GodaFilerGit...）は
+|goda-filer-git-highlights|。
 
 ==============================================================================
 LANGUAGE SERVER                                               *goda-filer-lsp*
@@ -689,122 +671,37 @@ Go の側は自前の言語サーバーを持つ。ファイラのバッファ�
 つながない場合（|g:goda_filer_lsp| が偽、Vim）は、問題だけを出す。
 
 ==============================================================================
-BACKENDS                                                 *goda-filer-backends*
+BUILT-IN PLUGINS                                         *goda-filer-backends*
 
-既定の設定のモジュール（config/main.go）に入っているバックエンド。domain の
-名前は設定のモジュールで変えられる（|goda-filer-config|）。
+このプラグインの Go のパッケージ plugins/ の下にある組み込みのプラグイン。入
+れるものと domain の名前は設定のモジュールで決める（|goda-filer-config|）。
+既定の config/main.go は全部を入れている。local のほかは、それぞれのヘルプ
+にある。
 
-local:		ローカルのファイル。絶対パスか "~" から。消したものはゴミ箱
-		へ（macOS は ~/.Trash、ほかは freedesktop.org のゴミ箱）。
-		Git の作業ツリーでは名前の後ろに状態（M・A・?・! など）が出る
-rclone:		rclone のリモート。"rclone:" の後ろは rclone のパスの書き方
-		（"remote:path"、":backend,opt=val:path"）。使える種類は
-		alias・crypt・drive・local・s3・sftp・webdav
+	local		ローカルのファイル（|goda-filer-local|）
+	rclonefs	rclone のリモート（|goda-filer-rclonefs|）
+	trash		消したファイルをゴミ箱に入れる（|goda-filer-trash|）
+	git		ローカルのファイルの Git の印（|goda-filer-git|）
+	gitstatus	作業ツリーの変更（|goda-filer-gitstatus|）
+	gitlog		履歴・ツリー・変更（|goda-filer-gitlog|）
+	mount		マウントとその一覧（|goda-filer-mount|）
 
 ------------------------------------------------------------------------------
-gitstatus                                               *goda-filer-gitstatus*
+local                                                       *goda-filer-local*
 
-"gitstatus:{dir}" は、{dir} がある Git の作業ツリー全体の変更の一覧を開く。
-変更のあるファイルだけの木で、1 ファイル 1 行。行の文字は
-`git status --short` の 2 文字で、空きを "." にしたもの（1 文字目がインデック
-ス、2 文字目が作業ツリー）。名前は行の後ろに出て、編集できない
-（|goda-filer-labeled|）。ディレクトリの行には文字が無く、中のファイルの数が
-出る。無視されたファイルは出ない。 >
-	sub/        2
-	  MM c.txt
-	  .D d.txt
-	M. a.txt
-	?? new.txt
+ローカルのファイルのバックエンド。"local:" の後ろは絶対パスか "~" から始ま
+るパス。隠しファイル（|<Plug>(goda-filer-toggle-hidden)|）は "." で始まる名
+前。ファイルにはローカルのパスがあるので、ファイラから開くと普通のバッファに
+そのパスで開く。消したものをゴミ箱に入れるのは trash（|goda-filer-trash|）、
+Git の状態の印を出すのは git（|goda-filer-git|）のプラグイン。 >go
+	"local": local.Opener(),
 <
-文字を書き換えて保存すると、次のことをする。
-
-	編集					Git の操作 ~
-	1 文字目を "." から文字に		ステージ（git add -A）
-	  （.M → M.、?? → A.、.D → D.）
-	1 文字目を文字から "." に		ステージを外す（git restore
-	  （M. → .M、A. → ..、A. → ??）		--staged）
-	一部ステージの 2 文字目を "." に	残りもステージ
-	  （MM → M.、AM → A.）
-	1 文字目が "." の 2 文字目を "." に	作業ツリーの変更を捨てる *
-	  （.M → ..）
-	両方を "." に（MM → ..）		外してから捨てる *
-	衝突の 1 文字目を文字に（UU → M.）	解決済みにする（git add）
-	行を消す				HEAD に戻す *（HEAD に無い
-						ものは消え、未追跡は消す）
-	ディレクトリの行を消す			中を全部 HEAD に戻す *
-
-* は取り消せず、|g:goda_filer_confirm| によらずいつも確認する。ほかの書き換
-え、行を足す・複製する・移す編集は、保存の前に診断で止まる。補完で書ける文
-字と意味が出る（|goda-filer-lsp|）。
-
-ファイルを開くと作業ツリーのファイルを開く。作業ツリーで消えたファイルは、イ
-ンデックスの（インデックスでも消えていれば HEAD の）中身を読むだけで、書き戻
-せない。
-
-------------------------------------------------------------------------------
-gitlog・gittree・gitdiff                                   *goda-filer-gitlog*
-
-	gitlog:{dir}		HEAD のコミットの一覧（新しい順に 1000 個）
-	gittree:{dir}:{rev}	コミットのツリー全体
-	gitdiff:{dir}:{rev}	コミットで変わったファイルだけ
-
-{rev} はコミットを指すもの（main、v1.0、HEAD~2）。開いたときのコミットに決ま
-り、バッファの名前は短いハッシュになる。リポジトリのパスに ":" は書けない。
-
-一覧の 1 行は 1 コミットで、行の文字は件名。日付が前に、短いハッシュとブラ
-ンチ・タグが後ろに出る。コミットはディレクトリで、開くとそのコミットで変わっ
-たファイルが出る。コミットの行に入る（|<Plug>(goda-filer-open)|）とそのツリ
-ー（gittree:）を開く。gittree: と gitdiff: で root より上に行くと
-（|<Plug>(goda-filer-parent)|）、一覧のそのコミットに戻る。変わったファイル
-には `git diff --name-status` の文字（最初の親と比べる）が出る。ファイルを開
-くとそのコミットの中身を読む（書き戻せない）。ホバーにはコミットの git show
-が出る。
-
-gittree: と gitdiff: は読むだけ。一覧（gitlog:）は編集して保存すると履歴を
-書き換える（git rebase -i と同じこと）。いつも確認のウィンドウが出る。
-
-	編集					意味 ~
-	コミットの行を入れ替える		並べ替え
-	行（件名）を書き換える			reword（1 行目だけ）
-	|goda_filer.set_label()| で全体を書く	reword（本文も）
-	コミットの行を、開いた別のコミットの	fixup
-	  すぐ下に置く
-	ファイルの行を、別のコミットの下の同じ	その変更をそのコミットへ移す
-	  パスに置く
-	コミットの行を消す			そのコミットを落とす
-	ファイルの行を消す			その変更を落とす
-
-次のものは保存の前に止まる。空の件名、新しいコミットやファイルの行、パスの
-変わる置き方、変更の残らないコミット、書き換える範囲のマージ、rebase などの
-途中、変更が当たらないもの（Git 2.40 以降の git merge-tree で前もって作って
-確かめる）。push 済みのコミットの書き換えは、確認のウィンドウで警告する。
-
-保存すると HEAD のブランチを新しいコミットに移し、元の HEAD を ORIG_HEAD に
-置く。戻すには `git reset --keep ORIG_HEAD`。ツリーが変わらない書き換え（並べ
-替え・reword・fixup・変更の移動）は、作業ツリーとインデックスに触れない。作
-者と作者の日付は元のまま、署名は消える。
-
-一覧の件数と push 済みのコミットの扱いは、設定のモジュールの gitlog.Domains
-の Max と Pushed で変えられる（Go のドキュメント）。
-
-------------------------------------------------------------------------------
-mounts                                                     *goda-filer-mounts*
-
-"mounts:" は、どの Neovim のものも含めたマウント（|goda-filer-mount|）の一覧
-を開く。行の文字はマウントした root の spec で、後ろにいつ外すか（"nvim
-<pid>"・"10m0s"・"unmount"）と、使われていれば "in use" が出る。行に入るとマ
-ウントした元の spec を開く。行を消して保存するとそのマウントを外す（開いて
-いるファイルがあっても）。行を足す・書き換える・移すことはできない。一覧は
-自分では読み直さないので、|<Plug>(goda-filer-refresh)| か |:edit| で読み直
-す。
-
 ==============================================================================
 CONFIGURATION MODULE                                       *goda-filer-config*
 
-domain の名前、入れる rclone のバックエンド、ゴミ箱、Git の印、マウントは、
-Go の側のバイナリに組み込む Go のモジュールで決める。このプラグインの
-config/main.go が既定で、|goda-filer-spec| の domain とゴミ箱・Git の印・マ
-ウントを入れている。
+domain の名前と入れるプラグイン（|goda-filer-backends|）は、Go の側のバイ
+ナリに組み込む Go のモジュールで決める。このプラグインの config/main.go が既
+定で、組み込みのプラグインを全部入れている。
 
 変えるには config/ を stdpath('config')/goda-filer（か
 |g:goda_filer#config_dir|）にコピーし、go.mod の "replace" の行を消して、そ
@@ -812,10 +709,10 @@ config/main.go が既定で、|goda-filer-spec| の domain とゴミ箱・Git �
 	go get github.com/gw31415/goda-filer.vim@latest
 <
 それから main.go を書き換え、|goda_filer#build()| する。たとえば
-`"gd": rclonefs.Opener()` にすれば spec は "gd:gdrive:docs" になり、Trashes
-を消せば削除はゴミ箱に行かない。|g:goda#workspace| が設定されていれば
-（goda.vim に対応したプラグインマネージャーが設定する）、go.mod の版によ
-らず、入っているこのプラグインの Go のコードを使う。 >go
+`"gd": rclonefs.Opener()` にすれば spec は "gd:gdrive:docs" になる。
+|g:goda#workspace| が設定されていれば（goda.vim に対応したプラグインマネー
+ジャーが設定する）、go.mod の版によらず、入っているこのプラグインの Go のコ
+ードを使う。 >go
 	func main() {
 		opts := godafiler.Options{
 			Backends: map[string]backend.Opener{
@@ -835,16 +732,9 @@ config/main.go が既定で、|goda-filer-spec| の domain とゴミ箱・Git �
 <
 domain の名前は英小文字で始め、英小文字・数字・"-"・"_" だけを使う。
 
-main.go から使うパッケージ（詳しくはそれぞれの Go のドキュメント）:
-
-	plugins/local		ローカルのファイル
-	plugins/rclonefs	rclone のリモート
-	plugins/trash		OS のゴミ箱
-	plugins/git		ローカルのファイルの Git の状態の印
-	plugins/gitstatus	作業ツリーの変更（|goda-filer-gitstatus|）
-	plugins/gitlog		履歴・ツリー・変更（|goda-filer-gitlog|）
-	plugins/mount		マウント（|goda-filer-mount|）と一覧
-	backend			自分のバックエンドを書くための API
+組み込みのプラグインの入れ方はそれぞれのヘルプ（|goda-filer-backends|）に
+ある。自分のバックエンドを書くための API は backend パッケージ（Go のドキュ
+メント）。
 
 ==============================================================================
 LUA PLUGINS                                               *goda-filer-plugins*
@@ -873,56 +763,6 @@ mini.icons を使う例: >lua
 	}
 <
 ==============================================================================
-MOUNT                                                       *goda-filer-mount*
-
-ローカルのパスの無い項目（リモート、アーカイブ、コミットのファイル）は、マ
-ウントすれば OS のアプリで開ける。設定のモジュールの main が mount.Run を呼
-ぶと（既定の config/main.go は呼ぶ）、そのバイナリがマウントを受け持つ。
-Linux は FUSE（fusermount3 か fusermount と /dev/fuse が要る）、macOS は
-localhost の NFS サーバーを使い、どちらも root の権限は要らない。どこを root
-にマウントし、いつ外すかは、呼ぶ側がいつも指定する。 >lua
-	local mount = require('goda_filer.mount')
-<
-                                                     *goda_filer.mount.open()*
-                                                     *goda_filer.mount.path()*
-mount.open({target}, {opts})
-mount.path({target}, {opts}, {cb})
-	マウントして、{target} のパスを |vim.ui.open()| で開く。path() は開か
-	ずに cb(path) か cb(nil, err) を呼ぶ。
-	{target}: 項目（|goda_filer.entry()|）か spec。ローカルのパスのある項
-	目はマウントせずにそのパス。
-	{opts}.root: マウントする spec。{target} かその上の spec。ファイルを
-	root にすると、そのファイルだけが見えるディレクトリになる。
-	{opts}.keep: いつ外すか。"nvim"（この Neovim が終わるまで）、時間
-	（"10m"・"30s"・"2h"、数なら秒。中のファイルが使われなくなってその時
-	間で外す）、"unmount"（unmount() まで）。同じ root を何度もマウントす
-	ると、いちばん長いものまで残る。
-
-                                                     *goda_filer.mount.list()*
-mount.list()
-	全部の Neovim のマウント: {root, dir, pid, busy, last_used, holds}。
-
-                                                  *goda_filer.mount.unmount()*
-                                              *goda_filer.mount.unmount_all()*
-mount.unmount({root})
-mount.unmount_all()
-	マウントを外す。開いているファイルがあっても外す。
-
-マウントの中でも、ファイラで止まる変更は止まる。読み取り専用のバックエンド
-とラベルのバックエンド（gitstatus:・gitlog:）は読み取り専用でマウントする。
-消したものはファイラと同じゴミ箱へ行く。ファイラと違い、確認は出ず、アプリ
-の保存のために既にあるファイルを上書きする。
-
-ローカルのパスの無い項目もマウントして開く |gx| の例: >lua
-	vim.keymap.set('n', 'gx', function()
-	  local e = require('goda_filer').entry()
-	  if e then
-	    local mount = require('goda_filer.mount')
-	    mount.open(e, { root = e.spec, keep = 'nvim' })
-	  end
-	end, { buffer = true })
-<
-==============================================================================
 VIM                                                           *goda-filer-vim*
 
 Vim（9.2 以降、|+lua| 付き。LuaJIT と Lua 5.4 で試している）でも動く。
@@ -939,8 +779,6 @@ Vim（9.2 以降、|+lua| 付き。LuaJIT と Lua 5.4 で試している）で�
   （: も）。CTRL-C で閉じると「しない」になる。裏で進んだ保存の失敗の知らせ
   は Normal モードのキーだけを受ける。|:filetype-plugin-on| が無いとマップ
   が無く、CTRL-C だけになる。
-- LuaJIT（の ffi）が無いと、マウントが生きているかをロックではなくプロセス
-  ID で見る。
 - グローバル変数に |Funcref| を入れられるのは大文字の名前だけ（|E704|）。
   |g:goda_filer_bufname| と |g:goda_filer_confirm| の代わりに
   g:Goda_filer_bufname、g:Goda_filer_confirm を設定するか、Lua から

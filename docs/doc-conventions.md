@@ -8,6 +8,36 @@ documents, with different readers. Keep each in its lane.
 | `README.md` / `README.ja.md` | new users | English / Japanese | pitch, demo GIF, features, requirements, install, quick start, minimal config, pointer to `:help` |
 | `doc/goda-filer.txt` / `doc/goda-filer.jax` | users | English / Japanese | every publicly exposed spec, in Vim help syntax |
 | `docs/*.md` | AI agents | English only | design principles, rationale, internals, details the help leaves out |
+| `plugins/<name>/README.md` / `README.ja.md` | new users | English / Japanese | one built-in plugin: what it does, a usage line, how to enable it, pointer to its help |
+| `doc/goda-filer-<name>.txt` / `.jax` | users | English / Japanese | everything public about one built-in plugin |
+
+## Split between the main docs and the built-in plugins
+
+The author's plan (2026-12-09): the default build will include only
+`local`; the other built-in plugins (rclonefs, trash, git, gitstatus,
+gitlog, mount) are introduced in a line each in the main README, with a link
+to their own README, and their details live in their own help file, not in
+the main help. The author asked for them in this repository:
+`plugins/<name>/README{,.ja}.md` and `doc/goda-filer-<name>.{txt,jax}`.
+
+- Main help keeps: opening and saving, the interface, the language server,
+  the configuration module, Lua plugins, Vim, and `local`
+  (`*goda-filer-local*`). Its BUILT-IN PLUGINS section (`*goda-filer-backends*`)
+  lists every built-in plugin with a link.
+- A plugin help file has INTRODUCTION (tag `*goda-filer-<name>*`), SETUP
+  (the main.go lines), and its own sections. It keeps the tags it had in
+  the main help (`goda-filer-gitstatus`, `goda-filer-gitlog`,
+  `goda-filer-mount`, `goda-filer-mounts`, `hl-GodaFilerGit*`,
+  `goda_filer.mount.*()`, `GodaFilerMount`), so old links still resolve.
+- The Git highlight groups are defined by lua/goda_filer/plugins/git.lua
+  (always loaded) but documented in goda-filer-git (`*goda-filer-git-highlights*`).
+- The mount Lua API (lua/goda_filer/mount.lua) is documented in
+  goda-filer-mount, because it needs the Go plugin.
+- Main help examples avoid plugin domains where a local one shows the same
+  thing (g:goda_filer_bufname, GodaFilerRead).
+- `config/main.go` still includes every plugin; until it changes, the main
+  help says so. Change the docs when the code changes, not before.
+- `local` has no plugin README; the main README covers it.
 
 The Japanese versions are written first and checked by the author; the
 English ones are translations of them. When a public behavior changes,
@@ -123,8 +153,8 @@ indented with a Tab (fugitive, fern, ddu, gin); options add `Default:`
 Sections used here, in order: CONTENTS, INTRODUCTION, REQUIREMENTS,
 INSTALL, USAGE (specs, editing and saving, undo, buffer names), INTERFACE
 (FUNCTIONS, KEY MAPPINGS, VARIABLES, AUTOCMDS, HIGHLIGHTS), then the
-built-in parts specific to this plugin (LANGUAGE SERVER, CONFIGURATION
-MODULE, LUA PLUGINS, BACKENDS, MOUNT), VIM, FAQ (EXAMPLES as needed),
+built-in parts specific to this plugin (LANGUAGE SERVER, BUILT-IN PLUGINS
+with local, CONFIGURATION MODULE, LUA PLUGINS), VIM, FAQ (EXAMPLES as needed),
 COMPATIBILITY. There are no commands, so no COMMANDS section (say so in
 INTERFACE).
 

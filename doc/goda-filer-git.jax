@@ -1,0 +1,77 @@
+*goda-filer-git.txt*	goda-filer のローカルのファイルに Git の状態を出す
+
+Author:  gw31415
+License: Apache-2.0
+
+==============================================================================
+CONTENTS                                             *goda-filer-git-contents*
+
+INTRODUCTION		|goda-filer-git|
+SETUP			|goda-filer-git-setup|
+MARKS			|goda-filer-git-marks|
+HIGHLIGHTS		|goda-filer-git-highlights|
+
+==============================================================================
+INTRODUCTION                                                  *goda-filer-git*
+
+goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/git は、Git の作
+業ツリーにあるローカルのディレクトリを開いたとき、項目の名前の後ろに Git の状
+態の印（M・A・? など）を出す。
+
+印は `git status` を実行して作る。一覧はそれを少ししか待たない。間に合わな
+ければ、そのディレクトリに前に出した印を出しておき、新しい印は後から出る。
+git が無いときと、作業ツリーの外では印は出ない。
+
+作業ツリーの変更を編集するには gitstatus（|goda-filer-gitstatus|）を使う。
+
+==============================================================================
+SETUP                                                   *goda-filer-git-setup*
+
+設定のモジュール（|goda-filer-config|）の main.go で Markers に入れる。 >go
+	import "github.com/gw31415/goda-filer.vim/plugins/git"
+
+	opts := godafiler.Options{
+		Markers: []plugins.Marker{git.New()},
+	}
+<
+既定の config/main.go は入れている。
+
+==============================================================================
+MARKS                                                   *goda-filer-git-marks*
+
+上の行から順に見て、最初に当てはまる印を出す。XY は `git status --short` の
+2 文字（X がインデックス、Y が作業ツリー）。
+
+	印	状態					ハイライト ~
+	?	未追跡（??）				GodaFilerGitUntracked
+	!	衝突（U を含むもの、AA、DD）		GodaFilerGitConflict
+	D	X か Y が D				GodaFilerGitDeleted
+	X	ステージだけ（Y が空き）		GodaFilerGitStaged
+	A	X が A					GodaFilerGitAdded
+	M	ほか					GodaFilerGitModified
+
+ディレクトリには、その中で最初に見つかった変更のある項目の印が出る。無視さ
+れたファイルには印が出ない。
+
+==============================================================================
+HIGHLIGHTS                                         *goda-filer-git-highlights*
+
+Git の組み込みのプラグイン（plugins/git、gitstatus、gitlog）が使うハイライト
+のグループ。Lua のプラグイン lua/goda_filer/plugins/git.lua
+（|goda-filer-plugins|）が既定のリンクとして定義するので、Go の側にこれらの
+プラグインを入れていなくても定義される。カラースキームや設定が優先される。
+
+	グループ			リンク先	使う場所 ~
+	*hl-GodaFilerGitModified*	DiagnosticWarn	変更
+	*hl-GodaFilerGitAdded*		DiagnosticOk	追加
+	*hl-GodaFilerGitStaged*		DiagnosticOk	ステージ済み
+	*hl-GodaFilerGitDeleted*	DiagnosticError	削除
+	*hl-GodaFilerGitConflict*	DiagnosticError	衝突
+	*hl-GodaFilerGitUntracked*	DiagnosticHint	未追跡
+	*hl-GodaFilerGitIgnored*	Comment		無視
+	*hl-GodaFilerGitRefs*		Special		ブランチ・タグ
+	*hl-GodaFilerGitDate*		Number		コミットの日付
+	*hl-GodaFilerGitHash*		Identifier	コミットのハッシュ
+	*hl-GodaFilerGitScope*		Type		件名の頭（feat(ui):）
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

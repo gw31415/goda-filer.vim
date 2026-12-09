@@ -1,0 +1,95 @@
+*goda-filer-gitlog.txt*	goda-filer で Git の履歴を見て書き換える
+
+Author:  gw31415
+License: Apache-2.0
+
+==============================================================================
+CONTENTS                                          *goda-filer-gitlog-contents*
+
+INTRODUCTION		|goda-filer-gitlog|
+SETUP			|goda-filer-gitlog-setup|
+USAGE			|goda-filer-gitlog-usage|
+REWRITE			|goda-filer-gitlog-rewrite|
+
+==============================================================================
+INTRODUCTION                                               *goda-filer-gitlog*
+
+goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/gitlog は、Git の
+履歴を開く 3 つのバックエンド。
+
+	gitlog:{dir}		HEAD のコミットの一覧（新しい順に 1000 個）
+	gittree:{dir}:{rev}	コミットのツリー全体
+	gitdiff:{dir}:{rev}	コミットで変わったファイルだけ
+
+一覧（gitlog:）は編集して保存すると履歴を書き換える（git rebase -i と同じこ
+と）。gittree: と gitdiff: は読むだけ。
+
+==============================================================================
+SETUP                                                *goda-filer-gitlog-setup*
+
+設定のモジュール（|goda-filer-config|）の main.go で、3 つの domain の名前を
+決めて Backends に入れる。"" にした domain は入らない。 >go
+	import "github.com/gw31415/goda-filer.vim/plugins/gitlog"
+
+	maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog",
+		Tree: "gittree", Changes: "gitdiff"}.Openers())
+<
+既定の config/main.go は上の名前で入れている。gitlog.Domains では次も決めら
+れる。
+
+	Max		一覧のコミットの数。0 なら 1000、負なら全部
+	Pushed		push 済みのコミット（リモートの追跡ブランチにあるも
+			の）の書き換えをどう扱うか。gitlog.PushedWarn（既定）
+			は編集している間に診断で警告し、gitlog.PushedAllow は
+			何も出さず、gitlog.PushedRefuse はエラーにして保存させ
+			ない
+
+==============================================================================
+USAGE                                                *goda-filer-gitlog-usage*
+
+{rev} はコミットを指すもの（main、v1.0、HEAD~2）。開いたときのコミットに決ま
+り、バッファの名前は短いハッシュになる。リポジトリのパスに ":" は書けない。
+>vim
+	:call goda_filer#open('gitlog:~/src/proj')
+<
+一覧の 1 行は 1 コミットで、行の文字は件名。日付が前に、短いハッシュとブラ
+ンチ・タグが後ろに出る。コミットはディレクトリで、開くとそのコミットで変わっ
+たファイルが出る。コミットの行に入る（|<Plug>(goda-filer-open)|）とそのツリ
+ー（gittree:）を開く。gittree: と gitdiff: で root より上に行くと
+（|<Plug>(goda-filer-parent)|）、一覧のそのコミットに戻る。変わったファイル
+には `git diff --name-status` の文字（最初の親と比べる）が出る。ファイルを開
+くとそのコミットの中身を読む（書き戻せない）。ホバーにはコミットの git show
+が出る（|goda-filer-lsp|）。色は |goda-filer-git-highlights|。
+
+Lua のプラグイン（|goda-filer-plugins|）の icon には、コミットの項目が kind
+"commit" として渡る。
+
+==============================================================================
+REWRITE                                            *goda-filer-gitlog-rewrite*
+
+一覧（gitlog:）を編集して保存すると履歴を書き換える。いつも確認のウィンドウ
+が出る。
+
+	編集					意味 ~
+	コミットの行を入れ替える		並べ替え
+	行（件名）を書き換える			reword（1 行目だけ）
+	|goda_filer.set_label()| で全体を書く	reword（本文も）
+	コミットの行を、開いた別のコミットの	fixup
+	  すぐ下に置く
+	ファイルの行を、別のコミットの下の同じ	その変更をそのコミットへ移す
+	  パスに置く
+	コミットの行を消す			そのコミットを落とす
+	ファイルの行を消す			その変更を落とす
+
+次のものは保存の前に止まる。空の件名、新しいコミットやファイルの行、パスの
+変わる置き方、変更の残らないコミット、書き換える範囲のマージ、rebase などの
+途中、変更が当たらないもの（Git 2.40 以降の git merge-tree で前もって作って
+確かめる）。push 済みのコミットの書き換えは、確認のウィンドウで警告する
+（|goda-filer-gitlog-setup| の Pushed）。
+
+保存すると HEAD のブランチを新しいコミットに移し、元の HEAD を ORIG_HEAD に
+置く。戻すには `git reset --keep ORIG_HEAD`。ツリーが変わらない書き換え（並べ
+替え・reword・fixup・変更の移動）は、作業ツリーとインデックスに触れない。作
+者と作者の日付は元のまま、署名は消える。
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

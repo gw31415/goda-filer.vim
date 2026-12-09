@@ -1,0 +1,119 @@
+*goda-filer-mount.txt*	goda-filer の項目をマウントして OS のアプリで開く
+
+Author:  gw31415
+License: Apache-2.0
+
+==============================================================================
+CONTENTS                                           *goda-filer-mount-contents*
+
+INTRODUCTION		|goda-filer-mount|
+SETUP			|goda-filer-mount-setup|
+LUA API			|goda-filer-mount-api|
+MOUNTS			|goda-filer-mounts|
+AUTOCMDS		|goda-filer-mount-events|
+VIM			|goda-filer-mount-vim|
+
+==============================================================================
+INTRODUCTION                                                *goda-filer-mount*
+
+goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/mount は、spec を
+ローカルのファイルシステムにマウントする。ローカルのパスの無い項目（リモート、
+コミットのファイル）も、マウントすれば OS のアプリで開ける。
+
+Linux は FUSE（fusermount3 か fusermount と /dev/fuse が要る）、macOS は
+localhost の NFS サーバーを使い、どちらも root の権限は要らない。どこを root
+にマウントし、いつ外すかは、呼ぶ側がいつも指定する。
+
+マウントの中でも、ファイラで止まる変更は止まる。読み取り専用のバックエンド
+とラベルのバックエンド（gitstatus:・gitlog:）は読み取り専用でマウントする。
+消したものはファイラと同じゴミ箱（|goda-filer-trash|）へ行く。ファイラと違
+い、確認は出ず、アプリの保存のために既にあるファイルを上書きする。
+
+==============================================================================
+SETUP                                                 *goda-filer-mount-setup*
+
+設定のモジュール（|goda-filer-config|）の main で mount.Run を呼ぶと、その
+バイナリがマウントを受け持つ。マウントの一覧（|goda-filer-mounts|）を開くに
+は、ListOpener に domain の名前を付けて Backends に入れる。 >go
+	import "github.com/gw31415/goda-filer.vim/plugins/mount"
+
+	Backends: map[string]backend.Opener{
+		"mounts": mount.ListOpener(),
+	},
+
+	mount.Run(opts.Backends, opts.Trashes...)
+<
+既定の config/main.go は両方を入れている。
+
+==============================================================================
+LUA API                                                 *goda-filer-mount-api*
+>lua
+	local mount = require('goda_filer.mount')
+<
+                                                     *goda_filer.mount.open()*
+                                                     *goda_filer.mount.path()*
+mount.open({target}, {opts})
+mount.path({target}, {opts}, {cb})
+	マウントして、{target} のパスを |vim.ui.open()| で開く。path() は開か
+	ずに cb(path) か cb(nil, err) を呼ぶ。
+	{target}: 項目（|goda_filer.entry()|）か spec。ローカルのパスのある項
+	目はマウントせずにそのパス。
+	{opts}.root: マウントする spec。{target} かその上の spec。ファイルを
+	root にすると、そのファイルだけが見えるディレクトリになる。
+	{opts}.keep: いつ外すか。"nvim"（この Neovim が終わるまで）、時間
+	（"10m"・"30s"・"2h"、数なら秒。中のファイルが使われなくなってその時
+	間で外す）、"unmount"（unmount() まで）。同じ root を何度もマウントす
+	ると、いちばん長いものまで残る。
+
+                                                     *goda_filer.mount.list()*
+mount.list()
+	全部の Neovim のマウント: {root, dir, pid, busy, last_used, holds}。
+
+                                                  *goda_filer.mount.unmount()*
+                                              *goda_filer.mount.unmount_all()*
+mount.unmount({root})
+mount.unmount_all()
+	マウントを外す。開いているファイルがあっても外す。
+
+                                                         *goda-filer-mount-gx*
+ローカルのパスの無い項目もマウントして開く |gx| の例（既定の |gx| は
+|<Plug>(goda-filer-system-open)| で、ローカルのパスのある項目だけを開く）:
+>lua
+	vim.keymap.set('n', 'gx', function()
+	  local e = require('goda_filer').entry()
+	  if e then
+	    local mount = require('goda_filer.mount')
+	    mount.open(e, { root = e.spec, keep = 'nvim' })
+	  end
+	end, { buffer = true })
+<
+
+==============================================================================
+MOUNTS                                                     *goda-filer-mounts*
+
+"mounts:" は、どの Neovim のものも含めたマウントの一覧を開く。行の文字はマ
+ウントした root の spec で、後ろにいつ外すか（"nvim <pid>"・"10m0s"・
+"unmount"）と、使われていれば "in use" が出る。行に入るとマウントした元の
+spec を開く。行を消して保存するとそのマウントを外す（開いているファイルがあ
+っても）。行を足す・書き換える・移すことはできない。一覧は自分では読み直さ
+ないので、|<Plug>(goda-filer-refresh)| か |:edit| で読み直す。
+
+==============================================================================
+AUTOCMDS                                             *goda-filer-mount-events*
+
+User の autocmd（|goda-filer-events|）。
+
+                                                              *GodaFilerMount*
+                                                            *GodaFilerUnmount*
+User GodaFilerMount
+User GodaFilerUnmount
+	マウントが使えるようになった（使い回したときも。data は {root,
+	dir}）・この Neovim が使ったマウントが外れた（data は {root}）。
+
+==============================================================================
+VIM                                                     *goda-filer-mount-vim*
+
+Vim（|goda-filer-vim|）でも使える。LuaJIT（の ffi）が無いと、マウントが生き
+ているかをロックではなくプロセス ID で見る。
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

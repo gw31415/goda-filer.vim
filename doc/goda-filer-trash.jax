@@ -1,0 +1,40 @@
+*goda-filer-trash.txt*	goda-filer で消したファイルをゴミ箱に入れる
+
+Author:  gw31415
+License: Apache-2.0
+
+==============================================================================
+INTRODUCTION                                                *goda-filer-trash*
+
+goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/trash は、保存で
+消すファイルを消さずに、ユーザーのゴミ箱に移す。
+
+	macOS		~/.Trash
+	ほか		freedesktop.org のゴミ箱（$XDG_DATA_HOME/Trash、
+			$XDG_DATA_HOME が無ければ ~/.local/share/Trash）
+
+ゴミ箱に入れるのは、ローカルのパスのある項目（local: のファイルなど）だけ。
+ほかの項目（リモートやコミットの中のもの）は、このプラグインがあってもそのま
+ま消える。ゴミ箱と別のファイルシステムにあるファイルは、移しも消しもせず、そ
+のことをエラーで知らせる（保存はその段で止まる）。
+
+保存の確認のウィンドウ（|goda-filer-confirm|）では、ゴミ箱に入れる段は
+"trash"、消す段は "delete" と出る。
+
+==============================================================================
+SETUP                                                 *goda-filer-trash-setup*
+
+設定のモジュール（|goda-filer-config|）の main.go で Trashes に入れる。マウン
+ト（|goda-filer-mount|）の中で消したものも同じゴミ箱に入れるには、mount.Run
+にも渡す。 >go
+	import "github.com/gw31415/goda-filer.vim/plugins/trash"
+
+	opts := godafiler.Options{
+		Trashes: []plugins.Trash{trash.New()},
+	}
+	mount.Run(opts.Backends, opts.Trashes...)
+<
+既定の config/main.go は入れている。Trashes から外すと、消したものはゴミ箱に
+行かずに消える。
+
+ vim:tw=78:ts=8:noet:ft=help:norl:
