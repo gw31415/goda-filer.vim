@@ -298,6 +298,35 @@ func TestRewriteDrop(t *testing.T) {
 	}
 }
 
+// A drop keeps what is staged staged (#10), and refuses when a staged
+// change does not apply over the new history.
+func TestRewriteDropKeepsStaged(t *testing.T) {
+	dir := history(t)
+	write(t, dir, "b.txt", "b3\n")
+	write(t, dir, "e.txt", "e\n")
+	run(t, dir, "add", "b.txt", "e.txt")
+	write(t, dir, "a.txt", "a3\n") // not staged
+	s := newSession()
+	v := logView(t, s, 1, dir)
+	ls := slices.DeleteFunc(lines(v), func(l string) bool { return l == v.edit.Lines[v.at(t, "three")] })
+	p := save(t, s, v.edited(ls))
+	if !slices.ContainsFunc(notes(p), func(s string) bool { return strings.Contains(s, "the staged changes stay staged") }) {
+		t.Fatalf("notes %q", notes(p))
+	}
+	eq(t, subjects(t, dir), []string{"four", "two", "one"})
+	eq(t, strings.Split(run(t, dir, "status", "--porcelain"), "\n"), []string{"M a.txt", "M  b.txt", "A  e.txt"}) // " M a.txt", trimmed
+
+	// A staged change of the file the dropped commit adds.
+	dir = history(t)
+	write(t, dir, "c/x.txt", "x2\n")
+	run(t, dir, "add", "c/x.txt")
+	s = newSession()
+	v = logView(t, s, 1, dir)
+	ls = slices.DeleteFunc(lines(v), func(l string) bool { return l == v.edit.Lines[v.at(t, "three")] })
+	refusedAs(t, s, v.edited(ls), "do not apply over the new history")
+	eq(t, subjects(t, dir), []string{"four", "three", "two", "one"})
+}
+
 func TestRewriteRefused(t *testing.T) {
 	dir := history(t)
 	s := newSession()

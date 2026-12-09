@@ -29,7 +29,9 @@ package gitlog
 // when the new HEAD has the same tree as the old one (a new order, a
 // reword, a fixup, a change moved: the same changes in the end); when it
 // has not (something dropped), git reset --keep updates it, and refuses if
-// a file it changes has changes of its own.
+// a file it changes has changes of its own. The changes staged stay
+// staged: the index is put over the new HEAD (git merge-tree), and a
+// staged change that does not apply there refuses the save.
 
 import (
 	"context"
@@ -487,6 +489,16 @@ func (b *Log) Check(ctx context.Context, e backend.Edit, quick bool) ([]backend.
 		what += "; the work tree stays as it is"
 	} else {
 		what += "; the files of the work tree change (git reset --keep)"
+		idx, conflicts, err := b.stagedOver(ctx, head, rw.oldHead)
+		switch {
+		case err != nil:
+			return nil, []backend.Problem{{Item: -1, Msg: err.Error()}}
+		case len(conflicts) > 0:
+			rw.refuse(-1, "the changes staged in %s do not apply over the new history: commit or unstage them first", strings.Join(conflicts, ", "))
+			return nil, rw.problems
+		case idx != "":
+			what += "; the staged changes stay staged"
+		}
 	}
 	rw.step(-1, "%s (undo: git reset --keep ORIG_HEAD)", what)
 	return rw.steps, rw.problems
@@ -526,13 +538,60 @@ func (b *Log) Apply(ctx context.Context, e backend.Edit) error {
 		_, err := b.r.git(ctx, "update-ref", "ORIG_HEAD", rw.oldHead)
 		return err
 	}
-	// git reset --keep writes the files (and ORIG_HEAD): it needs the
-	// lock of the index.
+	idx, conflicts, err := b.stagedOver(ctx, head, rw.oldHead)
+	if err != nil {
+		return err
+	}
+	if len(conflicts) > 0 {
+		return fmt.Errorf("the changes staged in %s do not apply over the new history: commit or unstage them first", strings.Join(conflicts, ", "))
+	}
+	// git reset --keep writes the files (and ORIG_HEAD), and git read-tree
+	// the index: they need the lock of the index.
 	cmd := exec.CommandContext(ctx, "git", "-C", b.r.top, "reset", "-q", "--keep", head)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git reset --keep: %s", strings.TrimSpace(string(out)))
 	}
+	if idx == "" {
+		return nil
+	}
+	cmd = exec.CommandContext(ctx, "git", "-C", b.r.top, "read-tree", idx)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git read-tree (the staged changes): %s", strings.TrimSpace(string(out)))
+	}
 	return nil
+}
+
+// stagedOver is the index with the changes staged over oldHead put over
+// the new HEAD head (the tree to read in the index after git reset --keep,
+// which leaves the index as head has it): "" when nothing is staged.
+// conflicts are the files whose staged changes do not apply over head.
+func (b *Log) stagedOver(ctx context.Context, head, oldHead string) (tree string, conflicts []string, err error) {
+	idx, err := b.r.gitIn(ctx, "", nil, "write-tree")
+	if err != nil {
+		return "", nil, err
+	}
+	old, err := b.r.gitIn(ctx, "", nil, "rev-parse", oldHead+"^{tree}")
+	if err != nil || idx == old {
+		return "", nil, err
+	}
+	// merge-tree takes commits: one of the index over oldHead.
+	who := []string{"GIT_AUTHOR_NAME=goda-filer", "GIT_AUTHOR_EMAIL=goda-filer", "GIT_COMMITTER_NAME=goda-filer", "GIT_COMMITTER_EMAIL=goda-filer"}
+	c, err := b.r.gitIn(ctx, "", who, "commit-tree", idx, "-p", oldHead, "-m", "the index")
+	if err != nil {
+		return "", nil, err
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", b.r.top, "merge-tree", "--write-tree", "--name-only", "--no-messages",
+		"--merge-base="+oldHead, head, c)
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	out, err := cmd.Output()
+	f := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 && len(f) > 0 {
+			return "", f[1:], nil
+		}
+		return "", nil, fmt.Errorf("git merge-tree: %v", err)
+	}
+	return f[0], nil, nil
 }
 
 func (b *Log) sameTree(ctx context.Context, x, y string) (bool, error) {

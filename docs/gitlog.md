@@ -159,7 +159,9 @@ in `ORIG_HEAD`. Undo with `git reset --keep ORIG_HEAD` (also in the
 reflog). When the new HEAD's tree equals the old one (reorder, reword,
 fixup, moving changes), the work tree and index are not touched and
 uncommitted changes stay. Otherwise (something dropped) `git reset --keep`
-changes the work tree and stops if a changed file has local changes.
+changes the work tree and stops if a changed file has local changes, and
+what was staged stays staged: the staged changes are put over the new HEAD,
+and the save is refused when one of them does not apply there.
 Messages of rebuilt commits are kept byte for byte (body, indent, lines
 starting with `#`, trailers such as `Signed-off-by:`, encoding). Rewriting
 a line replaces only the first line of the message.
