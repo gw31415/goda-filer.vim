@@ -512,7 +512,8 @@ VARIABLES                                                 *goda-filer-options*
 g:goda_filer_show_hidden
 	真なら、ディレクトリを開いたときに隠しファイルも見せる。開いている
 	バッファは変わらず、変えたあとに開いた（読み直した）バッファから効
-	く。今のバッファだけ切り替えるのは |<Plug>(goda-filer-toggle-hidden)|。
+	く。今のバッファだけ切り替えるには
+	|<Plug>(goda-filer-toggle-hidden)| を使う。
 	Default: v:false
 
                                                         *g:goda_filer_confirm*
