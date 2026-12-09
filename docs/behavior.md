@@ -405,10 +405,11 @@ the Lua side refuses to start in it.
 
 ## Choosing domains and backends
 
-The default `config/main.go` lists the domains `local`, `rclone`,
-`gitstatus`, `gitlog`, `gittree`, `gitdiff`, `mounts`, and adds the trash,
-the Git marks and mounts. The rclone backends it imports: alias, crypt,
-drive, local, s3, sftp, webdav.
+The default `config/main.go` has only the domain `local` (the author's
+decision, 2026-12-09): no rclone, no trash (deletes are permanent), no Git
+marks, no mounts. Every other built-in plugin is added by the user, as the
+SETUP section of its help says. A configuration with all of them (the
+rclone backends are whatever `main.go` imports):
 
 ```go
 func main() {
@@ -428,11 +429,19 @@ func main() {
 }
 ```
 
-To change domain names, rclone backends, trash or Git marks, copy
-`config/` to `stdpath('config')/goda-filer` (or `g:goda_filer#config_dir`)
-and edit `main.go`. `"gd": rclonefs.Opener()` makes the spec
-`gd:gdrive:docs`; removing `Trashes` makes deletes permanent. Backends of
-your own are added the same way (`plugins.md`).
+To add plugins or change domain names, copy `config/` to
+`stdpath('config')/goda-filer` (or `g:goda_filer#config_dir`) and edit
+`main.go`. `"gd": rclonefs.Opener()` makes the spec `gd:gdrive:docs`.
+goda.vim's build runs `go mod tidy` first, so new imports (rclone) are
+fetched without a manual `go get`. Backends of your own are added the same
+way (`plugins.md`).
+
+Lua parts of the plugins stay in the core repository and load whatever the
+binary has: `lua/goda_filer/plugins/git.lua` (the `GodaFilerGit*` links)
+is always found, and `require('goda_filer.mount')` without `mount.Run` in
+the binary fails with "does not mount: add plugins/mount" (the binary then
+starts as the filer and goda's host exits with "--transport is required",
+which `mount.lua` recognizes).
 
 In the copied `go.mod`, delete the last `replace` line (it is for building
 inside this plugin) and run `go get github.com/gw31415/goda-filer.vim@latest`

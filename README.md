@@ -12,10 +12,10 @@ English | [日本語](README.ja.md)
 - Works in both Vim and Neovim
 - Several buffers at once, and a tree view
 - Extensible backends
-  - The local file system (the default)
+  - The local file system (the default; everything below is a built-in plugin to add in the configuration)
   - [rclone](https://rclone.org) remotes
     - Google Drive, S3, SFTP, WebDAV and the other storage rclone supports
-    - Archive files (zip, squashfs; read-only)
+    - Reading archive files (zip, squashfs; with rclone's `archive` backend imported)
     - Moving and copying between local and remote
   - Git
     - Editing the Git log (rebase)
@@ -73,8 +73,8 @@ Call `goda_filer#open`, or use `:edit goda-filer://...`.
 
 ```vim
 call goda_filer#open('local:~/src')          " A local directory
-call goda_filer#open('rclone:gdrive:docs')   " An rclone remote
-call goda_filer#open('gitstatus:~/src/proj') " Git status
+call goda_filer#open('rclone:gdrive:docs')   " An rclone remote (rclonefs)
+call goda_filer#open('gitstatus:~/src/proj') " Git status (gitstatus)
 ```
 
 2. With `:edit goda-filer://...`
@@ -84,6 +84,8 @@ edit goda-filer://local:~/src
 edit goda-filer://rclone:gdrive:docs
 edit goda-filer://gitstatus:~/src/proj
 ```
+
+Domains other than `local:` work once their plugins are added.
 
 There is no default mapping or command to open a buffer.
 
@@ -114,7 +116,7 @@ let g:goda_filer_confirm = v:false     " Do not confirm before saving
 
 ### Configuring the goda-filer plugins
 
-The defaults are in [`config/main.go`](config/main.go).
+The default [`config/main.go`](config/main.go) has only `local`.
 
 To change them, copy `config/` to `stdpath('config')/goda-filer` (in Vim, `~/.vim/goda-filer`, or `g:goda_filer#config_dir`), remove the last `replace` line from `go.mod`, and run this there:
 
@@ -122,7 +124,7 @@ To change them, copy `config/` to `stdpath('config')/goda-filer` (in Vim, `~/.vi
 go get github.com/gw31415/goda-filer.vim@latest
 ```
 
-After editing `main.go`, run `:call goda_filer#build()`.
+After editing `main.go`, run `:call goda_filer#build()`. The build runs `go mod tidy` first, so the modules of new imports are fetched. An example with every built-in plugin:
 
 ```go
 func main() {
@@ -133,7 +135,7 @@ func main() {
 			"gitstatus": gitstatus.Opener(), // gitstatus:~/src/proj
 			"mounts":    mount.ListOpener(), // mounts:
 		},
-		Trashes: []plugins.Trash{trash.New()}, // without it, deletes skip the trash
+		Trashes: []plugins.Trash{trash.New()}, // deleted files go to the trash
 		Markers: []plugins.Marker{git.New()},
 	}
 	maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}.Openers())

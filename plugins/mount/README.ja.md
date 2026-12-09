@@ -30,7 +30,7 @@ vim.api.nvim_create_autocmd('FileType', {
 
 ## 設定
 
-設定のモジュールの `main.go` で `mount.Run` を呼びます。既定の [`config/main.go`](../../config/main.go) には入っています。
+設定のモジュールの `main.go` で `mount.Run` を呼びます。既定の [`config/main.go`](../../config/main.go) には入っていません。
 
 ```go
 import "github.com/gw31415/goda-filer.vim/plugins/mount"

@@ -130,7 +130,8 @@ Specs                                                        *goda-filer-spec*
 
 A place is written as a spec: "{domain}:{key}{path}". The domain is the name
 of a backend, registered by the configuration module (|goda-filer-config|).
-The default configuration has these:
+The default configuration has only "local:"; the others below open once
+their built-in plugins are added to it (|goda-filer-backends|):
 
 	local:/home/me  local:~/src		A local directory
 	rclone:gdrive:docs			An rclone remote
@@ -726,16 +727,18 @@ problems are shown.
 ==============================================================================
 BACKENDS                                                 *goda-filer-backends*
 
-The backends in the default configuration module (config/main.go). The
-configuration module can change the domain names (|goda-filer-config|).
+The built-in backends, under the names used here. The default
+configuration module (config/main.go) has only local:; the others are added
+to it, which can also change the domain names (|goda-filer-config|).
 
 local:		Local files. An absolute path, or one starting with "~".
-		Deleted files go to the trash (~/.Trash on macOS, the
-		freedesktop.org trash elsewhere). In a Git work tree the state
-		(M, A, ?, ! and so on) is shown after the name
-rclone:		rclone remotes. After "rclone:" comes an rclone path
-		("remote:path", ":backend,opt=val:path"). The types
-		available are alias, crypt, drive, local, s3, sftp and webdav
+		With plugins/trash, deleted files go to the trash (~/.Trash
+		on macOS, the freedesktop.org trash elsewhere). With
+		plugins/git, in a Git work tree the state (M, A, ?, ! and so
+		on) is shown after the name
+rclone:		rclone remotes (plugins/rclonefs). After "rclone:" comes an
+		rclone path ("remote:path", ":backend,opt=val:path"). The
+		types available are the rclone backends main.go imports
 
 ------------------------------------------------------------------------------
 gitstatus                                               *goda-filer-gitstatus*
@@ -852,19 +855,21 @@ CONFIGURATION MODULE                                       *goda-filer-config*
 
 The domain names, the rclone backends included, the trash, the Git marks
 and the mounts are set by a Go module that is built into the binary of the
-Go side. This plugin's config/main.go is the default; it has the domains of
-|goda-filer-spec|, the trash, the Git marks and the mounts.
+Go side. This plugin's config/main.go is the default; it has only the local
+files (the domain "local").
 
 To change it, copy config/ to stdpath('config')/goda-filer (or
 |g:goda_filer#config_dir|), remove the "replace" line from go.mod, and run
 this there. >sh
 	go get github.com/gw31415/goda-filer.vim@latest
 <
-Then edit main.go and run |goda_filer#build()|. For example,
+Then edit main.go and run |goda_filer#build()|. The build runs
+`go mod tidy` first, so the modules of new imports are fetched. For example,
 `"gd": rclonefs.Opener()` makes the spec "gd:gdrive:docs", and removing
 Trashes makes deletes skip the trash. When |g:goda#workspace| is set (a
 plugin manager that supports goda.vim sets it), the Go code of the
-installed plugin is used, whatever version go.mod names. >go
+installed plugin is used, whatever version go.mod names. An example with
+every built-in plugin (imports left out): >go
 	func main() {
 		opts := godafiler.Options{
 			Backends: map[string]backend.Opener{
@@ -929,7 +934,7 @@ MOUNT                                                       *goda-filer-mount*
 Entries with no local path (remote files, files in archives, files of a
 commit) can be opened with the system's applications once mounted. When the
 main of the configuration module calls mount.Run (the default config/main.go
-does), its binary serves the mounts. Linux uses FUSE (it needs fusermount3
+does not), its binary serves the mounts. Linux uses FUSE (it needs fusermount3
 or fusermount, and /dev/fuse); macOS uses an NFS server on localhost.
 Neither needs root. The caller always says what to mount as the root and
 when to unmount it. >lua

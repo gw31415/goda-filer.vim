@@ -34,7 +34,7 @@ SETUP                                                   *goda-filer-git-setup*
 		Markers: []plugins.Marker{git.New()},
 	}
 <
-既定の config/main.go は入れている。
+既定の config/main.go には入っていない。
 
 ==============================================================================
 MARKS                                                   *goda-filer-git-marks*
@@ -46,7 +46,7 @@ MARKS                                                   *goda-filer-git-marks*
 	?	未追跡（??）				GodaFilerGitUntracked
 	!	衝突（U を含むもの、AA、DD）		GodaFilerGitConflict
 	D	X か Y が D				GodaFilerGitDeleted
-	X	ステージだけ（Y が空き）		GodaFilerGitStaged
+	X	ステージだけ（Y が空き。印は X の文字）	GodaFilerGitStaged
 	A	X が A					GodaFilerGitAdded
 	M	ほか					GodaFilerGitModified
 

@@ -22,7 +22,7 @@ edit goda-filer://gittree:~/src/proj:main
 
 ## 設定
 
-設定のモジュールの `main.go` で `Backends` に入れます。既定の [`config/main.go`](../../config/main.go) には次の名前で入っています。
+設定のモジュールの `main.go` で `Backends` に入れます。既定の [`config/main.go`](../../config/main.go) には入っていません。
 
 ```go
 import "github.com/gw31415/goda-filer.vim/plugins/gitlog"

@@ -40,8 +40,10 @@ Backends に入れ、使う種類の rclone のバックエンドを import す�
 		"rclone": rclonefs.Opener(),
 	},
 <
-既定の config/main.go は "rclone" の名前で入れ、alias・crypt・drive・local・
-s3・sftp・webdav を import している。
+既定の config/main.go には入っていない。このヘルプは "rclone" の名前で入れ
+たものとして書く。import できる種類は github.com/rclone/rclone/backend/ の下
+のパッケージ（drive、s3、sftp、webdav など）。全部を入れるなら
+github.com/rclone/rclone/backend/all を import する（バイナリは大きくなる）。
 
 ==============================================================================
 USAGE                                              *goda-filer-rclonefs-usage*

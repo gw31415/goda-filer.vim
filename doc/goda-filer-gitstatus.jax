@@ -28,7 +28,8 @@ Backends に入れる。 >go
 		"gitstatus": gitstatus.Opener(),
 	},
 <
-既定の config/main.go は "gitstatus" の名前で入れている。
+既定の config/main.go には入っていない。このヘルプは "gitstatus" の名前で入
+れたものとして書く。
 
 ==============================================================================
 USAGE                                             *goda-filer-gitstatus-usage*
@@ -62,7 +63,10 @@ USAGE                                             *goda-filer-gitstatus-usage*
 	両方を "." に（MM → ..）		外してから捨てる *
 	衝突の 1 文字目を文字に（UU → M.）	解決済みにする（git add）
 	行を消す				HEAD に戻す *（HEAD に無い
-						ものは消え、未追跡は消す）
+						ものは消え、未追跡は消す。
+						ゴミ箱のプラグイン
+						|goda-filer-trash| を入れて
+						いれば未追跡はゴミ箱へ）
 	ディレクトリの行を消す			中を全部 HEAD に戻す *
 
 * は取り消せず、|g:goda_filer_confirm| によらずいつも確認する。ほかの書き換

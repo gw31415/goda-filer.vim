@@ -13,7 +13,7 @@
 - マルチバッファ・ツリー表示対応
 - 拡張性の高いバックエンド
   - ローカルファイルシステム (デフォルト設定)
-- 組み込みプラグイン
+- 組み込みプラグイン（既定では入っていないので、[設定](#goda-filer-用プラグインの設定方法)で足します）
   - [rclonefs](plugins/rclonefs/README.ja.md): rclone のリモート（Google Drive・S3・SFTP など）
   - [trash](plugins/trash/README.ja.md): 削除したファイルをゴミ箱へ
   - [git](plugins/git/README.ja.md): ファイル名の横に Git の状態を表示
@@ -71,8 +71,8 @@ Plug 'gw31415/goda-filer.vim', { 'do': ':call goda_filer#build()' }
 
 ```vim
 call goda_filer#open('local:~/src')          " ローカルのディレクトリ
-call goda_filer#open('rclone:gdrive:docs')   " rclone のリモート
-call goda_filer#open('gitstatus:~/src/proj') " Git の status
+call goda_filer#open('rclone:gdrive:docs')   " rclone のリモート（rclonefs）
+call goda_filer#open('gitstatus:~/src/proj') " Git の status（gitstatus）
 ```
 
 2. `:edit goda-filer://……` 形式の場合
@@ -82,6 +82,8 @@ edit goda-filer://local:~/src
 edit goda-filer://rclone:gdrive:docs
 edit goda-filer://gitstatus:~/src/proj
 ```
+
+`local:` のほかは、そのプラグインを入れたときに使えます。
 
 バッファを開くためのデフォルトキーマップやコマンドはありません。
 
@@ -112,7 +114,7 @@ let g:goda_filer_confirm = v:false     " 保存前に確認しない
 
 ### goda-filer 用プラグインの設定方法
 
-既定値は [`config/main.go`](config/main.go) にあります。
+既定の [`config/main.go`](config/main.go) には `local` だけが入っています。
 
 変更したい場合は `config/` を `stdpath('config')/goda-filer`（Vim では `~/.vim/goda-filer`、または `g:goda_filer#config_dir`）にコピーし、`go.mod` の最後の `replace` の行を消して、そこで次を実行します。
 
@@ -120,7 +122,7 @@ let g:goda_filer_confirm = v:false     " 保存前に確認しない
 go get github.com/gw31415/goda-filer.vim@latest
 ```
 
-`main.go` を書き換えたら `:call goda_filer#build()` を実行します。
+`main.go` を書き換えたら `:call goda_filer#build()` を実行します。ビルドの前に `go mod tidy` が走るので、`import` を足せば要るモジュールも取ってきます。組み込みプラグインを全部入れる例です。
 
 ```go
 func main() {
@@ -131,7 +133,7 @@ func main() {
 			"gitstatus": gitstatus.Opener(), // gitstatus:~/src/proj
 			"mounts":    mount.ListOpener(), // mounts:
 		},
-		Trashes: []plugins.Trash{trash.New()}, // 消すと削除はゴミ箱に行かない
+		Trashes: []plugins.Trash{trash.New()}, // 削除したファイルをゴミ箱へ
 		Markers: []plugins.Marker{git.New()},
 	}
 	maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}.Openers())

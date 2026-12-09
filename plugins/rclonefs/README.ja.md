@@ -9,7 +9,7 @@
 - Google Drive・S3・SFTP・WebDAV など、rclone が対応するストレージ
 - `rclone config` で作ったリモートをそのまま使用
 - ローカルとリモートの間の移動・コピー
-- アーカイブファイル（zip・squashfs、読み取り専用。rclone の `archive` バックエンドを import したとき）
+- アーカイブファイル（zip・squashfs の中の読み取り。rclone の `archive` バックエンドを import したとき）
 
 ## 使い方
 
@@ -19,7 +19,7 @@ edit goda-filer://rclone:gdrive:docs
 
 ## 設定
 
-設定のモジュールの `main.go` に入れ、使う種類の rclone のバックエンドを `import` します。既定の [`config/main.go`](../../config/main.go) には `rclone` という名前で入っています。
+設定のモジュールの `main.go` に入れ、使う種類の rclone のバックエンドを `import` します。既定の [`config/main.go`](../../config/main.go) には入っていません。
 
 ```go
 import (

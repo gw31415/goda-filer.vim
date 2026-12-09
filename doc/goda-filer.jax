@@ -44,9 +44,11 @@ goda-filer はディレクトリを 1 項目 1 行のバッファとして見せ
 
 ディレクトリは Go の側のバックエンドを通して読む。ローカルのファイル、
 rclone のリモート（Google Drive・S3・SFTP など）、Git の変更や履歴、自分で
-書いたバックエンドを同じ操作で扱う（|goda-filer-backends|）。1 回の保存が複数
-のバックエンドにまたがってもよい。ローカルのディレクトリから切り取った行を
-リモートのディレクトリに貼れば、ファイルがそこへ移る。
+書いたバックエンドを同じ操作で扱う。既定で入っているのはローカルのファイル
+だけで、ほかは組み込みのプラグインを設定のモジュールに足して使う
+（|goda-filer-backends|）。1 回の保存が複数のバックエンドにまたがってもよい。
+ローカルのディレクトリから切り取った行をリモートのディレクトリに貼れば、ファ
+イルがそこへ移る。
 
 ユーザーコマンドもグローバルなキーも定義しない。`setup()` も無い。ファイラの
 バッファには、Vim に元から意味のあるキー（netrw の <CR> と -、折りたたみの
@@ -126,10 +128,14 @@ USAGE                                                       *goda-filer-usage*
 spec                                                         *goda-filer-spec*
 
 場所は spec で書く: "{domain}:{key}{path}"。domain はバックエンドの名前で、
-設定のモジュールが登録する（|goda-filer-config|）。既定の設定には次がある。
+設定のモジュールが登録する（|goda-filer-config|）。既定の設定にあるのは
+local だけ。
 
 	local:/home/me  local:~/src	ローカルのディレクトリ
 					（|goda-filer-local|）
+
+組み込みのプラグインを、それぞれのヘルプの名前で入れると次も開ける。
+
 	rclone:gdrive:docs		rclone のリモート
 					（|goda-filer-rclonefs|）
 	gitstatus:~/src/proj		作業ツリーの変更の一覧
@@ -163,7 +169,8 @@ domain の無い spec や、設定に無い domain の spec はエラーにな�
 	名前の変更	名前を書き換えて |:write|
 	作る		行を足す。"/" で終わる名前はディレクトリ。
 			"a/b/c.txt" は途中のディレクトリも作る
-	消す		行を消す（ゴミ箱があればゴミ箱へ）
+	消す		行を消す（ゴミ箱のプラグイン |goda-filer-trash| を
+			入れていればゴミ箱へ。既定では入っていない）
 	移す		|dd| して別の場所かバッファに |p|
 	複製する	|yy| して |p|
 
@@ -675,8 +682,8 @@ BUILT-IN PLUGINS                                         *goda-filer-backends*
 
 このプラグインの Go のパッケージ plugins/ の下にある組み込みのプラグイン。入
 れるものと domain の名前は設定のモジュールで決める（|goda-filer-config|）。
-既定の config/main.go は全部を入れている。local のほかは、それぞれのヘルプ
-にある。
+既定の config/main.go は local だけを入れている。ほかのものは、それぞれのヘ
+ルプの SETUP のとおりに設定のモジュールに足す。
 
 	local		ローカルのファイル（|goda-filer-local|）
 	rclonefs	rclone のリモート（|goda-filer-rclonefs|）
@@ -701,18 +708,19 @@ CONFIGURATION MODULE                                       *goda-filer-config*
 
 domain の名前と入れるプラグイン（|goda-filer-backends|）は、Go の側のバイ
 ナリに組み込む Go のモジュールで決める。このプラグインの config/main.go が既
-定で、組み込みのプラグインを全部入れている。
+定で、local（|goda-filer-local|）だけを入れている。
 
 変えるには config/ を stdpath('config')/goda-filer（か
 |g:goda_filer#config_dir|）にコピーし、go.mod の "replace" の行を消して、そ
 こで次を実行する。 >sh
 	go get github.com/gw31415/goda-filer.vim@latest
 <
-それから main.go を書き換え、|goda_filer#build()| する。たとえば
-`"gd": rclonefs.Opener()` にすれば spec は "gd:gdrive:docs" になる。
+それから main.go を書き換え、|goda_filer#build()| する。ビルドの前に
+`go mod tidy` が走るので、import を足せば要るモジュールも取ってくる。たとえ
+ば `"gd": rclonefs.Opener()` にすれば spec は "gd:gdrive:docs" になる。
 |g:goda#workspace| が設定されていれば（goda.vim に対応したプラグインマネー
 ジャーが設定する）、go.mod の版によらず、入っているこのプラグインの Go のコ
-ードを使う。 >go
+ードを使う。組み込みのプラグインを全部入れる例（import は省く）: >go
 	func main() {
 		opts := godafiler.Options{
 			Backends: map[string]backend.Opener{

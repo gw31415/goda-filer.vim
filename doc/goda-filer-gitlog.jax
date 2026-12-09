@@ -34,8 +34,8 @@ SETUP                                                *goda-filer-gitlog-setup*
 	maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog",
 		Tree: "gittree", Changes: "gitdiff"}.Openers())
 <
-既定の config/main.go は上の名前で入れている。gitlog.Domains では次も決めら
-れる。
+既定の config/main.go には入っていない。このヘルプは上の名前で入れたものと
+して書く。gitlog.Domains では次も決められる。
 
 	Max		一覧のコミットの数。0 なら 1000、負なら全部
 	Pushed		push 済みのコミット（リモートの追跡ブランチにあるも

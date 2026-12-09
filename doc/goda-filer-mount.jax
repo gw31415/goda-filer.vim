@@ -43,7 +43,10 @@ SETUP                                                 *goda-filer-mount-setup*
 
 	mount.Run(opts.Backends, opts.Trashes...)
 <
-既定の config/main.go は両方を入れている。
+既定の config/main.go には入っていない。mount.Run の無いバイナリでは、
+|goda_filer.mount.open()| などはそのことをエラーで知らせる。Lua の側
+（lua/goda_filer/mount.lua）は goda-filer.vim にいつも入っているので、Lua で
+足すものは無い。
 
 ==============================================================================
 LUA API                                                 *goda-filer-mount-api*
