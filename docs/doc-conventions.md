@@ -65,6 +65,9 @@ Rules here:
   Features are short noun phrases (dial.nvim, zeno.zsh), not sentences.
   File operations use etoile.nvim's words (作成・移動・リネーム・コピー・削除).
   The author asked for these terms over our own wording.
+- README.ja.md is written in です・ます (9 of the same 10; only etoile.nvim
+  is plain). The help (.jax) stays in plain form. Leave out what the reader
+  infers from the code or the GIF (the author asked to cut such lines).
 
 ## Help files (`doc/`)
 
