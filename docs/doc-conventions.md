@@ -110,23 +110,24 @@ Official syntax (helphelp.txt):
 
 - Line 1: `*goda-filer.txt*<Tab>{short description}` (listed in
   `local-additions`).
-- `*tag*` defines, `|tag|` links, `'option'` options, `` `cmd` `` code.
+- `*tag*` defines, `|tag|` links, `'option'` options, backticks code.
 - h1: a line of 78 `=`, then a heading line with right-aligned tags. h2:
-  the same with `-`. h3: UPPERCASE line. h4: a line ending in ` ~`.
-- Code blocks: ` >` (optionally `>vim`, `>lua`) at the end of the line
-  before, `<` in column 1 after; indent the block (Neovim requires it).
+  the same with `-`. h3: UPPERCASE line. h4: a line ending in a space and
+  `~`.
+- Code blocks: a space and `>` (optionally `>vim`, `>lua`) at the end of the
+  line before, `<` in column 1 after; indent the block (Neovim requires it).
 - Last line, after a blank line: `vim:tw=78:ts=8:noet:ft=help:norl:`.
 - tw 78, ts=8. Lines are at most 78 display columns (a CJK character is 2).
 
 Formatting. The style files are checked in: `.editorconfig` (encoding,
 line ends, indent per file type, 78 columns for help), `.luafmt.toml` and
-`.luafmtignore` (luafmt), `.prettierrc.json` (Prettier). Run, from the
+`.luafmtignore` (luafmt), `.rumdl.toml` (rumdl). Run, from the
 repository root:
 
 ```sh
 gofmt -l -w .
 luafmt --write --recursive .
-prettier --write '**/*.md'
+rumdl fmt .                                         # then rumdl check .
 vimdoc-language-server --reflow never format doc/   # see the caveats below
 ```
 
@@ -153,10 +154,11 @@ vimdoc-language-server --reflow never format doc/   # see the caveats below
   `---@field` types as `{ ... } []` (host/meta.lua, nvim.lua, vim.lua), and
   test/run.lua does not settle (round 6 flips). Format those by hand.
 - Go: gofmt.
-- Markdown: Prettier 3 with `.prettierrc.json` (`proseWrap: preserve`, so
-  line breaks stay as written; code blocks are not touched). It aligns
-  tables by display width. Keep an inline code span on one line: Prettier
-  takes the indent off the second line of a span that wraps.
+- Markdown: rumdl (github.com/rvben/rumdl) with `.rumdl.toml`. Line
+  length (MD013) is off, so it never rewraps prose: English docs are
+  wrapped by hand, and the READMEs keep a paragraph on one line. Fenced code
+  blocks name their language (`text` for plain output). Tables are left as
+  written. Japanese text is not touched.
 - README: README.md (English) and README.ja.md (Japanese), the same content;
   the demo is assets/demo.gif.
 

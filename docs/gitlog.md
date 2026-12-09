@@ -49,7 +49,7 @@ branches and tags if any). The order is `git log`'s. Commits are
 directories, closed at first. Opening one (`(goda-filer-expand)`) shows
 the files that commit changed as a tree below it (same as `gitdiff`).
 
-```
+```text
 2026-12-07 Add the log      a1b2c3d/ (HEAD -> main)
   plugins/
     gitlog.go               A
@@ -65,7 +65,7 @@ between them is the user's: rewrite the domain and `goda_filer#open()`.
 From either, `(goda-filer-parent)` above the root goes back to the commit
 list with the cursor on that commit.
 
-```
+```text
 old/
   d.txt     D
 sub/

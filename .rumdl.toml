@@ -1,0 +1,10 @@
+# rumdl (github.com/rvben/rumdl): Markdown lint and format.
+# rumdl check .   /   rumdl fmt .
+# Keeps the style the files are written in: prose is wrapped by hand
+# (English docs at about 76 columns, READMEs one line per paragraph), so
+# rumdl never reflows it; code blocks and Japanese text are left as they are.
+
+[global]
+# Line length: lines are wrapped by hand, and the READMEs keep a paragraph
+# on one line.
+disable = ["MD013"]

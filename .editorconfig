@@ -1,6 +1,6 @@
 # Basic editor settings for every file type in this repository. The
 # formatters (gofmt, luafmt with .luafmt.toml, vimdoc-language-server,
-# Prettier with .prettierrc.json) follow the same choices; see
+# rumdl with .rumdl.toml) follow the same choices; see
 # docs/doc-conventions.md.
 root = true
 

@@ -32,7 +32,7 @@ A tree of the changed files only, one file a line. Directories start
 closed as in other buffers. To open all at first, run `expand_all` from
 `User GodaFilerRead` (example in `behavior.md`); `zR` opens all too.
 
-```
+```text
 sub/        2
   MM c.txt
   .D d.txt
