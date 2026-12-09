@@ -709,7 +709,7 @@ func (s *Session) checkFinals(lines []*pline, ps *problems) {
 			k := pathKey(pl.view.Key, pl.final)
 			same := false
 			for _, o := range at[k] {
-				if o.id != 0 && o.id == pl.id {
+				if o.id != 0 && o.id == pl.id && o.buf != pl.buf {
 					same = true // the same entry in two buffers
 				}
 			}

@@ -1746,6 +1746,44 @@ run('the hidden ID kept: I, :s/^/x/, a :s on digits, <BS> into it, S then typed'
   vim.api.nvim_buf_delete(b, { force = true })
 end)
 
+run('a line emptied keeps its entry, a line yanked and put as it is is a duplicate', function ()
+  local dir = tmp .. '/emptied'
+  write(dir, { 'a.txt', 'b.txt' })
+  local b = filer.open('local:' .. dir)
+  local function feed(keys)
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), 'tx', false)
+  end
+  local ia = find(b, 'a.txt')
+  local id = view_id(line(b, ia))
+  vim.api.nvim_win_set_cursor(0, { ia, 0 })
+  -- cc<Esc>: the line looks empty and is still a.txt's, with no name (#9).
+  feed('cc<Esc>')
+  check('cc<Esc>: the ID stays', view_id(line(b, ia)), id)
+  check('cc<Esc>: no name', vim.trim(shown(b)[ia]), '')
+  save()
+  check('cc<Esc>: not saved', asked, nil)
+  check('cc<Esc>: said', save_err ~= nil and save_err:find('empty name') ~= nil, true)
+  check('cc<Esc>: files', ls(dir), { 'a.txt', 'b.txt' })
+  feed('ia2.txt<Esc>')
+  check('typed: the ID', view_id(line(b, find(b, 'a2.txt'))), id)
+  feed('u')
+  feed('u')
+  check('undone', shown(b), { 'a.txt', 'b.txt' })
+  -- yyp of b.txt: two lines of one name (#8).
+  vim.api.nvim_win_set_cursor(0, { find(b, 'b.txt'), 0 })
+  feed('yyp')
+  asked = nil
+  save()
+  check('yyp: not saved', asked, nil)
+  check('yyp: said', save_err ~= nil and save_err:find('two lines are') ~= nil, true)
+  check('yyp: files', ls(dir), { 'a.txt', 'b.txt' })
+  vim.cmd('enew!')
+  vim.api.nvim_buf_delete(b, { force = true })
+  -- A relative path: the error of the Go side, without the chain of calls (#11).
+  local rb, rerr = filer.open('local:./')
+  check('relative', { rb, (rerr:gsub('^goda: ', '')) }, { nil, 'local:./: "./" is not an absolute path' })
+end)
+
 run('a file of a backend: :saveas, :file, :write name, ranges, ++enc, a rename in the filer', function ()
   local R = 'rclone::memory:fw/'
   req('write', R .. 'a.txt', 'one\ntwo\nthree\n')
@@ -1911,6 +1949,21 @@ run(
     check('moved', kinds(asked), { 'move' })
     check('buffer follows', vim.api.nvim_buf_get_name(lb), 'goda-filer://' .. R .. 'a')
     check('its text', vim.api.nvim_buf_get_lines(lb, 0, -1, false), { 'content of a' })
+    vim.cmd('enew!')
+    vim.api.nvim_buf_delete(fb, { force = true })
+    -- So when the filer reached it through a link and the buffer has the
+    -- real path (#12; /tmp on macOS is /private/tmp).
+    write(fd, { 'b' })
+    os.execute(('ln -s %s %s'):format(vim.fn.shellescape(fd), vim.fn.shellescape(tmp .. '/r5link')))
+    vim.cmd('edit ' .. vim.fn.fnameescape(tmp .. '/r5link/b'))
+    lb = vim.api.nvim_get_current_buf()
+    fb = filer.open('local:' .. tmp .. '/r5link')
+    l = line(fb, find(fb, 'b'))
+    vim.api.nvim_buf_set_lines(fb, find(fb, 'b') - 1, find(fb, 'b'), false, {})
+    vim.api.nvim_buf_set_lines(rb, -1, -1, false, { l })
+    save()
+    check('link: moved', kinds(asked), { 'move' })
+    check('link: buffer follows', vim.api.nvim_buf_get_name(lb), 'goda-filer://' .. R .. 'b')
     vim.cmd('enew!')
     vim.api.nvim_buf_delete(fb, { force = true })
     vim.api.nvim_buf_delete(rb, { force = true })

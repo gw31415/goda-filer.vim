@@ -193,6 +193,11 @@ save) its undo history is cleared.
   deleted.
 - A deleted line typed again (same place, same name, same kind) is the
   original entry: nothing happens.
+- A line emptied in Insert mode (`cc<Esc>`, `S<Esc>`) keeps its hidden ID:
+  it is still the line of its entry, with no name, and the save stops with
+  `empty name` (or the backend's problem with an empty label) until a name
+  is typed or the line is deleted with `dd`. A line yanked and put back in
+  the same directory with its name unchanged (`yyp`) is a `duplicate`.
 - A directory with edits inside cannot be closed. `zM` closes only the
   directories without edits and reports the rest.
 - A buffer with edits can still go to `-` or another directory. There is

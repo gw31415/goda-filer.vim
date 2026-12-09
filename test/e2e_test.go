@@ -43,6 +43,19 @@ func TestE2EVim(t *testing.T) {
 	runE2E(t, vim, "-N", "-u", "NONE", "-i", "NONE", "-n", "--not-a-term", "-c", "luafile "+shim)
 }
 
+// realDir is a new temporary directory by its real path: Neovim names the
+// buffers of files by their real paths, and the temporary directory may be
+// reached through a link (on macOS /var is /private/var). run.lua tries
+// links itself.
+func realDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 // Run test/run.lua with the editor and its arguments.
 func runE2E(t *testing.T, editor string, args ...string) {
 	t.Helper()
@@ -61,7 +74,7 @@ func runE2E(t *testing.T, editor string, args ...string) {
 		"GODA_FILER_GODA="+goda,
 		"GODA_FILER_ROOT="+root,
 		"GODA_FILER_BIN="+bin,
-		"GODA_FILER_TMP="+t.TempDir(),
+		"GODA_FILER_TMP="+realDir(t),
 		"RCLONE_CONFIG="+filepath.Join(t.TempDir(), "rclone.conf"),
 		"XDG_DATA_HOME="+t.TempDir(),
 	)

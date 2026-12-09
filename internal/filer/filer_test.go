@@ -694,6 +694,22 @@ func TestCheckFindsAll(t *testing.T) {
 	}
 }
 
+// A line yanked and put in its place with its name kept (yyp) is a
+// duplicate, not the same entry shown twice (#8).
+func TestCheckDuplicateCopiedLine(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "d/", "f", "g")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	i := b.find("f")
+	b.lines = slices.Insert(b.lines, i+1, b.lines[i])
+	eq(t, check(s, b), []string{"duplicate 1:2", "duplicate 1:3"})
+	if _, err := trySave(s, b); err == nil {
+		t.Fatal("saved")
+	}
+	eq(t, list(t, dir), []string{"d/", "f", "g"})
+}
+
 // Two directories of one name: the lines under them are not reported too.
 func TestCheckDuplicateDirs(t *testing.T) {
 	dir := t.TempDir()

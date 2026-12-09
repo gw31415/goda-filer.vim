@@ -167,10 +167,10 @@ M._quietly = quietly
 
 -- The message of an error of a request: what the Go side said, without the
 -- chain of the calls that carried it ("...Error invoking 'filer.read' on
--- channel 4:").
+-- channel 4:", from Neovim 0.12 "...Invoking 'filer.read' on channel 4:").
 local function errmsg(e)
   e = tostring(e)
-  e = e:match(".*Error invoking '[^']*' on channel %d+:%s*(.*)$") or e
+  e = e:match(".*[Ii]nvoking '[^']*' on channel %d+:%s*(.*)$") or e
   e = e:gsub('^Vim:', ''):gsub('^vim/_editor%.lua:%d+: ', ''):gsub('^Vim%(%a+%):', '')
   -- Where in Vim script it was thrown.
   e = e:gsub('^command line%.%..-, line %d+: ', ''):gsub('^function .-, line %d+: ', '')
@@ -389,8 +389,10 @@ end
 -- rename stays a rename. A line put whole in place of another (Vp) keeps
 -- the ID it was put with; one put with no ID (a name put from text) gets
 -- the ID of the line it replaced, when no line has it. A line emptied
--- (S<Esc>) gets it back when text is typed on it again.
-local function keep_ids(buf)
+-- inside itself by an insert (cc<Esc>, S<Esc>: left) keeps its ID with no
+-- name: it is still the line of its entry, which the save refuses with an
+-- empty name (dd deletes it).
+local function keep_ids(buf, left)
   local st = bufs[buf]
   if not (st and st.prev) or not host.bo[buf].modifiable then
     return
@@ -403,10 +405,6 @@ local function keep_ids(buf)
   local new = lines_of(buf)
   local rows = watching[buf] and st.rows and #st.rows == #new and st.rows or nil
   local same = #new == #st.prev
-  if not same then
-    st.lost = nil
-  end
-  st.lost = st.lost or {}
   local has = {}
   for _, l in ipairs(new) do
     local id = view.parse(l).id
@@ -429,12 +427,6 @@ local function keep_ids(buf)
       o, prev = i, st.prev[i]
     end
     local was = view.parse(prev or '')
-    local lost = o and st.lost[o]
-    if not was.id and lost and util.trim(prev) == '' then
-      was = { id = lost.id, col = #lost.prefix }
-      prev = lost.prefix
-      inline = true
-    end
     local now = view.parse(l)
     if was.id and l ~= prev and (inline or (not now.id and not has[was.id])) then
       local tag = '/' .. was.id .. ' '
@@ -442,9 +434,10 @@ local function keep_ids(buf)
       local rest = l:sub(#indent + 1)
       local name
       if util.trim(l) == '' then
-        -- Emptied: given back when typed again.
-        if same then
-          st.lost[i] = { id = was.id, prefix = prev:sub(1, was.col) }
+        -- Emptied by an insert on the cursor line (not the last line
+        -- deleted, which leaves an empty one): the ID stays, with no name.
+        if inline and left and i == (host.cursor(0)) and host.current_buf() == buf then
+          name = ''
         end
       elseif now.id then
         if now.id ~= was.id then
@@ -467,7 +460,6 @@ local function keep_ids(buf)
       if name then
         fix[i] = prev:sub(1, was.col - #tag) .. tag .. name
         has[was.id] = true
-        st.lost[i] = nil
       end
     end
   end
@@ -883,7 +875,7 @@ local function setup_buffer(buf, again)
       if ev.event == 'TextChanged' then
         reindent_put(buf)
       end
-      keep_ids(buf)
+      keep_ids(buf, ev.event == 'InsertLeave')
       reopen(buf)
       settle(buf)
       update_modified(buf)
@@ -2332,6 +2324,19 @@ function M._applied(id, res, err)
   finish_save(res ~= host.NIL and res or nil, err)
 end
 
+-- The local path with the symbolic links on its way resolved, also when it
+-- is gone (moved away): its nearest directory there resolved, the rest
+-- after it.
+local function real_path(path)
+  path = host.normalize(path)
+  local rest = ''
+  while path ~= '' and path ~= '/' and host.fn.getftype(path) == '' do
+    rest = '/' .. host.fn.fnamemodify(path, ':t') .. rest
+    path = host.fn.fnamemodify(path, ':h')
+  end
+  return host.normalize(host.fn.resolve(path)) .. rest
+end
+
 -- Rename the buffers of the local files that a save moved (ops of
 -- GodaFilerSaved), as the files are now named. An unchanged buffer reads
 -- the file again there; one with changes gets the new name only, and
@@ -2341,11 +2346,11 @@ function M._rename_buffers(ops)
   M._local_to_backend(ops)
   for _, op in ipairs(ops or {}) do
     if op.kind == 'move' and op.status == 'done' and op.src_local and op.dst_local then
-      local from = host.normalize(op.src_local)
+      local from = real_path(op.src_local)
       for _, b in ipairs(host.list_bufs()) do
         local name = host.buf_name(b)
         if host.bo[b].buftype == '' and name ~= '' then
-          name = host.normalize(name)
+          name = real_path(host.fn.fnamemodify(name, ':p'))
           local rel = name == from and '' or (util.startswith(name, from .. '/') and name:sub(#from + 1))
           if rel then
             host.set_buf_name(b, op.dst_local .. rel)
@@ -2981,15 +2986,18 @@ end
 
 -- A local file moved by a save to a backend with no local path: its
 -- buffer becomes the buffer of the file there (one with changes is told).
+-- The paths are compared with their links resolved (/tmp on macOS is
+-- /private/tmp).
 function M._local_to_backend(ops)
   for _, op in ipairs(ops or {}) do
     if op.kind == 'move' and op.status == 'done' and op.src_local and not op.dst_local and op.dst then
-      local from = host.normalize(op.src_local)
+      local from = real_path(op.src_local)
       for _, b in ipairs(host.list_bufs()) do
         local name = host.buf_name(b)
         if host.bo[b].buftype == '' and name ~= '' then
+          local real = real_path(host.fn.fnamemodify(name, ':p'))
           name = host.normalize(name)
-          local rel = name == from and '' or (util.startswith(name, from .. '/') and name:sub(#from + 1))
+          local rel = real == from and '' or (util.startswith(real, from .. '/') and real:sub(#from + 1))
           if rel and host.bo[b].modified then
             notify(
               ('%s moved to %s with changes: :saveas! %s%s saves them there'):format(
