@@ -226,6 +226,9 @@ local function buf_call(buf, f)
     return unpack(r, 2, r.n)
   end
   local tmp = vfn.win_getid()
+  -- An unloaded buffer is loaded here with no autocommand (no BufReadCmd):
+  -- unloaded again after, unless f changed it.
+  local unloaded, tick = vfn.bufloaded(buf) == 0, nil
   local r = pack(pcall(function()
     -- (silent!: entering a buffer whose file is gone says E211, though it
     -- is entered)
@@ -233,20 +236,24 @@ local function buf_call(buf, f)
     if current_buf() ~= buf then
       error('goda-filer: cannot show the buffer ' .. buf, 0)
     end
+    tick = vfn.getbufvar(buf, 'changedtick')
     return f()
   end))
   local n = vfn.win_id2win(tmp)
   if n > 0 then
-    -- (not unloaded by the close, with 'nohidden': it was not hidden)
+    -- Else not unloaded by the close, with 'nohidden': it was not hidden.
     local bh = vfn.getbufvar(buf, '&bufhidden')
-    if bh == '' and vfn.bufexists(buf) == 1 then
-      vfn.setbufvar(buf, '&bufhidden', 'hide')
+    local keep = (unloaded and vfn.getbufvar(buf, 'changedtick') == tick and vfn.getbufvar(buf, '&modified') == 0)
+      and 'unload' or 'hide'
+    local set = vfn.bufexists(buf) == 1 and (bh == '' or keep == 'unload')
+    if set then
+      vfn.setbufvar(buf, '&bufhidden', keep)
     end
     equalalways(0)
     pcall(cmd, 'noautocmd ' .. n .. 'close!')
     equalalways(ea)
-    if bh == '' and vfn.bufexists(buf) == 1 then
-      vfn.setbufvar(buf, '&bufhidden', '')
+    if set and vfn.bufexists(buf) == 1 then
+      vfn.setbufvar(buf, '&bufhidden', bh)
     end
   end
   if prev ~= 0 and prev ~= was and vfn.win_id2win(prev) > 0 then
@@ -1086,6 +1093,8 @@ local features = {
           pcall(cmd, 'augroup! goda_filer_dialog_' .. win)
         end
         schedule(on_close)
+        -- (the next key after it is mapped again)
+        cmd('call feedkeys("\\<Ignore>", "n")')
       end,
       filter = function(w, key)
         -- (Insert mode for one command, CTRL-O: not Normal mode)

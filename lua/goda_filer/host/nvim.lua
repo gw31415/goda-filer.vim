@@ -194,7 +194,8 @@ local features = {
   dialog = function(buf, title, width, height, on_close, asked)
     -- Come by itself in another mode than Normal: entered when the user is
     -- back in Normal mode.
-    local later = not asked and api.nvim_get_mode().mode ~= 'n'
+    local mode = api.nvim_get_mode().mode
+    local later = not asked and mode ~= 'n' and mode ~= 'nt'
     local win = api.nvim_open_win(buf, not later, {
       relative = 'editor', width = width, height = height,
       row = math.floor((vim.o.lines - height) / 2) - 1, col = math.floor((vim.o.columns - width) / 2),

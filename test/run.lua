@@ -2405,9 +2405,21 @@ run('round 20: opened with nohidden', function()
   check('goda_filer#open', ok or e, true)
   local b = vim.api.nvim_get_current_buf()
   check('its lines', shown(b), { 'a', 'b' })
+  -- A file opened, then renamed in the filer: its buffer follows, unloaded.
+  vim.cmd('edit ' .. vim.fn.fnameescape(dir .. '/a'))
+  local fb = vim.api.nvim_get_current_buf()
+  vim.cmd('buffer ' .. b)
+  local i = find(b, 'a')
+  set(b, i, (line(b, i):gsub('a$', 'a2')))
+  save()
+  check('renamed', ls(dir), { 'a2', 'b' })
+  vim.cmd('enew!')
+  vim.cmd('edit ' .. vim.fn.fnameescape(dir .. '/a2'))
+  check('its text', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'content of a' })
   vim.o.hidden = true
   vim.cmd('enew!')
   pcall(vim.api.nvim_buf_delete, b, { force = true })
+  pcall(vim.api.nvim_buf_delete, fb, { force = true })
 end)
 
 if #failures > 0 then
