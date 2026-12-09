@@ -12,16 +12,14 @@ English | [日本語](README.ja.md)
 - Works in both Vim and Neovim
 - Several buffers at once, and a tree view
 - Extensible backends
-  - The local file system (the default, with the trash; everything below is a built-in plugin to add in the configuration)
-  - [rclone](https://rclone.org) remotes
-    - Google Drive, S3, SFTP, WebDAV and the other storage rclone supports
-    - Reading archive files (zip, squashfs; with rclone's `archive` backend imported)
-    - Moving and copying between local and remote
-  - Git
-    - Editing the Git log (rebase)
-    - Editing the staging area
-    - Browsing files as of a given rev
-- Mounting any backend with FUSE or NFS (for an example `gx` that opens through a mount, see `:help goda-filer-mount`)
+  - The local file system (the default configuration)
+- Built-in plugins (only trash is in the default; add the others in the [configuration](#configuring-the-goda-filer-plugins))
+  - [rclonefs](plugins/rclonefs/README.md): rclone remotes (Google Drive, S3, SFTP and more)
+  - [trash](plugins/trash/README.md): deleted files go to the trash
+  - [git](plugins/git/README.md): Git state next to file names
+  - [gitstatus](plugins/gitstatus/README.md): edit the staging area
+  - [gitlog](plugins/gitlog/README.md): edit the Git log (rebase) and browse past files
+  - [mount](plugins/mount/README.md): mount with FUSE or NFS
 
 ## Requirements
 
@@ -95,13 +93,13 @@ nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 
 ### Basic operations
 
-| Edit | Result |
-|---|---|
-| Rewrite a name | Rename |
+| Edit                                          | Result |
+| --------------------------------------------- | ------ |
+| Rewrite a name                                | Rename |
 | Add a line (a trailing `/` makes a directory) | Create |
-| Delete a line | Delete |
-| `dd`, then `p` elsewhere | Move |
-| `yy`, then `p` elsewhere | Copy |
+| Delete a line                                 | Delete |
+| `dd`, then `p` elsewhere                      | Move   |
+| `yy`, then `p` elsewhere                      | Copy   |
 
 Save with `:w`.
 

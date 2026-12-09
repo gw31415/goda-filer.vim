@@ -1,0 +1,39 @@
+# rclonefs
+
+A built-in plugin of [goda-filer.vim](../../README.md). It opens [rclone](https://rclone.org) remotes in the filer so you can edit them.
+
+English | [日本語](README.ja.md)
+
+## Features
+
+- Any storage rclone supports: Google Drive, S3, SFTP, WebDAV and more
+- Uses the remotes you made with `rclone config` as they are
+- Moves and copies between local and remote directories
+- Archive files (reading inside zip and squashfs, when rclone's `archive` backend is imported)
+
+## Usage
+
+```vim
+edit goda-filer://rclone:gdrive:docs
+```
+
+## Setup
+
+Add it to `main.go` of the configuration module and `import` the rclone backends for the types you use. The default [`config/main.go`](../../config/main.go) does not include it.
+
+```go
+import (
+	"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
+
+	_ "github.com/rclone/rclone/backend/drive"
+	_ "github.com/rclone/rclone/backend/sftp"
+)
+
+Backends: map[string]backend.Opener{
+	"rclone": rclonefs.Opener(),
+},
+```
+
+## Documentation
+
+See `:help goda-filer-rclonefs` (Japanese: `:help goda-filer-rclonefs@ja`).

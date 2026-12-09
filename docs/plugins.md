@@ -6,12 +6,12 @@ plugins; built-in and external plugins use the same API.
 
 A plugin is made of capabilities: kinds of work the core hands to plugins.
 
-| side | capability | how the core asks | built in |
-|---|---|---|---|
-| Go | backend (opens a root) | chosen by the spec's domain | local, rclone, gitstatus, gitlog, gittree, gitdiff, mounts |
-| Go | trash (deletes go to a trash) | asked in list order; the first that accepts. None: permanent delete | trash |
-| Go | marker (marks on entries) | all of them; for one entry the earlier one wins; a backend's own marks (`backend.SelfMarker`) come first | git |
-| Lua | `icon` | by `order` ascending; the first that returns one. None: ▸ / ▾ and a space | none (example below) |
+| side | capability                    | how the core asks                                                                                        | built in                                                   |
+| ---- | ----------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Go   | backend (opens a root)        | chosen by the spec's domain                                                                              | local, rclone, gitstatus, gitlog, gittree, gitdiff, mounts |
+| Go   | trash (deletes go to a trash) | asked in list order; the first that accepts. None: permanent delete                                      | trash                                                      |
+| Go   | marker (marks on entries)     | all of them; for one entry the earlier one wins; a backend's own marks (`backend.SelfMarker`) come first | git                                                        |
+| Lua  | `icon`                        | by `order` ascending; the first that returns one. None: ▸ / ▾ and a space                                | none (example below)                                       |
 
 ## Go plugins
 
@@ -49,16 +49,16 @@ func main() {
   arrive (`git.New()` is such a marker, so a busy machine does not slow
   opening).
 
-| function | package | what it does |
-|---|---|---|
-| `local.Opener()` | `plugins/local` | local files (absolute path, `~`, `~/…`) |
-| `rclonefs.Opener()` | `plugins/rclonefs` | rclone remotes (`remote:path`, `:backend,opt=val:path`); the kinds of remote are the rclone backends `main.go` imports |
-| `trash.New()` | `plugins/trash` | deletes of local files go to the trash (macOS `~/.Trash`, else the freedesktop.org trash) |
-| `git.New()` | `plugins/git` | in a local Git work tree, shows the status (M, A, ?, ! …) after the name; does not wait for git (`plugins.Late`) |
-| `gitstatus.Opener()` | `plugins/gitstatus` | the Git change list; the line text is the two status letters (`M.`, `.M`, `??` …); editing them stages, unstages, discards (`gitstatus.md`) |
-| `gitlog.Domains{…}.Openers()` | `plugins/gitlog` | Git history: the commit list (editing rewrites history), a commit's whole tree, only the files a commit changed (`gitlog.md`) |
-| `mount.Run(backends, trashes...)` | `plugins/mount` | not a backend; called before `host.Main` (does not return when started as the mount process). Makes the binary a mount server so entries without a local path open in OS applications (`mount.md`) |
-| `mount.ListOpener()` | `plugins/mount` | the mount list; delete a line and save to unmount; entering a line opens the mounted spec (`mount.md`) |
+| function                          | package             | what it does                                                                                                                                                                                       |
+| --------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `local.Opener()`                  | `plugins/local`     | local files (absolute path, `~`, `~/…`)                                                                                                                                                            |
+| `rclonefs.Opener()`               | `plugins/rclonefs`  | rclone remotes (`remote:path`, `:backend,opt=val:path`); the kinds of remote are the rclone backends `main.go` imports                                                                             |
+| `trash.New()`                     | `plugins/trash`     | deletes of local files go to the trash (macOS `~/.Trash`, else the freedesktop.org trash)                                                                                                          |
+| `git.New()`                       | `plugins/git`       | in a local Git work tree, shows the status (M, A, ?, ! …) after the name; does not wait for git (`plugins.Late`)                                                                                   |
+| `gitstatus.Opener()`              | `plugins/gitstatus` | the Git change list; the line text is the two status letters (`M.`, `.M`, `??` …); editing them stages, unstages, discards (`gitstatus.md`)                                                        |
+| `gitlog.Domains{…}.Openers()`     | `plugins/gitlog`    | Git history: the commit list (editing rewrites history), a commit's whole tree, only the files a commit changed (`gitlog.md`)                                                                      |
+| `mount.Run(backends, trashes...)` | `plugins/mount`     | not a backend; called before `host.Main` (does not return when started as the mount process). Makes the binary a mount server so entries without a local path open in OS applications (`mount.md`) |
+| `mount.ListOpener()`              | `plugins/mount`     | the mount list; delete a line and save to unmount; entering a line opens the mounted spec (`mount.md`)                                                                                             |
 
 To write a backend, implement `backend.Opener`. `OpenRoot(ctx, path)`
 receives the path after the domain and returns `backend.Root{B, Key, Dir}`.
@@ -79,15 +79,15 @@ list) implements the capabilities it keeps and hides the others with
 special case per format; every backend is handled by these capabilities
 only. A read-only backend writes only the four methods.
 
-| capability | what it does |
-|---|---|
-| `Writer` | `Put`, `Mkdir`, `Remove`. Without it (or `Editor`) the backend is read-only. `backend.Writable(b)` takes it out; `backend.ReadOnly(b)` makes a writable backend read-only (changing capabilities hidden from `As`, others kept) |
-| `Mover`, `Copier`, `Purger`, `Localizer` | move, copy, recursive delete, local path. Without them the core falls back to `Writer` (copy is `Open` + `Put`) |
-| `Linker`, `Symlinker` | read and create symlink targets |
-| `Editor` | the backend saves the buffer itself (below) |
-| `SelfMarker` | marks of its own entries (`backend.Mark`), before the plugins' marks |
-| `Guide` | the labels an entry can take and their meaning; the built-in language server's completion and hover (`behavior.md`) |
-| `Neighbor` | entries or the root lead to another backend's root (spec). `Enter(p)` returns the spec to open instead when entering that entry and `ok` (`(goda-filer-open)`, `<CR>` by default); `Parent()` returns the spec of the root's parent, the entry's name there and `ok` (`(goda-filer-parent)` goes there with the cursor on that entry) |
+| capability                               | what it does                                                                                                                                                                                                                                                                                                                          |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Writer`                                 | `Put`, `Mkdir`, `Remove`. Without it (or `Editor`) the backend is read-only. `backend.Writable(b)` takes it out; `backend.ReadOnly(b)` makes a writable backend read-only (changing capabilities hidden from `As`, others kept)                                                                                                       |
+| `Mover`, `Copier`, `Purger`, `Localizer` | move, copy, recursive delete, local path. Without them the core falls back to `Writer` (copy is `Open` + `Put`)                                                                                                                                                                                                                       |
+| `Linker`, `Symlinker`                    | read and create symlink targets                                                                                                                                                                                                                                                                                                       |
+| `Editor`                                 | the backend saves the buffer itself (below)                                                                                                                                                                                                                                                                                           |
+| `SelfMarker`                             | marks of its own entries (`backend.Mark`), before the plugins' marks                                                                                                                                                                                                                                                                  |
+| `Guide`                                  | the labels an entry can take and their meaning; the built-in language server's completion and hover (`behavior.md`)                                                                                                                                                                                                                   |
+| `Neighbor`                               | entries or the root lead to another backend's root (spec). `Enter(p)` returns the spec to open instead when entering that entry and `ok` (`(goda-filer-open)`, `<CR>` by default); `Parent()` returns the spec of the root's parent, the entry's name there and `ok` (`(goda-filer-parent)` goes there with the cursor on that entry) |
 
 `Info` states the backend's nature: `ReadOnly` (cannot write), `Cheap`
 (changes are cheap to undo by hand, as local files; feeds `simple` of the
@@ -150,9 +150,9 @@ call at startup. Of two files with one name, the first on `'runtimepath'`
 wins. An error from a capability is told once.
 
 - `order`: a number, lower asked first (default 0; then by name).
-- `icon`: `function(entry) -> text, highlight group`; entry is `{name,
-  dir, open, type, kind, link, exec, label, root}`; nil or `''` leaves it to
-  the next plugin.
+- `icon`: `function(entry) -> text, highlight group`; entry is
+  `{name, dir, open, type, kind, link, exec, label, root}`; nil or `''`
+  leaves it to the next plugin.
 - `highlights`: `{group = group to link to}`, defined as defaults
   (`:highlight default link`), again after `:colorscheme`.
 

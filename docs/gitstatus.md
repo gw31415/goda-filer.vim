@@ -68,16 +68,16 @@ the two letters through LSP completion and their meaning on hover
 
 ## What a save does
 
-| edit | Git operation | undoable |
-|---|---|---|
-| first letter from `.` to a letter (`.M` → `M.`, `??` → `A.`, `.D` → `D.`) | `git add -A` (stage) | yes |
-| first letter from a letter to `.` (`M.` → `.M`, `A.` → `..`); a newly added file may also become `??` (`A.` → `??`) | `git restore --staged` (unstage; before the first commit `git rm --cached`); a newly added file goes back to untracked | yes |
-| second letter to `.` in a partly staged file (`MM` → `M.`, `AM` → `A.`) | `git add -A` (stage the rest) | yes |
-| second letter to `.` where the first is `.` (`.M` → `..`) | `git restore --worktree` (discard the work tree change) | no |
-| both to `.` (`MM` → `..`) | unstage, then discard | no |
-| first letter of a conflict to a letter (`UU` → `M.`) | `git add` (mark resolved; fix the file first) | yes |
-| delete the line | back to HEAD (`git restore --source=HEAD --staged --worktree`); a file not in HEAD (newly added) is removed; an untracked file is deleted (to the trash if a trash accepts) | no |
-| delete a directory line | every file inside back to HEAD; new and untracked files inside deleted permanently | no |
+| edit                                                                                                                | Git operation                                                                                                                                                               | undoable |
+| ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| first letter from `.` to a letter (`.M` → `M.`, `??` → `A.`, `.D` → `D.`)                                           | `git add -A` (stage)                                                                                                                                                        | yes      |
+| first letter from a letter to `.` (`M.` → `.M`, `A.` → `..`); a newly added file may also become `??` (`A.` → `??`) | `git restore --staged` (unstage; before the first commit `git rm --cached`); a newly added file goes back to untracked                                                      | yes      |
+| second letter to `.` in a partly staged file (`MM` → `M.`, `AM` → `A.`)                                             | `git add -A` (stage the rest)                                                                                                                                               | yes      |
+| second letter to `.` where the first is `.` (`.M` → `..`)                                                           | `git restore --worktree` (discard the work tree change)                                                                                                                     | no       |
+| both to `.` (`MM` → `..`)                                                                                           | unstage, then discard                                                                                                                                                       | no       |
+| first letter of a conflict to a letter (`UU` → `M.`)                                                                | `git add` (mark resolved; fix the file first)                                                                                                                               | yes      |
+| delete the line                                                                                                     | back to HEAD (`git restore --source=HEAD --staged --worktree`); a file not in HEAD (newly added) is removed; an untracked file is deleted (to the trash if a trash accepts) | no       |
+| delete a directory line                                                                                             | every file inside back to HEAD; new and untracked files inside deleted permanently                                                                                          | no       |
 
 Staging turns the work tree letter into `.`, unstaging brings a work tree
 letter (`M.` → `.M`). Either may be written as is.

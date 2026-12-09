@@ -1,0 +1,10 @@
+# luafmt 0.25.1 breaks these files: it moves the comma before a
+# --[[@as T]] cast (so the cast attaches to the wrong expression) and
+# writes "{ ... }[]" in ---@field types as "{ ... } []". Format them by
+# hand until that is fixed upstream.
+lua/goda_filer/host/meta.lua
+lua/goda_filer/host/nvim.lua
+lua/goda_filer/host/vim.lua
+# Not stable: luafmt rewraps the "round 6" test one way, then back the
+# next run.
+test/run.lua

@@ -5,11 +5,11 @@ for Git history. The tree and the change list are read-only: rewriting
 their lines cannot be saved. The commit list rewrites history when lines
 are reordered or rewritten and saved (see "Rewriting history").
 
-| domain (example) | opens | spec |
-|---|---|---|
-| `gitlog` | the commits of HEAD (newest first) | `gitlog:/path/to/repo` |
-| `gittree` | the whole tree of a commit | `gittree:/path/to/repo:main` |
-| `gitdiff` | only the files a commit changed | `gitdiff:/path/to/repo:a1b2c3d` |
+| domain (example) | opens                              | spec                            |
+| ---------------- | ---------------------------------- | ------------------------------- |
+| `gitlog`         | the commits of HEAD (newest first) | `gitlog:/path/to/repo`          |
+| `gittree`        | the whole tree of a commit         | `gittree:/path/to/repo:main`    |
+| `gitdiff`        | only the files a commit changed    | `gitdiff:/path/to/repo:a1b2c3d` |
 
 ## Setup
 
@@ -104,15 +104,15 @@ The commit list (`gitlog`) is editable. Move, rewrite or delete lines and
 `:w`: HEAD's history is rewritten accordingly (what `git rebase -i` does).
 The confirmation window always comes first.
 
-| edit | meaning |
-|---|---|
-| swap commit lines (`dd` a closed commit, `p`) | reorder |
-| rewrite a line (the message's first line) | reword (only the first line replaced, the rest kept) |
-| rewrite the whole message with `set_label()` (example below) | reword (multi-line subject and body too) |
-| put a commit line right below another, open, commit | fixup (into that commit; the put commit's message is dropped) |
-| put a file (or directory) line below another commit at the same path | move that change into that commit |
-| delete a commit line | drop the commit |
-| delete a file (or directory) line | drop that change from the commit |
+| edit                                                                 | meaning                                                       |
+| -------------------------------------------------------------------- | ------------------------------------------------------------- |
+| swap commit lines (`dd` a closed commit, `p`)                        | reorder                                                       |
+| rewrite a line (the message's first line)                            | reword (only the first line replaced, the rest kept)          |
+| rewrite the whole message with `set_label()` (example below)         | reword (multi-line subject and body too)                      |
+| put a commit line right below another, open, commit                  | fixup (into that commit; the put commit's message is dropped) |
+| put a file (or directory) line below another commit at the same path | move that change into that commit                             |
+| delete a commit line                                                 | drop the commit                                               |
+| delete a file (or directory) line                                    | drop that change from the commit                              |
 
 File lines are put without changing their path. If the target commit has
 no such directory, move the directory line with it, or write a new
@@ -142,11 +142,11 @@ Rewriting pushed commits, unless `gitlog.PushedRefuse`, always shows
 confirmation window, whatever the settings. `Domains.Pushed` switches the
 diagnostics while editing (built-in language server).
 
-| `Domains.Pushed` | diagnostic while editing | save |
-|---|---|---|
-| `gitlog.PushedWarn` (default) | warning | warns in the confirmation window |
-| `gitlog.PushedAllow` | none | warns in the confirmation window |
-| `gitlog.PushedRefuse` | error | refused (no confirmation window) |
+| `Domains.Pushed`              | diagnostic while editing | save                             |
+| ----------------------------- | ------------------------ | -------------------------------- |
+| `gitlog.PushedWarn` (default) | warning                  | warns in the confirmation window |
+| `gitlog.PushedAllow`          | none                     | warns in the confirmation window |
+| `gitlog.PushedRefuse`         | error                    | refused (no confirmation window) |
 
 ```go
 gl := gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff", Pushed: gitlog.PushedRefuse}

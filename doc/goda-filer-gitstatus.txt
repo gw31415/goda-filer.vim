@@ -1,0 +1,97 @@
+*goda-filer-gitstatus.txt*	Edit Git work tree changes in goda-filer
+
+Author:  gw31415
+License: Apache-2.0
+
+==============================================================================
+CONTENTS                                       *goda-filer-gitstatus-contents*
+
+INTRODUCTION		|goda-filer-gitstatus|
+SETUP			|goda-filer-gitstatus-setup|
+USAGE			|goda-filer-gitstatus-usage|
+
+==============================================================================
+INTRODUCTION                                            *goda-filer-gitstatus*
+
+plugins/gitstatus, a built-in plugin of goda-filer (|goda-filer.txt|), is a
+backend that opens the list of changes of a Git work tree. Rewrite the
+letters of a line and save to stage, unstage or discard changes.
+
+==============================================================================
+SETUP                                             *goda-filer-gitstatus-setup*
+
+In main.go of the configuration module (|goda-filer-config|), add it to
+Backends under a domain name. >go
+	import "github.com/gw31415/goda-filer.vim/plugins/gitstatus"
+
+	Backends: map[string]backend.Opener{
+		"gitstatus": gitstatus.Opener(),
+	},
+<
+The default config/main.go does not include it. This help assumes it is
+added under the name "gitstatus".
+
+==============================================================================
+USAGE                                             *goda-filer-gitstatus-usage*
+
+"gitstatus:{dir}" opens the list of changes of the whole Git work tree that
+{dir} is in ({dir} can be anywhere in the work tree). >vim
+	:call goda_filer#open('gitstatus:~/src/proj')
+<
+It is a tree of the changed files only, one file per line. The text of a
+line is the two letters of `git status --short`, with "." for a blank (the
+first letter is the index, the second the work tree). The name is shown
+after the line and cannot be edited (|goda-filer-labeled|). Directory lines
+have no letters and show the number of files inside. Ignored files are not
+listed. The colors of the letters are in |goda-filer-git-highlights|. >
+	sub/        2
+	  MM c.txt
+	  .D d.txt
+	M. a.txt
+	?? new.txt
+<
+Rewrite the letters and save to do the following.
+
+	Edit					Git operation ~
+	First letter from "." to a letter	Stage (git add -A)
+	  (.M → M., ?? → A., .D → D.)
+	First letter from a letter to "."	Unstage (git restore
+	  (M. → .M, A. → .., A. → ??)		--staged)
+	Second letter of a partly staged	Stage the rest too
+	  file to "." (MM → M., AM → A.)
+	Second letter to "." when the first	Discard the work tree change *
+	  is "." (.M → ..)
+	Both to "." (MM → ..)			Unstage, then discard *
+	First letter of a conflict to a		Mark it resolved (git add)
+	  letter (UU → M.)
+	Delete the line				Restore it to HEAD * (what is
+						not in HEAD goes away, and an
+						untracked file is deleted, or
+						put in the trash with
+						|goda-filer-trash|, which the
+						default includes)
+	Delete a directory line			Restore everything in it to
+						HEAD *
+
+* cannot be undone, and always asks whatever |g:goda_filer_confirm| says.
+Any other rewrite, and adding, copying or moving lines, is stopped by a
+diagnostic before the save. Completion shows the letters you can write and
+what they mean (|goda-filer-lsp|).
+
+Opening a file opens the file of the work tree. A file deleted from the
+work tree is read from the index (or from HEAD when the index has deleted
+it too), and cannot be written back.
+
+An example that expands every directory when the list opens
+(|GodaFilerRead|): >lua
+	vim.api.nvim_create_autocmd('User', {
+	  pattern = 'GodaFilerRead',
+	  callback = function(a)
+	    if a.data.spec:match('^gitstatus:') then
+	      require('goda_filer').run('expand_all', a.data.buf)
+	    end
+	  end,
+	})
+<
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

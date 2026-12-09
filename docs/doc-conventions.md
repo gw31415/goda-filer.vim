@@ -3,13 +3,13 @@
 For AI agents editing the documentation. The repository has three kinds of
 documents, with different readers. Keep each in its lane.
 
-| file | reader | language | content |
-|---|---|---|---|
-| `README.md` / `README.ja.md` | new users | English / Japanese | pitch, demo GIF, features, requirements, install, quick start, minimal config, pointer to `:help` |
-| `doc/goda-filer.txt` / `doc/goda-filer.jax` | users | English / Japanese | every publicly exposed spec, in Vim help syntax |
-| `docs/*.md` | AI agents | English only | design principles, rationale, internals, details the help leaves out |
-| `plugins/<name>/README.md` / `README.ja.md` | new users | English / Japanese | one built-in plugin: what it does, a usage line, how to enable it, pointer to its help |
-| `doc/goda-filer-<name>.txt` / `.jax` | users | English / Japanese | everything public about one built-in plugin |
+| file                                        | reader    | language           | content                                                                                           |
+| ------------------------------------------- | --------- | ------------------ | ------------------------------------------------------------------------------------------------- |
+| `README.md` / `README.ja.md`                | new users | English / Japanese | pitch, demo GIF, features, requirements, install, quick start, minimal config, pointer to `:help` |
+| `doc/goda-filer.txt` / `doc/goda-filer.jax` | users     | English / Japanese | every publicly exposed spec, in Vim help syntax                                                   |
+| `docs/*.md`                                 | AI agents | English only       | design principles, rationale, internals, details the help leaves out                              |
+| `plugins/<name>/README.md` / `README.ja.md` | new users | English / Japanese | one built-in plugin: what it does, a usage line, how to enable it, pointer to its help            |
+| `doc/goda-filer-<name>.txt` / `.jax`        | users     | English / Japanese | everything public about one built-in plugin                                                       |
 
 ## Split between the main docs and the built-in plugins
 
@@ -36,15 +36,12 @@ the main help. The author asked for them in this repository:
 - Main help examples avoid plugin domains where a local one shows the same
   thing (g:goda_filer_bufname, GodaFilerRead).
 - `config/main.go` has only `local` and `trash`. Each other plugin help's
-  SETUP says the default does not include it (trash's says it does); the main help and README show a full
-  `main.go` only as an example of adding them. Change the docs when the
-  code changes, not before.
-- The English help `doc/goda-filer.txt` is still the translation of the
-  pre-split Japanese help (every plugin in one file, BACKENDS/MOUNT
-  sections); only its statements about the default were updated. The
-  English plugin help files and `plugins/<name>/README.md` are not written
-  yet (the Japanese READMEs link to them): they follow once the author has
-  checked the Japanese versions.
+  SETUP says the default does not include it (trash's says it does); the
+  main help and README show a full `main.go` only as an example of adding
+  them. Change the docs when the code changes, not before.
+- Every Japanese file has its English translation with the same structure
+  and tags: `doc/goda-filer.txt`, `doc/goda-filer-<name>.txt`,
+  `README.md` and `plugins/<name>/README.md`.
 - `local` has no plugin README; the main README covers it.
 
 The Japanese versions are written first and checked by the author; the
@@ -121,26 +118,45 @@ Official syntax (helphelp.txt):
 - Last line, after a blank line: `vim:tw=78:ts=8:noet:ft=help:norl:`.
 - tw 78, ts=8. Lines are at most 78 display columns (a CJK character is 2).
 
-Formatting:
+Formatting. The style files are checked in: `.editorconfig` (encoding,
+line ends, indent per file type, 78 columns for help), `.luafmt.toml` and
+`.luafmtignore` (luafmt), `.prettierrc.json` (Prettier). Run, from the
+repository root:
 
-- Help: `vimdoc-language-server --reflow never format doc/goda-filer.jax`
-  (0.2.2), and the same for doc/goda-filer.txt, the English translation of
-  the .jax (keep the two in step, with the same tags). It right-aligns heading tags with spaces, but counts a CJK
+```sh
+gofmt -l -w .
+luafmt --write --recursive .
+prettier --write '**/*.md'
+vimdoc-language-server --reflow never format doc/   # see the caveats below
+```
+
+- Help: vimdoc-language-server 0.2.2 has no config file; always pass
+  `--reflow never` (it joins Japanese lines with spaces). This covers every
+  `doc/goda-filer*.txt` and `.jax` (the main help and one per built-in plugin;
+  the .txt is the English translation of the .jax, kept in step with the
+  same tags). It right-aligns heading tags with spaces, but counts a CJK
   character as one column, so after it align the headings with Japanese text
-  to column 78 by display width. Do not let it reflow the .jax: it joins
-  Japanese lines with spaces. Check links with
-  `vimdoc-language-server check` (copy the .jax as a .txt into a temporary
-  directory; it only reads .txt). Unresolved Neovim tags (vim.lsp.start()
-  and the like) and |g:goda#workspace| (goda.vim's help) are expected.
-  It also takes a table row that starts with a tag (`\t*hl-...*\tLink\tUse`)
-  for a heading tag and drops the rest of the row: it deleted the HIGHLIGHTS
-  tables in fe6b73f. After formatting, compare the text with the version
-  before, ignoring whitespace (`tr -s ' \t' ' '` on both, then `diff`), and
-  put back any such rows.
-- Lua: luafmt (emmylua_formatter) with `.luafmt.toml` (from gw31415/dotfiles).
-  Check `git diff` for `--[[@as ...]]` casts: 0.25.1 can drop them or move
-  them after a comma. test/run.lua does not settle (round 6 flips).
+  to column 78 by display width. It also takes a table row that starts with
+  a tag (a Tab, `*hl-...*`, a Tab, the link, a Tab, the use) for a heading
+  tag and drops the rest of the row: it deleted the HIGHLIGHTS tables in
+  fe6b73f. Those two are the only changes it makes to the current files, so
+  after formatting, compare the text with the version before, ignoring
+  whitespace (squeeze blanks with `tr -s` on both, then `diff`), and put
+  back any such rows and headings. Check links with
+  `vimdoc-language-server check` (copy the .jax files as .txt into a
+  temporary directory; it only reads .txt). Unresolved Neovim tags
+  (vim.lsp.start() and the like) and |g:goda#workspace| (goda.vim's help)
+  are expected.
+- Lua: luafmt (emmylua_formatter) 0.25.1 with `.luafmt.toml` (from
+  gw31415/dotfiles). `.luafmtignore` lists the files it breaks: it moves
+  the comma before a `--[[@as T]]` cast and writes `{ ... }[]` in
+  `---@field` types as `{ ... } []` (host/meta.lua, nvim.lua, vim.lua), and
+  test/run.lua does not settle (round 6 flips). Format those by hand.
 - Go: gofmt.
+- Markdown: Prettier 3 with `.prettierrc.json` (`proseWrap: preserve`, so
+  line breaks stay as written; code blocks are not touched). It aligns
+  tables by display width. Keep an inline code span on one line: Prettier
+  takes the indent off the second line of a span that wraps.
 - README: README.md (English) and README.ja.md (Japanese), the same content;
   the demo is assets/demo.gif.
 

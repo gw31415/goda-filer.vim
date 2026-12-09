@@ -71,14 +71,14 @@ same root is mounted next.
 
 What the filer refuses is refused inside the mount too.
 
-| what | in a mount |
-|---|---|
-| read-only backend (`Info.ReadOnly`: `gittree:`, `gitdiff:`, archives) | mounted read-only; write, create, delete, rename fail at once |
-| labeled backends (`Info.Labeled`: `gitstatus:`, `gitlog:`) and `backend.Editor` | the filer saves those only through the Editor's Check, so they are mounted read-only |
-| read-only file (`Entry.ReadOnly`) | shown with mode 0444; writing fails at once (Linux at open for writing, macOS at the write). Delete and rename work if the parent is writable, as in the filer |
-| read-only directory (`Entry.ReadOnly`) | shown with mode 0555; create, delete, rename, move out fail at once. Writing files inside depends on each file |
-| what still could not be saved | written to `failed` in the state directory; shown red in the mount list |
-| delete | to the same trash as the filer (given to `mount.Run`); none accepting: permanent |
+| what                                                                            | in a mount                                                                                                                                                     |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| read-only backend (`Info.ReadOnly`: `gittree:`, `gitdiff:`, archives)           | mounted read-only; write, create, delete, rename fail at once                                                                                                  |
+| labeled backends (`Info.Labeled`: `gitstatus:`, `gitlog:`) and `backend.Editor` | the filer saves those only through the Editor's Check, so they are mounted read-only                                                                           |
+| read-only file (`Entry.ReadOnly`)                                               | shown with mode 0444; writing fails at once (Linux at open for writing, macOS at the write). Delete and rename work if the parent is writable, as in the filer |
+| read-only directory (`Entry.ReadOnly`)                                          | shown with mode 0555; create, delete, rename, move out fail at once. Writing files inside depends on each file                                                 |
+| what still could not be saved                                                   | written to `failed` in the state directory; shown red in the mount list                                                                                        |
+| delete                                                                          | to the same trash as the filer (given to `mount.Run`); none accepting: permanent                                                                               |
 
 Unlike the filer:
 

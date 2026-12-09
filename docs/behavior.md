@@ -36,7 +36,9 @@ editing and saving model follows [oil.nvim](https://github.com/stevearc/oil.nvim
     line);
   - in Vim, `ZZ`: the Vim adapter has no `on_typed`, so `ZZ` is not
     detected (see `vim.md`).
+
   Any other error from the quit is reported as `saved; <error>`.
+
 - Line colors say what the save will do: created (`GodaFilerNew`), copied
   (`GodaFilerCopy`), moved or renamed (`GodaFilerMoved`). They are computed
   from the edits of the other buffers too.
@@ -221,9 +223,9 @@ opts)`) or `:edit goda-filer://{spec}`.
 
 A spec is `{domain}:{path}`; the domain cannot be left out.
 
-| spec | opens |
-|---|---|
-| `local:/home/me`, `local:~/src` | a local directory (absolute or from `~`) |
+| spec                                                       | opens                                                    |
+| ---------------------------------------------------------- | -------------------------------------------------------- |
+| `local:/home/me`, `local:~/src`                            | a local directory (absolute or from `~`)                 |
 | `rclone:gdrive:docs`, `rclone::sftp,host=example.com:/srv` | an rclone remote (after `rclone:`, rclone's path syntax) |
 
 Domain names are given by the configuration's `main.go` when it lists the
@@ -253,16 +255,16 @@ nmap <buffer> <C-l> <Plug>(goda-filer-refresh)
 `g.` toggles hidden files and `<C-g>` is the prefix of Git operations in
 the author's own config: consistency of meaning over memorability.
 
-| `<Plug>` | action |
-|---|---|
-| `(goda-filer-open)` | enter a directory (same buffer if no edits) or open a file |
-| `(goda-filer-toggle-or-open)` | open/close a directory in place, or open a file |
-| `(goda-filer-parent)` | go to the parent directory |
-| `(goda-filer-toggle)` / `(goda-filer-expand)` / `(goda-filer-collapse)` / `(goda-filer-collapse-all)` | toggle / open / close / close all |
-| `(goda-filer-expand-recursive)` / `(goda-filer-collapse-recursive)` / `(goda-filer-expand-all)` | open all below / close all below / open all |
-| `(goda-filer-system-open)` | open with the OS default application |
-| `(goda-filer-refresh)` | read again |
-| `(goda-filer-toggle-hidden)` | toggle hidden entries (the backend decides what is hidden; local and rclone: names starting with `.`) |
+| `<Plug>`                                                                                              | action                                                                                                |
+| ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `(goda-filer-open)`                                                                                   | enter a directory (same buffer if no edits) or open a file                                            |
+| `(goda-filer-toggle-or-open)`                                                                         | open/close a directory in place, or open a file                                                       |
+| `(goda-filer-parent)`                                                                                 | go to the parent directory                                                                            |
+| `(goda-filer-toggle)` / `(goda-filer-expand)` / `(goda-filer-collapse)` / `(goda-filer-collapse-all)` | toggle / open / close / close all                                                                     |
+| `(goda-filer-expand-recursive)` / `(goda-filer-collapse-recursive)` / `(goda-filer-expand-all)`       | open all below / close all below / open all                                                           |
+| `(goda-filer-system-open)`                                                                            | open with the OS default application                                                                  |
+| `(goda-filer-refresh)`                                                                                | read again                                                                                            |
+| `(goda-filer-toggle-hidden)`                                                                          | toggle hidden entries (the backend decides what is hidden; local and rclone: names starting with `.`) |
 
 From Lua: `require('goda_filer').run('expand_all', buf)`: the `<Plug>`
 name with `-` turned into `_`.
@@ -459,9 +461,9 @@ combination lives in this plugin's `config/` as a Go module.
   written in Go (on goda.vim)."
 - Requirements stated: Neovim 0.11+ or Vim 9.2+ with `+lua`, Go 1.26+,
   goda.vim; Linux and macOS (Windows not tested).
-- Install with lazy.nvim: `{ 'gw31415/goda-filer.vim', dependencies = {
-  'Shougo/goda.vim' }, build = ':call goda_filer#build()' }`; with other
-  managers run `:call goda_filer#build()` once after install and update.
+- Install with lazy.nvim:
+  `{ 'gw31415/goda-filer.vim', dependencies = { 'Shougo/goda.vim' }, build = ':call goda_filer#build()' }`;
+  with other managers run `:call goda_filer#build()` once after install and update.
 - The demo GIF lives outside the repository (the project's shared folder,
   `goda-filer/goda-filer-demo.gif`); the README should link one that is
   committed or hosted.

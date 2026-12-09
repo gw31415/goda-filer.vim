@@ -1,0 +1,74 @@
+*goda-filer-rclonefs.txt*	Open rclone remotes in goda-filer
+
+Author:  gw31415
+License: Apache-2.0
+
+==============================================================================
+CONTENTS                                        *goda-filer-rclonefs-contents*
+
+INTRODUCTION		|goda-filer-rclonefs|
+SETUP			|goda-filer-rclonefs-setup|
+USAGE			|goda-filer-rclonefs-usage|
+
+==============================================================================
+INTRODUCTION                                             *goda-filer-rclonefs*
+
+plugins/rclonefs, a built-in plugin of goda-filer (|goda-filer.txt|), is a
+backend that opens rclone remotes (Google Drive, S3, SFTP and more) in the
+filer. You edit them the same way as local files, and one save can move or
+copy files between local and remote directories.
+
+Remotes are read from the same config file as the rclone command
+($RCLONE_CONFIG or the default place), so the remotes you made with
+`rclone config` work as they are. Operations go through rclone's operations
+package. A remote that cannot move or copy on the server falls back to
+another way, as the rclone command does.
+
+==============================================================================
+SETUP                                              *goda-filer-rclonefs-setup*
+
+In main.go of the configuration module (|goda-filer-config|), add it to
+Backends under a domain name, and import the types of rclone backends you
+use. Remotes of a type that is not imported cannot be opened. >go
+	import (
+		"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
+
+		_ "github.com/rclone/rclone/backend/drive"
+		_ "github.com/rclone/rclone/backend/sftp"
+	)
+
+	Backends: map[string]backend.Opener{
+		"rclone": rclonefs.Opener(),
+	},
+<
+The default config/main.go does not include it. This help assumes it is
+added under the name "rclone". The types that can be imported are the
+packages under github.com/rclone/rclone/backend/ (drive, s3, sftp, webdav
+and more). To include every one, import github.com/rclone/rclone/backend/all
+(the binary gets larger).
+
+==============================================================================
+USAGE                                              *goda-filer-rclonefs-usage*
+
+A spec is "{domain}:" followed by an rclone path ("remote:path",
+":backend,opt=val:path"). >
+	rclone:gdrive:docs			docs on the remote "gdrive"
+	rclone:gdrive:				The root of the remote
+	rclone::sftp,host=example.com:/srv	Not in the config file
+<
+The key of the spec (|goda-filer-spec|) is the name of the remote
+("gdrive:"). A path written from "/" opens from "/" on the remote (for sftp,
+"remote:/srv" is "/srv" and "remote:srv" is srv under the home directory).
+
+Hidden files (|<Plug>(goda-filer-toggle-hidden)|) are names starting with
+".".
+
+Files have no local path. Opened from the filer, a file becomes a buffer
+named "goda-filer://{spec}" and is written back with |:write|
+(|goda_filer#open_file()|). To open one in an application of the OS, mount
+it (|goda-filer-mount|). The trash plugin (|goda-filer-trash|) works only on
+entries with a local path, so deleted entries are deleted from the remote
+(if the remote has a trash of its own, what happens depends on the rclone
+backend).
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

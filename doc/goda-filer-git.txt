@@ -1,0 +1,81 @@
+*goda-filer-git.txt*	Show the Git status of local files in goda-filer
+
+Author:  gw31415
+License: Apache-2.0
+
+==============================================================================
+CONTENTS                                             *goda-filer-git-contents*
+
+INTRODUCTION		|goda-filer-git|
+SETUP			|goda-filer-git-setup|
+MARKS			|goda-filer-git-marks|
+HIGHLIGHTS		|goda-filer-git-highlights|
+
+==============================================================================
+INTRODUCTION                                                  *goda-filer-git*
+
+plugins/git, a built-in plugin of goda-filer (|goda-filer.txt|), shows a Git
+status mark (M, A, ? and so on) after the name of each entry when you open a
+local directory in a Git work tree.
+
+The marks come from running `git status`. A listing waits for it only
+briefly. If it is late, the marks shown last for that directory are shown,
+and the new marks follow. Without git, or outside a work tree, there are no
+marks.
+
+To edit the changes of a work tree, use gitstatus (|goda-filer-gitstatus|).
+
+==============================================================================
+SETUP                                                   *goda-filer-git-setup*
+
+In main.go of the configuration module (|goda-filer-config|), add it to
+Markers. >go
+	import "github.com/gw31415/goda-filer.vim/plugins/git"
+
+	opts := godafiler.Options{
+		Markers: []plugins.Marker{git.New()},
+	}
+<
+The default config/main.go does not include it.
+
+==============================================================================
+MARKS                                                   *goda-filer-git-marks*
+
+The rows are checked from the top, and the first that matches gives the
+mark. XY are the two letters of `git status --short` (X the index, Y the
+work tree).
+
+	Mark	State					Highlight ~
+	?	Untracked (??)				GodaFilerGitUntracked
+	!	Conflict (with U, AA, DD)		GodaFilerGitConflict
+	D	X or Y is D				GodaFilerGitDeleted
+	X	Staged only (Y blank; the mark is X)	GodaFilerGitStaged
+	A	X is A					GodaFilerGitAdded
+	M	Anything else				GodaFilerGitModified
+
+A directory shows the mark of the first changed entry found in it. Ignored
+files get no mark.
+
+==============================================================================
+HIGHLIGHTS                                         *goda-filer-git-highlights*
+
+The highlight groups that the built-in Git plugins (plugins/git, gitstatus,
+gitlog) use. The Lua plugin lua/goda_filer/plugins/git.lua
+(|goda-filer-plugins|) defines them as default links, so they are defined
+even when these plugins are not in the Go side. Color schemes and your own
+settings take precedence.
+
+	Group				Link		Used for ~
+	*hl-GodaFilerGitModified*	DiagnosticWarn	Modified
+	*hl-GodaFilerGitAdded*		DiagnosticOk	Added
+	*hl-GodaFilerGitStaged*		DiagnosticOk	Staged
+	*hl-GodaFilerGitDeleted*	DiagnosticError	Deleted
+	*hl-GodaFilerGitConflict*	DiagnosticError	Conflict
+	*hl-GodaFilerGitUntracked*	DiagnosticHint	Untracked
+	*hl-GodaFilerGitIgnored*	Comment		Ignored
+	*hl-GodaFilerGitRefs*		Special		Branches and tags
+	*hl-GodaFilerGitDate*		Number		Commit dates
+	*hl-GodaFilerGitHash*		Identifier	Commit hashes
+	*hl-GodaFilerGitScope*		Type		Prefix (feat(ui):)
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

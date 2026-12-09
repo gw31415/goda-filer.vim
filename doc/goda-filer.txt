@@ -23,13 +23,10 @@ INTERFACE			|goda-filer-interface|
   AUTOCMDS			  |goda-filer-events|
   HIGHLIGHTS			  |goda-filer-highlights|
 LANGUAGE SERVER			|goda-filer-lsp|
-BACKENDS			|goda-filer-backends|
-  gitstatus			  |goda-filer-gitstatus|
-  gitlog, gittree, gitdiff	  |goda-filer-gitlog|
-  mounts			  |goda-filer-mounts|
+BUILT-IN PLUGINS		|goda-filer-backends|
+  local				  |goda-filer-local|
 CONFIGURATION MODULE		|goda-filer-config|
 LUA PLUGINS			|goda-filer-plugins|
-MOUNT				|goda-filer-mount|
 VIM				|goda-filer-vim|
 
 ==============================================================================
@@ -47,9 +44,11 @@ lines and |:write|, and the files change to match.
 
 Directories are read through backends on the Go side. Local files, rclone
 remotes (Google Drive, S3, SFTP and more), Git changes and history, and
-backends you write yourself (|goda-filer-config|) all work the same way.
-One save may span several backends: cut a line from a local directory, put
-it in a remote one, and the file moves there.
+backends you write yourself all work the same way. The default has only the
+local files and the trash; the others are built-in plugins that you add to
+the configuration module (|goda-filer-backends|). One save may span several
+backends: cut a line from a local directory, put it in a remote one, and the
+file moves there.
 
 There are no user commands, no global mappings and no `setup()`. The filer
 buffer maps only keys that already mean something in Vim (netrw's <CR> and
@@ -130,22 +129,24 @@ Specs                                                        *goda-filer-spec*
 
 A place is written as a spec: "{domain}:{key}{path}". The domain is the name
 of a backend, registered by the configuration module (|goda-filer-config|).
-The default configuration has only "local:" (and the trash); the others
-below open once
-their built-in plugins are added to it (|goda-filer-backends|):
+The default configuration has only local.
 
-	local:/home/me  local:~/src		A local directory
-	rclone:gdrive:docs			An rclone remote
-	rclone::sftp,host=example.com:/srv	(after "rclone:", an rclone
-						path)
-	gitstatus:~/src/proj			The changes of a work tree
-						(|goda-filer-gitstatus|)
-	gitlog:~/src/proj			The commits of HEAD
-						(|goda-filer-gitlog|)
-	gittree:~/src/proj:main			The tree of a commit
-	gitdiff:~/src/proj:main			The files a commit changed
-	mounts:					The list of mounts
-						(|goda-filer-mounts|)
+	local:/home/me  local:~/src	A local directory
+					(|goda-filer-local|)
+
+Add the built-in plugins under the names in their helps, and these open
+too.
+
+	rclone:gdrive:docs		An rclone remote
+					(|goda-filer-rclonefs|)
+	gitstatus:~/src/proj		The changes of a work tree
+					(|goda-filer-gitstatus|)
+	gitlog:~/src/proj		The commits of HEAD
+	gittree:~/src/proj:main		The tree of a commit
+	gitdiff:~/src/proj:main		The files a commit changed
+					(|goda-filer-gitlog|)
+	mounts:				The list of mounts
+					(|goda-filer-mounts|)
 
 The key is the part of the spec that the backend holds as its root (the
 rclone remote "gdrive:", a Git repository); the path is the place under it
@@ -172,7 +173,8 @@ entry, type it again and it is a new one.
 	Rename		Rewrite the name and |:write|
 	Create		Add a line. A name ending in "/" is a directory.
 			"a/b/c.txt" creates the directories on the way
-	Delete		Delete the line (to the trash when there is one)
+	Delete		Delete the line (to the trash with the trash plugin
+			|goda-filer-trash|, which the default includes)
 	Move		|dd|, then |p| elsewhere or in another buffer
 	Copy		|yy|, then |p|
 
@@ -425,7 +427,7 @@ cancel()
 	Whether a save is running. Stop that save before its next step (what
 	is done stays done). cancel() returns false when there is no save.
 
-The mount functions are in |goda-filer-mount|.
+The mount functions are in |goda-filer-mount-api|.
 
 ------------------------------------------------------------------------------
 KEY MAPPINGS                                                 *goda-filer-maps*
@@ -542,11 +544,11 @@ g:goda_filer_show_hidden
                                                         *g:goda_filer_confirm*
 g:goda_filer_confirm
 	Ask before saving. When false, do not ask, except for changes that
-	cannot be undone (discarding changes in gitstatus:) and warnings from
-	a backend (rewriting pushed commits), which always ask. A Lua
-	function gets the plan and returns whether to ask. A function that
-	returns 0 (a Vim script |Funcref| that returns false, for one) does
-	not ask either. >lua
+	cannot be undone (such as discarding changes in gitstatus:) and
+	warnings from a backend (such as rewriting pushed commits in
+	gitlog:), which always ask. A Lua function gets the plan and returns
+	whether to ask. A function that returns 0 (a Vim script |Funcref|
+	that returns false, for one) does not ask either. >lua
 	-- Do not ask for a few creates and one move
 	vim.g.goda_filer_confirm = function(plan)
 	  local c = plan.counts
@@ -582,21 +584,21 @@ g:goda_filer_bufname
 	|BufReadCmd| by passing "buf" to |goda_filer.open()| (and, for
 	sessions, after |SessionLoadPost| too: a session only names the
 	buffer and does not read it). >lua
-	-- Open gitstatus:{dir} as gitstatus://{dir with ~}, and read it
-	-- from that name
+	-- Open a directory local:{dir} as filer://{dir with ~}, and read
+	-- it from that name
 	vim.g.goda_filer_bufname = function(t)
-	  local dir = t.spec:match('^gitstatus:(.*)$')
+	  local dir = t.spec:match('^local:(.*)$')
 	  if dir and t.dir and t.n == 1 then
-	    return 'gitstatus://' .. vim.fn.fnamemodify(dir, ':~')
+	    return 'filer://' .. vim.fn.fnamemodify(dir, ':~')
 	  end
 	end
 	local function read(buf)
 	  local name = vim.api.nvim_buf_get_name(buf)
-	  local dir = vim.fn.expand(name:sub(#'gitstatus://' + 1))
-	  require('goda_filer').open('gitstatus:' .. dir, { buf = buf })
+	  local dir = vim.fn.expand(name:sub(#'filer://' + 1))
+	  require('goda_filer').open('local:' .. dir, { buf = buf })
 	end
 	vim.api.nvim_create_autocmd('BufReadCmd', {
-	  pattern = 'gitstatus://*',
+	  pattern = 'filer://*',
 	  callback = function(a) read(a.buf) end,
 	})
 	vim.api.nvim_create_autocmd('SessionLoadPost', {
@@ -604,7 +606,7 @@ g:goda_filer_bufname
 	    for _, w in ipairs(vim.api.nvim_list_wins()) do
 	      local b = vim.api.nvim_win_get_buf(w)
 	      local name = vim.api.nvim_buf_get_name(b)
-	      if name:match('^gitstatus://')
+	      if name:match('^filer://')
 	          and vim.bo[b].filetype ~= 'goda_filer' then
 	        vim.api.nvim_win_call(w, function() read(b) end)
 	      end
@@ -640,7 +642,7 @@ User GodaFilerRead
 	vim.api.nvim_create_autocmd('User', {
 	  pattern = 'GodaFilerRead',
 	  callback = function(a)
-	    if a.data.spec:match('^gitstatus:') then
+	    if a.data.spec:match('/notes$') then
 	      require('goda_filer').run('expand_all', a.data.buf)
 	    end
 	  end,
@@ -655,13 +657,8 @@ User GodaFilerSaved
 	(for you to check). Buffers are read again after a save, so the lines
 	of steps that were not done disappear.
 
-                                                              *GodaFilerMount*
-                                                            *GodaFilerUnmount*
-User GodaFilerMount
-User GodaFilerUnmount
-	A mount is ready (also when one is reused; data is {root, dir}), or a
-	mount this Neovim used was unmounted (data is {root}).
-	|goda-filer-mount|
+The mount events (|GodaFilerMount|, |GodaFilerUnmount|) are in
+|goda-filer-mount-events|.
 
 The filetype of a filer buffer is "goda_filer". Put what you do for each
 buffer in a |FileType| autocmd or an ftplugin.
@@ -689,19 +686,8 @@ Steps in the confirm window: GodaFilerOpCreate, GodaFilerOpMove,
 GodaFilerOpCopy, GodaFilerOpTrash, GodaFilerOpDelete, GodaFilerOpWarning,
 GodaFilerOpFailed, GodaFilerOpNotRun.
 
-The built-in Git plugin (lua/goda_filer/plugins/git.lua):
-
-	*hl-GodaFilerGitModified*	DiagnosticWarn	Modified
-	*hl-GodaFilerGitAdded*		DiagnosticOk	Added
-	*hl-GodaFilerGitStaged*		DiagnosticOk	Staged
-	*hl-GodaFilerGitDeleted*	DiagnosticError	Deleted
-	*hl-GodaFilerGitConflict*	DiagnosticError	Conflict
-	*hl-GodaFilerGitUntracked*	DiagnosticHint	Untracked
-	*hl-GodaFilerGitIgnored*	Comment		Ignored
-	*hl-GodaFilerGitRefs*		Special		Branches and tags
-	*hl-GodaFilerGitDate*		Number		Commit dates
-	*hl-GodaFilerGitHash*		Identifier	Commit hashes
-	*hl-GodaFilerGitScope*		Type		Scope (feat(ui):)
+The groups of the built-in Git plugins (GodaFilerGit...) are in
+|goda-filer-git-highlights|.
 
 ==============================================================================
 LANGUAGE SERVER                                               *goda-filer-lsp*
@@ -729,139 +715,39 @@ Without the connection (|g:goda_filer_lsp| false, or Vim), only the
 problems are shown.
 
 ==============================================================================
-BACKENDS                                                 *goda-filer-backends*
+BUILT-IN PLUGINS                                         *goda-filer-backends*
 
-The built-in backends, under the names used here. The default
-configuration module (config/main.go) has only local: and plugins/trash; the
-others are added to it, which can also change the domain names
-(|goda-filer-config|).
+The built-in plugins are the Go packages under plugins/ of this plugin. The
+configuration module decides which ones go in and their domain names
+(|goda-filer-config|). The default config/main.go has only local and trash.
+Add the others to the configuration module as the SETUP of each help says.
 
-local:		Local files. An absolute path, or one starting with "~".
-		With plugins/trash (in the default), deleted files go to the
-		trash (~/.Trash on macOS, the freedesktop.org trash
-		elsewhere). With plugins/git, in a Git work tree the state
-		(M, A, ?, ! and so on) is shown after the name
-rclone:		rclone remotes (plugins/rclonefs). After "rclone:" comes an
-		rclone path ("remote:path", ":backend,opt=val:path"). The
-		types available are the rclone backends main.go imports
+	local		Local files (|goda-filer-local|)
+	rclonefs	rclone remotes (|goda-filer-rclonefs|)
+	trash		Put deleted files in the trash (|goda-filer-trash|)
+	git		Git marks on local files (|goda-filer-git|)
+	gitstatus	Work tree changes (|goda-filer-gitstatus|)
+	gitlog		History, trees and changes (|goda-filer-gitlog|)
+	mount		Mounts and their list (|goda-filer-mount|)
 
 ------------------------------------------------------------------------------
-gitstatus                                               *goda-filer-gitstatus*
+local                                                       *goda-filer-local*
 
-"gitstatus:{dir}" opens the list of changes of the whole Git work tree that
-{dir} is in. It is a tree of the changed files only, one file per line. The
-text of a line is the two letters of `git status --short`, with "." for a
-blank (the first letter is the index, the second the work tree). The name
-is shown after the line and cannot be edited (|goda-filer-labeled|).
-Directory lines have no letters and show the number of files inside.
-Ignored files are not listed. >
-	sub/        2
-	  MM c.txt
-	  .D d.txt
-	M. a.txt
-	?? new.txt
+The backend of local files. After "local:" comes an absolute path or a path
+starting with "~". Hidden files (|<Plug>(goda-filer-toggle-hidden)|) are
+names starting with ".". Files have a local path, so opening one from the
+filer opens a normal buffer with that path. The trash plugin
+(|goda-filer-trash|) puts deleted files in the trash, and the git plugin
+(|goda-filer-git|) shows the Git marks. >go
+	"local": local.Opener(),
 <
-Rewrite the letters and save to do the following.
-
-	Edit					Git operation ~
-	First letter from "." to a letter	Stage (git add -A)
-	  (.M → M., ?? → A., .D → D.)
-	First letter from a letter to "."	Unstage (git restore
-	  (M. → .M, A. → .., A. → ??)		--staged)
-	Second letter of a partly staged	Stage the rest too
-	  file to "." (MM → M., AM → A.)
-	Second letter to "." when the first	Discard the work tree change *
-	  is "." (.M → ..)
-	Both to "." (MM → ..)			Unstage, then discard *
-	First letter of a conflict to a		Mark it resolved (git add)
-	  letter (UU → M.)
-	Delete the line				Restore it to HEAD * (what is
-						not in HEAD goes away, and an
-						untracked file is deleted)
-	Delete a directory line			Restore everything in it to
-						HEAD *
-
-* cannot be undone, and always asks whatever |g:goda_filer_confirm| says.
-Any other rewrite, and adding, copying or moving lines, is stopped by a
-diagnostic before the save. Completion shows the letters you can write and
-what they mean (|goda-filer-lsp|).
-
-Opening a file opens the file of the work tree. A file deleted from the
-work tree is read from the index (or from HEAD when the index has deleted
-it too), and cannot be written back.
-
-------------------------------------------------------------------------------
-gitlog, gittree, gitdiff                                   *goda-filer-gitlog*
-
-	gitlog:{dir}		The commits of HEAD (the newest 1000)
-	gittree:{dir}:{rev}	The whole tree of a commit
-	gitdiff:{dir}:{rev}	Only the files a commit changed
-
-{rev} is anything that names a commit (main, v1.0, HEAD~2). It is fixed to
-the commit at the time of opening, and the buffer is named by the short
-hash. The path of the repository cannot contain ":".
-
-In the list, one line is one commit and its text is the subject. The date
-is shown before it, the short hash and the branches and tags after it. A
-commit is a directory; opening it shows the files that commit changed.
-Entering the line of a commit (|<Plug>(goda-filer-open)|) opens its tree
-(gittree:). Going above the root of gittree: or gitdiff:
-(|<Plug>(goda-filer-parent)|) goes back to that commit in the list. Changed
-files show the letter of `git diff --name-status` (against the first
-parent). Opening a file reads its contents in that commit (it cannot be
-written back). The hover shows git show of the commit.
-
-gittree: and gitdiff: are read-only. Editing and saving the list (gitlog:)
-rewrites history (what git rebase -i does). The confirm window always
-opens.
-
-	Edit					Meaning ~
-	Reorder commit lines			Reorder
-	Rewrite a line (the subject)		reword (the first line only)
-	Write the whole with			reword (the body too)
-	  |goda_filer.set_label()|
-	Put a commit line right under		fixup
-	  another, opened commit
-	Put a file line under another		Move that change into that
-	  commit, at the same path		commit
-	Delete a commit line			Drop that commit
-	Delete a file line			Drop that change
-
-These are stopped before the save: an empty subject, new commit or file
-lines, a put that changes the path, a commit left with no changes, a merge
-in the range being rewritten, a rebase or the like in progress, and changes
-that do not apply (checked beforehand by building them with git merge-tree,
-Git 2.40 or later). Rewriting pushed commits gives a warning in the confirm
-window.
-
-The save moves the branch of HEAD to the new commits and puts the old HEAD
-in ORIG_HEAD. To go back, run `git reset --keep ORIG_HEAD`. Rewrites that
-leave the tree as it was (reorder, reword, fixup, moving a change) do not
-touch the work tree or the index. The author and author date are kept;
-signatures are dropped.
-
-The length of the list and how pushed commits are treated can be changed
-with Max and Pushed of gitlog.Domains in the configuration module (see the
-Go documentation).
-
-------------------------------------------------------------------------------
-mounts                                                     *goda-filer-mounts*
-
-"mounts:" opens the list of mounts (|goda-filer-mount|), those of every
-Neovim included. The text of a line is the spec of the mounted root; after
-it come when it will be unmounted ("nvim <pid>", "10m0s", "unmount") and
-"in use" when it is used. Entering a line opens the spec that was mounted.
-Deleting a line and saving unmounts it (even with open files). Lines cannot
-be added, rewritten or moved. The list does not read itself again; read it
-with |<Plug>(goda-filer-refresh)| or |:edit|.
-
 ==============================================================================
 CONFIGURATION MODULE                                       *goda-filer-config*
 
-The domain names, the rclone backends included, the trash, the Git marks
-and the mounts are set by a Go module that is built into the binary of the
-Go side. This plugin's config/main.go is the default; it has only the local
-files (the domain "local") and the trash.
+The domain names and the plugins that go in (|goda-filer-backends|) are set
+by a Go module that is built into the binary of the Go side. This plugin's
+config/main.go is the default; it has only local (|goda-filer-local|) and
+trash (|goda-filer-trash|).
 
 To change it, copy config/ to stdpath('config')/goda-filer (or
 |g:goda_filer#config_dir|), remove the "replace" line from go.mod, and run
@@ -870,11 +756,10 @@ this there. >sh
 <
 Then edit main.go and run |goda_filer#build()|. The build runs
 `go mod tidy` first, so the modules of new imports are fetched. For example,
-`"gd": rclonefs.Opener()` makes the spec "gd:gdrive:docs", and removing
-Trashes makes deletes skip the trash. When |g:goda#workspace| is set (a
-plugin manager that supports goda.vim sets it), the Go code of the
-installed plugin is used, whatever version go.mod names. An example with
-every built-in plugin (imports left out): >go
+`"gd": rclonefs.Opener()` makes the spec "gd:gdrive:docs". When
+|g:goda#workspace| is set (a plugin manager that supports goda.vim sets it),
+the Go code of the installed plugin is used, whatever version go.mod names.
+An example with every built-in plugin (imports left out): >go
 	func main() {
 		opts := godafiler.Options{
 			Backends: map[string]backend.Opener{
@@ -895,18 +780,10 @@ every built-in plugin (imports left out): >go
 A domain name starts with a lowercase letter and has only lowercase
 letters, digits, "-" and "_".
 
-The packages that main.go uses (see the Go documentation of each):
+How to add each built-in plugin is in its help (|goda-filer-backends|). The
+API for writing your own backend is the backend package (see its Go
+documentation).
 
-	plugins/local		Local files
-	plugins/rclonefs	rclone remotes
-	plugins/trash		The system's trash
-	plugins/git		Git state marks on local files
-	plugins/gitstatus	Work tree changes (|goda-filer-gitstatus|)
-	plugins/gitlog		History, trees, changes (|goda-filer-gitlog|)
-	plugins/mount		Mounts (|goda-filer-mount|) and their list
-	backend			The API for writing your own backend
-
-==============================================================================
 LUA PLUGINS                                               *goda-filer-plugins*
 
 A Lua plugin is a file lua/goda_filer/plugins/{name}.lua in 'runtimepath'
@@ -934,59 +811,6 @@ gitlog:). An example with mini.icons: >lua
 	}
 <
 ==============================================================================
-MOUNT                                                       *goda-filer-mount*
-
-Entries with no local path (remote files, files in archives, files of a
-commit) can be opened with the system's applications once mounted. When the
-main of the configuration module calls mount.Run (the default config/main.go
-does not), its binary serves the mounts. Linux uses FUSE (it needs fusermount3
-or fusermount, and /dev/fuse); macOS uses an NFS server on localhost.
-Neither needs root. The caller always says what to mount as the root and
-when to unmount it. >lua
-	local mount = require('goda_filer.mount')
-<
-                                                     *goda_filer.mount.open()*
-                                                     *goda_filer.mount.path()*
-mount.open({target}, {opts})
-mount.path({target}, {opts}, {cb})
-	Mount, and open the path of {target} with |vim.ui.open()|. path()
-	does not open it, and calls cb(path) or cb(nil, err).
-	{target}: an entry (|goda_filer.entry()|) or a spec. An entry with a
-	local path is not mounted; its own path is used.
-	{opts}.root: the spec to mount: {target} or a spec above it. A file
-	as the root gives a directory with only that file in it.
-	{opts}.keep: when to unmount. "nvim" (when this Neovim exits), a time
-	("10m", "30s", "2h"; a number is seconds; unmount after the files
-	inside have been unused that long), or "unmount" (until unmount()).
-	Mounting the same root several times keeps it as long as the longest.
-
-                                                     *goda_filer.mount.list()*
-mount.list()
-	The mounts of every Neovim: {root, dir, pid, busy, last_used,
-	holds}.
-
-                                                  *goda_filer.mount.unmount()*
-                                              *goda_filer.mount.unmount_all()*
-mount.unmount({root})
-mount.unmount_all()
-	Unmount, even with files open.
-
-Changes that the filer stops are stopped in a mount too. Read-only backends
-and label backends (gitstatus:, gitlog:) are mounted read-only. Deleted
-files go to the same trash as in the filer. Unlike the filer, there is no
-confirmation, and existing files are overwritten so that applications can
-save.
-
-An example |gx| that also mounts and opens entries with no local path: >lua
-	vim.keymap.set('n', 'gx', function()
-	  local e = require('goda_filer').entry()
-	  if e then
-	    local mount = require('goda_filer.mount')
-	    mount.open(e, { root = e.spec, keep = 'nvim' })
-	  end
-	end, { buffer = true })
-<
-==============================================================================
 VIM                                                           *goda-filer-vim*
 
 The filer works in Vim too (9.2 or later, with |+lua|; tested with LuaJIT
@@ -1004,8 +828,6 @@ and Lua 5.4). Set 'encoding' to "utf-8". Differences from Neovim:
   Closing it with CTRL-C counts as no. The report of a failure of a save
   that ran in the background takes Normal mode keys only. Without
   |:filetype-plugin-on| there are no mappings, only CTRL-C.
-- Without LuaJIT (its ffi), whether a mount is alive is checked by process
-  ID instead of a lock.
 - Only uppercase global variables can hold a |Funcref| (|E704|). Instead of
   |g:goda_filer_bufname| and |g:goda_filer_confirm|, set
   g:Goda_filer_bufname and g:Goda_filer_confirm, or set them from Lua as

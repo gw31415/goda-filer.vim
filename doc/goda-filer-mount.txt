@@ -1,0 +1,125 @@
+*goda-filer-mount.txt*	Mount goda-filer entries and open them in OS apps
+
+Author:  gw31415
+License: Apache-2.0
+
+==============================================================================
+CONTENTS                                           *goda-filer-mount-contents*
+
+INTRODUCTION		|goda-filer-mount|
+SETUP			|goda-filer-mount-setup|
+LUA API			|goda-filer-mount-api|
+MOUNTS			|goda-filer-mounts|
+AUTOCMDS		|goda-filer-mount-events|
+VIM			|goda-filer-mount-vim|
+
+==============================================================================
+INTRODUCTION                                                *goda-filer-mount*
+
+plugins/mount, a built-in plugin of goda-filer (|goda-filer.txt|), mounts a
+spec on the local file system. Entries with no local path (remote files,
+files of a commit) can then be opened with the system's applications.
+
+Linux uses FUSE (it needs fusermount3 or fusermount, and /dev/fuse); macOS
+uses an NFS server on localhost. Neither needs root. The caller always says
+what to mount as the root and when to unmount it.
+
+Changes that the filer stops are stopped in a mount too. Read-only backends
+and label backends (gitstatus:, gitlog:) are mounted read-only. Deleted
+files go to the same trash as in the filer (|goda-filer-trash|). Unlike the
+filer, there is no confirmation, and existing files are overwritten so that
+applications can save.
+
+==============================================================================
+SETUP                                                 *goda-filer-mount-setup*
+
+When the main of the configuration module (|goda-filer-config|) calls
+mount.Run, its binary serves the mounts. To open the list of mounts
+(|goda-filer-mounts|), add ListOpener to Backends under a domain name. >go
+	import "github.com/gw31415/goda-filer.vim/plugins/mount"
+
+	Backends: map[string]backend.Opener{
+		"mounts": mount.ListOpener(),
+	},
+
+	mount.Run(opts.Backends, opts.Trashes...)
+<
+The default config/main.go does not include it. In a binary without
+mount.Run, |goda_filer.mount.open()| and the others report this with an
+error. The Lua side (lua/goda_filer/mount.lua) is always part of
+goda-filer.vim, so there is nothing to add in Lua.
+
+==============================================================================
+LUA API                                                 *goda-filer-mount-api*
+>lua
+	local mount = require('goda_filer.mount')
+<
+                                                     *goda_filer.mount.open()*
+                                                     *goda_filer.mount.path()*
+mount.open({target}, {opts})
+mount.path({target}, {opts}, {cb})
+	Mount, and open the path of {target} with |vim.ui.open()|. path()
+	does not open it, and calls cb(path) or cb(nil, err).
+	{target}: an entry (|goda_filer.entry()|) or a spec. An entry with a
+	local path is not mounted; its own path is used.
+	{opts}.root: the spec to mount: {target} or a spec above it. A file
+	as the root gives a directory with only that file in it.
+	{opts}.keep: when to unmount. "nvim" (when this Neovim exits), a time
+	("10m", "30s", "2h"; a number is seconds; unmount after the files
+	inside have been unused that long), or "unmount" (until unmount()).
+	Mounting the same root several times keeps it as long as the longest.
+
+                                                     *goda_filer.mount.list()*
+mount.list()
+	The mounts of every Neovim: {root, dir, pid, busy, last_used,
+	holds}.
+
+                                                  *goda_filer.mount.unmount()*
+                                              *goda_filer.mount.unmount_all()*
+mount.unmount({root})
+mount.unmount_all()
+	Unmount, even with files open.
+
+                                                         *goda-filer-mount-gx*
+An example |gx| that also mounts and opens entries with no local path (the
+default |gx| is |<Plug>(goda-filer-system-open)|, which opens only entries
+with a local path): >lua
+	vim.keymap.set('n', 'gx', function()
+	  local e = require('goda_filer').entry()
+	  if e then
+	    local mount = require('goda_filer.mount')
+	    mount.open(e, { root = e.spec, keep = 'nvim' })
+	  end
+	end, { buffer = true })
+<
+
+==============================================================================
+MOUNTS                                                     *goda-filer-mounts*
+
+"mounts:" opens the list of mounts, those of every Neovim included. The
+text of a line is the spec of the mounted root; after it come when it will
+be unmounted ("nvim <pid>", "10m0s", "unmount") and "in use" when it is
+used. Entering a line opens the spec that was mounted. Deleting a line and
+saving unmounts it (even with open files). Lines cannot be added, rewritten
+or moved. The list does not read itself again; read it with
+|<Plug>(goda-filer-refresh)| or |:edit|.
+
+==============================================================================
+AUTOCMDS                                             *goda-filer-mount-events*
+
+User autocmds (|goda-filer-events|).
+
+                                                              *GodaFilerMount*
+                                                            *GodaFilerUnmount*
+User GodaFilerMount
+User GodaFilerUnmount
+	A mount is ready (also when one is reused; data is {root, dir}), or a
+	mount this Neovim used was unmounted (data is {root}).
+
+==============================================================================
+VIM                                                     *goda-filer-mount-vim*
+
+It works in Vim too (|goda-filer-vim|). Without LuaJIT (its ffi), whether a
+mount is alive is checked by process ID instead of a lock.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:
