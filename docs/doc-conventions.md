@@ -55,6 +55,16 @@ Rules here:
   `English | [日本語](README.ja.md)` / `[English](README.md) | 日本語`
   (zeno.zsh, bat, avante style; current language unlinked).
 - Keep it under ~120 lines. Everything exhaustive goes to the help.
+- Japanese headings and wording follow Japanese READMEs of Vim/Neovim
+  plugins (2026-12-09: monaqa/dial.nvim, delphinus/md-render.nvim,
+  tadashi-aikawa/etoile.nvim, nabekou29/trev, yuki-yano/zeno.zsh,
+  previm/previm, lambdalisue/vim-kensaku, amekusa/auto-input-switch.nvim,
+  nekowasabi/hellshake-yano.vim, shabaraba/vibing.nvim): 特徴 (4 of 10;
+  機能 2), 動作要件 ("要件" in 4; the rest scattered), インストール (all),
+  使い方 (4; クイックスタート 2), 設定 (4), ドキュメント, ライセンス.
+  Features are short noun phrases (dial.nvim, zeno.zsh), not sentences.
+  File operations use etoile.nvim's words (作成・移動・リネーム・コピー・削除).
+  The author asked for these terms over our own wording.
 
 ## Help files (`doc/`)
 
