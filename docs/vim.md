@@ -22,7 +22,9 @@ In Vim, `plugin/goda_filer.vim` and `autoload/goda_filer.vim` route the
   lines, as with `g:goda_filer_lsp` false, with no completion and no hover.
 - The hidden IDs are hidden by the syntax only: with `'syntax'` off they
   show.
-- `ZZ` in a filer buffer saves, and the window stays.
+- `ZZ` is not detected (no `on_typed` in the Vim adapter), so `ZZ` in a
+  filer buffer saves, and the window stays. `:wq` and `:x` do close (see
+  `behavior.md`).
 - The window that asks before a save (and the one that reports a failure)
   is a popup whose long lines wrap. Its keys are the one-key maps of its
   buffer (ftplugin `goda_filer_confirm`), plus `j`, `k`, `CTRL-E`,

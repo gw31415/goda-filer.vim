@@ -16,8 +16,27 @@ editing and saving model follows [oil.nvim](https://github.com/stevearc/oil.nvim
   filer buffer that has edits into one save, listed in one confirmation
   window. A line cut in one buffer and put in another is a move, also
   between a local directory and an rclone remote.
-- `:wq`, `:x`, `ZZ` (`:wqa`, `:xa`) close the window (quit) only after the
-  save is done. Declined in the confirmation window: nothing closes.
+- `:wq`, `:x`, `:exit`, `:w | q`, `ZZ` (`:wqa`, `:xa`) close the window
+  (quit) only after the save is done. Declined in the confirmation window:
+  nothing closes. The command is read on `CmdlineLeave` (parsed as Vim
+  parses it) and `ZZ` from the typed keys (`on_typed`), because Vim refuses
+  the quit while the save is still pending; the quit runs in `finish_save`.
+  The save is done but the window stays when:
+  - it is the last window (always for `:wqa`, `:xa`) and another buffer has
+    unsaved changes: the quit would fail with E162, so it is not tried
+    (a failed `:quit` waits for a key in Neovim) and the user is told
+    `saved; E162: No write since last change for buffer "..."`. Counted:
+    other modified buffers with `'buftype'` empty or `acwrite`. Help,
+    preview and popup windows do not count as windows, as in Vim's
+    `only_one_window()`. With `'confirm'` the quit is run (it asks); with
+    `'autowriteall'` only a buffer with no name stops it (the others are
+    written by `:quit`).
+  - the current window is no longer the one the save started in;
+  - the `:wq` came from a mapping or a script (not seen on the command
+    line);
+  - in Vim, `ZZ`: the Vim adapter has no `on_typed`, so `ZZ` is not
+    detected (see `vim.md`).
+  Any other error from the quit is reported as `saved; <error>`.
 - Line colors say what the save will do: created (`GodaFilerNew`), copied
   (`GodaFilerCopy`), moved or renamed (`GodaFilerMoved`). They are computed
   from the edits of the other buffers too.
