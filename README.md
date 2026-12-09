@@ -6,6 +6,8 @@ English | [日本語](README.ja.md)
 
 ![Demo](assets/demo.gif)
 
+[Watch it as a video (MP4)](assets/demo.mp4)
+
 ## Features
 
 - Work on files, and on other trees, by editing text

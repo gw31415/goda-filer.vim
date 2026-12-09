@@ -462,6 +462,5 @@ combination lives in this plugin's `config/` as a Go module.
 - Install with lazy.nvim:
   `{ 'gw31415/goda-filer.vim', dependencies = { 'Shougo/goda.vim' }, build = ':call goda_filer#build()' }`;
   with other managers run `:call goda_filer#build()` once after install and update.
-- The demo GIF lives outside the repository (the project's shared folder,
-  `goda-filer/goda-filer-demo.gif`); the README should link one that is
-  committed or hosted.
+- The demo is `assets/demo.gif` (and `assets/demo.mp4`), recorded with VHS
+  from `demo/` (`demo/record.sh`; the story is in `demo/README.md`).

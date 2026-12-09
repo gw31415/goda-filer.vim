@@ -1,37 +1,50 @@
-# デモ GIF 収録設定
+# デモの収録設定
 
-goda-filer のデモ GIF（46 秒・1280×760）を再収録するための一式。
-収録した GIF は Issue #2 の成果物で、このディレクトリはその再現環境を
-リポジトリに残すためのもの。
+README の冒頭のデモ（`assets/demo.gif`、約 80 秒・1280×760）を撮り直す
+ための一式。Issue #2 の成果物で、プロット・撮影環境・デモ用リポジトリを
+ここで再現できるようにしてある。
+
+## ストーリー
+
+画面下のステータスラインが字幕になっている。左に場面の見出し
+（`:Caption` でテープが出す）、右に直前に打ったキー（Vim の書き方）。
+各ウィンドウの winbar にはファイラの spec が出る。
+
+| # | 見出し | やること |
+| --- | --- | --- |
+| – | A directory is a buffer | シェルから `nvim .`、`zR` でツリーを全部開く（Git の印つき） |
+| 1 | Rename many files with one :s | `Vjj` で 3 行選び `:s/txt/md/` |
+| 2 | Add a line to create · dd p to move · yy p to copy | `o` で `cli/flags.go`（途中のディレクトリも作る）、`dd`/`p` で `CHANGELOG.md` を `docs/` へ、`yyp` で `README.ja.md` を作る |
+| 3 | Mistakes show up before you save | 名前をぶつけると保存前に言語サーバーの診断が出る。`u` で戻し、`:w` で 6 件の計画を確認窓で見てから `y` |
+| 4 | Same edits on any backend | `:vsplit goda-filer://rclone:s3:…` で S3 を右に開き、`yy`/`p` でローカルのリリースを S3 へコピー |
+| 5 | gitlog: rewrite Git history | `zO` でコミットの変更を見て、件名の typo を `ciw` で直し、WIP のコミットを `dd` で落として `:w` |
+| 6 | gitstatus: stage by editing the status letters | `:%s/??/A./` で未追跡を全部ステージ、`README.md` は LSP の補完（意味つき）で `M.` にして `:w` |
+| – | 締め | `:DemoEnd` の画面 |
+
+キーはどれも Vim のものか、goda-filer の既定（`zR`・`zO`）だけ。
+バッファは `:edit goda-filer://{spec}` で開いている（goda-filer にユーザー
+コマンドは無い）。
 
 ## 構成
 
 | ファイル | 内容 |
 | --- | --- |
-| `demo.tape` | VHS テープ本体（ストーリーは下記） |
-| `nvim/init.lua` | 収録用 Neovim 設定（tokyonight-night、mini.icons、`<leader>` マップ） |
-| `rclone.conf` | ドメイン間コピーの宛先リモート `minio` の定義 |
-| `setup-project.sh` | デモプロジェクト（Starling Notes）を初期状態で生成する |
-| `record.sh` | 環境変数を隔離してプロジェクトを初期化し、VHS を回す |
-| `.gitignore` | 実行時生成物（`.runtime/`・`project/`・`plugins/`・GIF） |
+| `demo.tape` | VHS のテープ |
+| `record.sh` | 環境を隔離し、プロジェクトと S3 を初期状態に戻してテープを回す |
+| `setup-project.sh` | デモのプロジェクト（`/tmp/starling`）を作る。コミットの日時と作者を固定しているのでハッシュも毎回同じ |
+| `nvim/init.lua` | 収録用の Neovim 設定（tokyonight、字幕とキーの表示、winbar、`nvim .` でファイラ、締めの画面） |
+| `nvim/lua/goda_filer/plugins/mini_icons.lua` | アイコンの Lua プラグイン（goda-filer 本体はアイコンを持たない） |
+| `goda-filer/` | 収録用の設定モジュール（local・rclone の S3・gitstatus・gitlog・Git の印・ゴミ箱）。`g:goda_filer#config_dir` で指す |
+| `rclone.conf` | リモート `s3`（MinIO の公開プレイグラウンド） |
 
 ## 前提ツール
 
-- [VHS](https://github.com/charmbracelet/vhs)（と、その依存である ttyd と
-  Chromium 系ブラウザ）
-- Neovim 0.11 以上
-- Go 1.26 以上（`goda_filer#build()` に必要）
-- git
-- JetBrainsMono Nerd Font（テープが `JetBrainsMono Nerd Font Mono` を指定）
-- rclone CLI（バケットの事前準備と裏取り用。収録自体は goda-filer 内蔵の
-  rclone バックエンドが担う）
-
-バイナリやフォント実体はこのディレクトリには入れていない。各ツールの
-公式配布から入手すること。
+- [VHS](https://github.com/charmbracelet/vhs)（と ttyd、ffmpeg）
+- Neovim 0.11 以上、Go 1.26 以上、git
+- rclone CLI（S3 側の初期化に使う。ファイラは内蔵の rclone で動く）
+- HackGen Console NF（テープが指定している Nerd Font）
 
 ## セットアップ
-
-### 1. プラグインを `plugins/` に置く
 
 ```sh
 cd demo
@@ -42,75 +55,22 @@ git clone https://github.com/echasnovski/mini.icons plugins/mini.icons
 ln -s ../.. plugins/goda-filer.vim   # このリポジトリ自身
 ```
 
-### 2. goda-filer の Go バイナリをビルドする
-
-収録用環境で Neovim を一度起動し、`:call goda_filer#build()` を実行する。
-
-```sh
-XDG_CONFIG_HOME=$PWD XDG_DATA_HOME=$PWD/.runtime/data \
-XDG_STATE_HOME=$PWD/.runtime/state XDG_CACHE_HOME=$PWD/.runtime/cache \
-RCLONE_CONFIG=$PWD/rclone.conf nvim
-```
-
-### 3. S3 バケットを用意する
-
-宛先は MinIO の公開プレイグラウンド（play.min.io）上のバケット
-`goda-filer-demo`、その中の `shared/` フォルダを filer の root に開く。
-
-```sh
-export RCLONE_CONFIG=$PWD/rclone.conf
-rclone mkdir minio:goda-filer-demo/shared
-echo "placeholder" | rclone rcat minio:goda-filer-demo/shared/notes.txt
-```
-
-- `rclone.conf` の認証情報（minioadmin / minioadmin）は MinIO 公式の
-  公開デモ認証情報であり、秘密情報ではない。ただしバケットは全世界に
-  共有されているので、実データは絶対に置かないこと。
-- **既知の問題**: バケット root（`rclone:minio:goda-filer-demo`）は
-  filer の root として開けない。root 解決時の Stat で rclone の s3
-  バックエンドが Key 空の HeadObject を発行し、AWS SDK に弾かれるため。
-  そのため一段下の `shared/` を root にしている。バケット内のパスでは
-  Stat / List / Put とも正常に動く。
-
 ## 収録
 
 ```sh
-chmod +x record.sh setup-project.sh  # 初回のみ（clone 直後は実行権限が無い場合がある）
 ./record.sh
 ```
 
-`record.sh` は XDG 系環境変数をこのディレクトリ内に隔離し（普段の
-Neovim 設定には触れない）、`setup-project.sh` でデモプロジェクトを
-初期状態に作り直してから `vhs demo.tape` を実行する。
-出力先は `./goda-filer-demo.gif`。
+出力は `goda-filer-demo.gif` と `goda-filer-demo.mp4`。見直して良ければ
+GIF を `../assets/demo.gif` にコピーする。
 
-再テイク時は、バケット側に残ったコピー結果も戻しておくこと
-（`guide.md` が `shared/` にあるとコピーシーンの絵が変わる）。
-
-```sh
-RCLONE_CONFIG=$PWD/rclone.conf rclone deletefile minio:goda-filer-demo/shared/guide.md
-```
-
-環境依存の注意: root で VHS を回す環境では、内蔵 Chromium が
-`--no-sandbox` なしに起動できないことがある。その場合は Chromium
-ラッパーを用意して PATH を通すこと。
-
-## テープのストーリー
-
-最初のフレームからファイラが開いている状態で始まる（起動シーンは
-`Hide` で隠してある）。
-
-1. プロジェクトのファイラ（`local:`）をツリー展開する（Git マーク付き）
-2. 行追加で `TODO.md` を新規作成し、保存
-3. `docs/usage.md` を `guide.md` にリネームし、保存
-4. `dd` + `p` で `TODO.md` を `docs/` へ移動し、保存
-5. 右ウィンドウに別ドメイン `rclone:minio:goda-filer-demo/shared` を開き、
-   `docs/guide.md` を `yy` + `p` でドメイン間コピーし、保存
-6. `src/main.go` を開いて中身を見せ、戻る
-7. `gitstatus:` で状態文字を編集し、`guide.md` と `README.md` をステージ
-8. `gitlog:` で履歴を見せて締め
-
-デモプロジェクトの初期状態（3 コミット + README.md の未ステージ変更 +
-CHANGELOG.md 未追跡）は `gitstatus:` のシーンが依存しているので、
-`setup-project.sh` がコミット日時と著者まで含めて決定的に再現する。
-生成結果はコミット SHA まで元の収録環境と一致する。
+- `record.sh` は XDG の 4 つをこのディレクトリの中に向ける（普段の Neovim
+  設定には触れない）。mise で入れたツールが見つかるよう、`MISE_DATA_DIR`・
+  `MISE_STATE_DIR` は元の場所のままにする。
+- S3 は MinIO の公開プレイグラウンド（play.min.io）のバケット
+  `goda-filer-demo` の `releases/`。`record.sh` が毎回空にして `v0.0.9/`
+  だけを置き直す。`rclone.conf` の認証情報（minioadmin / minioadmin）は
+  MinIO 公式の公開デモ用で秘密ではないが、バケットは誰でも触れるので
+  実データは置かないこと。プレイグラウンドが落ちていると場面 4 が撮れない。
+- プロジェクトのパスは `/tmp/starling`（macOS では `/private/tmp/starling`
+  と表示される）。

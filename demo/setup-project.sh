@@ -1,45 +1,56 @@
 #!/bin/sh
-# Regenerate the demo project ("Starling Notes") in its initial,
-# pre-recording state: 3 commits plus a dirty working tree
-# (README.md modified, CHANGELOG.md untracked). The gitstatus scene
-# of the tape depends on exactly this state.
+# Regenerate the demo project ("starling", a small notes app) in the state
+# the recording starts from:
+#   - 5 commits, the 4th with a typo in its subject ("Fix tpyo in README")
+#     and the newest a "WIP: debug logging" to drop (the gitlog scene)
+#   - README.md and internal/sync/s3.go modified, not staged
+#   - docs/*.txt and CHANGELOG.md untracked (the rename and stage scenes)
+#   - dist/ ignored, holding the release archive copied to S3
+# Commit dates and authors are fixed, so the hashes are the same each time.
 #
-# Usage: ./setup-project.sh [target-dir]   (default: ./project)
+# Usage: ./setup-project.sh [target-dir]   (default: /tmp/starling)
 set -eu
 
-TARGET="${1:-$(cd "$(dirname "$0")" && pwd)/project}"
+TARGET="${1:-/tmp/starling}"
 
 rm -rf "$TARGET"
-mkdir -p "$TARGET/docs" "$TARGET/src" "$TARGET/tests"
+mkdir -p "$TARGET"
 cd "$TARGET"
 
-git init -q
-git config user.name "Yuki Okugawa"
-git config user.email "demo@example.com"
+git init -q -b main
+git config user.name "Starling Dev"
+git config user.email "dev@starling.example"
+git config commit.gpgsign false
 
 commit() { # $1 = date, $2 = message
+  git add -A
   GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" git commit -q -m "$2"
 }
 
-# --- Commit 1: project skeleton -------------------------------------
+# --- 1: skeleton ------------------------------------------------------
 cat > README.md <<'EOF'
-# Starling Notes
+# Starling
 
-A tiny notes app used in the goda-filer demo.
+A tiny, local-first notes app.
 
-- Fast capture
+- Fast capture from the terminal
 - Plain Markdown storage
-- Local-first sync
 EOF
 
-cat > docs/usage.md <<'EOF'
-# Usage
+cat > go.mod <<'EOF'
+module example.com/starling
 
-Run `starling add "title"` to capture a note.
-Notes are stored as Markdown files under `~/notes`.
+go 1.26
 EOF
 
-cat > src/main.go <<'EOF'
+cat > LICENSE <<'EOF'
+Apache License, Version 2.0
+EOF
+
+printf 'dist/\n' > .gitignore
+
+mkdir -p cmd/starling
+cat > cmd/starling/main.go <<'EOF'
 package main
 
 import "fmt"
@@ -48,77 +59,69 @@ func main() {
 	fmt.Println("starling: capture a note")
 }
 EOF
+commit "2026-12-05T10:02:11+09:00" "Initial commit"
 
-cat > src/notes.go <<'EOF'
-package main
+# --- 2: storage -------------------------------------------------------
+mkdir -p internal/notes
+cat > internal/notes/notes.go <<'EOF'
+package notes
 
+// Note is one Markdown file.
 type Note struct {
 	Title string
 	Body  string
-	Tags  []string
-}
-
-func NewNote(title string) *Note {
-	return &Note{Title: title}
 }
 EOF
+commit "2026-12-06T14:30:45+09:00" "Add note storage"
 
-cat > src/sync.go <<'EOF'
-package main
+# --- 3: sync ----------------------------------------------------------
+mkdir -p internal/sync
+cat > internal/sync/s3.go <<'EOF'
+package sync
 
-// Sync uploads notes to the configured remote.
-func Sync(notes []*Note) error {
+// Push uploads the notes to an S3 bucket.
+func Push(bucket string) error {
+	return nil
+}
+EOF
+commit "2026-12-07T09:12:03+09:00" "Add S3 sync"
+
+# --- 4: the typo ------------------------------------------------------
+cat >> README.md <<'EOF'
+- Sync to any S3 bucket
+EOF
+commit "2026-12-08T18:44:20+09:00" "Fix tpyo in README"
+
+# --- 5: the commit to drop --------------------------------------------
+cat > internal/notes/debug.go <<'EOF'
+package notes
+
+import "log"
+
+func debugf(format string, args ...any) { log.Printf("DEBUG "+format, args...) }
+EOF
+commit "2026-12-09T23:58:07+09:00" "WIP: debug logging"
+
+# --- the working tree the recording starts from -----------------------
+cat >> README.md <<'EOF'
+- Works offline
+EOF
+
+cat > internal/sync/s3.go <<'EOF'
+package sync
+
+// Push uploads the notes to an S3 bucket, skipping unchanged ones.
+func Push(bucket string) error {
 	return nil
 }
 EOF
 
-cat > tests/notes_test.go <<'EOF'
-package main
-
-import "testing"
-
-func TestNewNote(t *testing.T) {
-	n := NewNote("hello")
-	if n.Title != "hello" {
-		t.Fatal("title mismatch")
-	}
-}
-EOF
-
-git add -A
-commit "2026-12-09T08:14:55+00:00" "Initial commit: project skeleton"
-
-# --- Commit 2: sync status helper -----------------------------------
-cat >> src/sync.go <<'EOF'
-
-func SyncStatus() string { return "idle" }
-EOF
-
-git add -A
-commit "2026-12-09T08:14:56+00:00" "Add sync status helper"
-
-# --- Commit 3: design notes -----------------------------------------
-cat > docs/design.md <<'EOF'
-# Design
-
-- Notes are plain files
-- Sync is a separate module
-EOF
-
-git add -A
-commit "2026-12-09T08:14:57+00:00" "Write design notes"
-
-# --- Dirty working tree (the state recording starts from) -----------
-cat >> README.md <<'EOF'
-- Keyboard-first UI
-EOF
-
-cat > CHANGELOG.md <<'EOF'
-# Changelog
-
-## 0.1.0
-- First public preview
-EOF
+mkdir -p docs dist
+printf '# Design\n\nNotes are plain files.\n' > docs/design.txt
+printf '# Roadmap\n\n- Encryption\n- Mobile app\n' > docs/roadmap.txt
+printf '# Usage\n\n    starling add "title"\n' > docs/usage.txt
+printf '# Changelog\n\n## v0.1.0\n\n- First preview\n' > CHANGELOG.md
+tar -czf dist/starling-v0.1.0.tar.gz cmd internal go.mod README.md LICENSE
 
 echo "demo project ready at: $TARGET"
-git -C "$TARGET" status --short
+git status --short
