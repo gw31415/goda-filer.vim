@@ -73,4 +73,4 @@ let g:goda_filer_confirm = v:false     " 保存前に確認しない
 
 ## ライセンス
 
-MIT
+Apache-2.0
