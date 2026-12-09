@@ -1,19 +1,27 @@
 # goda-filer.vim
 
-ディレクトリをバッファとして編集する Neovim・Vim のファイラです。
+編集可能な Neovim・Vim のファイラ。
 
 [English](README.md) | 日本語
 
-![行を書き換えて :write すると、ファイルの名前が変わる](assets/demo.gif)
+![操作の紹介動画](assets/demo.gif)
 
 ## 特徴
 
-- バッファの編集で作成・移動・リネーム・コピー・削除
-- ローカルと [rclone](https://rclone.org) のリモート（Google Drive・S3・SFTP など）に対応
-- バックエンドをまたいだ移動・コピー
-- LSP による診断と補完
-- Git の status と log の編集
-- Go によるバックエンドの追加
+- テキスト編集のようにファイル操作・その他ツリー構造の操作ができる
+- Vim / Neovim 両対応
+- マルチバッファ・ツリー表示対応
+- 拡張性の高いバックエンド
+  - ローカルファイルシステム (デフォルト設定)
+  - [rclone](https://rclone.org) のリモート
+    - Google Drive・S3・SFTP・WebDAV など、rclone が対応するストレージ
+    - アーカイブファイル（zip・squashfs、読み取り専用）
+    - ローカルとリモートの間の移動・コピー
+  - Git操作
+    - Git log の編集 (rebase)
+    - ステージング領域の編集
+    - 特定の rev 時点のファイル閲覧
+- 各バックエンドの Fuse/NFS によるマウントと `gx` によるオープン
 
 ## 動作要件
 
@@ -24,7 +32,7 @@
 
 ## インストール
 
-[lazy.nvim](https://github.com/folke/lazy.nvim):
+- [lazy.nvim](https://github.com/folke/lazy.nvim):
 
 ```lua
 {
@@ -34,21 +42,56 @@
 }
 ```
 
+- [goda-pm.vim](https://github.com/Shougo/goda-pm.vim)（TOML ファイル）:
+
+```toml
+[[plugins]]
+repo = 'Shougo/goda.vim'
+
+[[plugins]]
+repo = 'gw31415/goda-filer.vim'
+depends = 'goda.vim'
+hook_post_update = 'call goda_filer#build()'
+```
+
+- [vim-plug](https://github.com/junegunn/vim-plug):
+
+```vim
+Plug 'Shougo/goda.vim'
+Plug 'gw31415/goda-filer.vim', { 'do': ':call goda_filer#build()' }
+```
+
 ほかのプラグインマネージャーでは、インストール後と更新後に `:call goda_filer#build()` を実行してください。
 
 ## 使い方
 
-コマンドは無いので、開くキーマップを設定してください。
+### goda_filer バッファを開く
 
-```vim
-nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
-```
+`goda_filer#open` 関数を呼ぶか、`:edit goda-filer://……` 形式を使います。
+
+1. `goda_filer#open` 関数の場合
 
 ```vim
 call goda_filer#open('local:~/src')          " ローカルのディレクトリ
 call goda_filer#open('rclone:gdrive:docs')   " rclone のリモート
 call goda_filer#open('gitstatus:~/src/proj') " Git の status
 ```
+
+2. `:edit goda-filer://……` 形式の場合
+
+```vim
+edit goda-filer://local:~/src
+edit goda-filer://rclone:gdrive:docs
+edit goda-filer://gitstatus:~/src/proj
+```
+
+バッファを開くためのデフォルトキーマップやコマンドはありません。
+
+```vim
+nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
+```
+
+### 基本操作
 
 | 操作 | 結果 |
 |---|---|
@@ -58,14 +101,48 @@ call goda_filer#open('gitstatus:~/src/proj') " Git の status
 | `dd` して別の場所に `p` | 移動 |
 | `yy` して別の場所に `p` | コピー |
 
-`:write` で確認ウィンドウが開き、`y` で実行します。
+`:w` で保存します。
 
 ## 設定
+
+### 基本設定
 
 ```vim
 let g:goda_filer_show_hidden = v:true  " 隠しファイルも表示する
 let g:goda_filer_confirm = v:false     " 保存前に確認しない
 ```
+
+### goda-filer 用プラグインの設定方法
+
+既定値は [`config/main.go`](config/main.go) にあります。
+
+変更したい場合は `config/` を `stdpath('config')/goda-filer`（Vim では `~/.vim/goda-filer`、または `g:goda_filer#config_dir`）にコピーし、`go.mod` の最後の `replace` の行を消して、そこで次を実行します。
+
+```sh
+go get github.com/gw31415/goda-filer.vim@latest
+```
+
+`main.go` を書き換えたら `:call goda_filer#build()` を実行します。
+
+```go
+func main() {
+	opts := godafiler.Options{
+		Backends: map[string]backend.Opener{
+			"local":     local.Opener(),     // local:~/src
+			"gd":        rclonefs.Opener(),  // gd:gdrive:docs（rclone から名前を変えた）
+			"gitstatus": gitstatus.Opener(), // gitstatus:~/src/proj
+			"mounts":    mount.ListOpener(), // mounts:
+		},
+		Trashes: []plugins.Trash{trash.New()}, // 消すと削除はゴミ箱に行かない
+		Markers: []plugins.Marker{git.New()},
+	}
+	maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}.Openers())
+	mount.Run(opts.Backends, opts.Trashes...)
+	host.Main(godafiler.Plugin(opts))
+}
+```
+
+使う rclone のバックエンドは `main.go` の `import` で選びます。独自のバックエンドやアイコンの足し方は [docs/plugins.md](docs/plugins.md) を参照してください。
 
 ## ドキュメント
 
