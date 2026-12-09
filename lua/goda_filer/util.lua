@@ -89,9 +89,20 @@ function M.tbl_map(f, t)
 	return out
 end
 
--- The parts joined with "/", with no "//".
+-- The parts joined with "/", with no "//". Empty (and nil) parts are left
+-- out, as filepath.Join of the Go side and vim.fs.joinpath of Neovim 0.12
+-- do: joinpath('', 'x') is 'x', not '/x'.
 function M.joinpath(...)
-	return (table.concat({ ... }, '/'):gsub('//+', '/'))
+	local parts = { ... }
+	local n = 0
+	for i = 1, select('#', ...) do
+		local s = parts[i]
+		if s and s ~= '' then
+			n = n + 1
+			parts[n] = s
+		end
+	end
+	return (table.concat(parts, '/', 1, n):gsub('//+', '/'))
 end
 
 return M

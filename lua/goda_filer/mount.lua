@@ -272,14 +272,7 @@ function M.path(target, opts, cb)
 			return cb(nil, err)
 		end
 		mounted(state, root)
-		local top = read(util.joinpath(state, 'top')) or ''
-		local p = util.joinpath(state, 'm')
-		for _, part in ipairs({ top, rel }) do
-			if part ~= '' then
-				p = util.joinpath(p, part)
-			end
-		end
-		cb(p)
+		cb(util.joinpath(state, 'm', read(util.joinpath(state, 'top')) or '', rel))
 	end)
 end
 

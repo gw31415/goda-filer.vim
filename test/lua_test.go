@@ -386,12 +386,27 @@ local function same(name, a, b)
     bad[#bad + 1] = name .. ': ' .. vim.inspect(a) .. ' ~= ' .. vim.inspect(b)
   end
 end
+for _, c in ipairs({
+  { { '', 'x' }, 'x' }, { { '', '', 'x' }, 'x' }, { { 'a', '', 'b' }, 'a/b' },
+  { { '/', 'x' }, '/x' }, { { 'a/', '/b' }, 'a/b' }, { { 'a', nil, 'b', n = 3 }, 'a/b' },
+  { { '' }, '' }, { {}, '' },
+}) do
+  same('joinpath ' .. vim.inspect(c[1]), util.joinpath(unpack(c[1], 1, c[1].n or #c[1])), c[2])
+end
 for _ = 1, 2000 do
   local s, p = str(), str()
   same('trim', util.trim(s), vim.trim(s))
   same('startswith', util.startswith(s, p), vim.startswith(s, p))
   same('startswith prefix', util.startswith(p .. s, p), vim.startswith(p .. s, p))
-  same('joinpath', util.joinpath(s, p, 'x'), vim.fs.joinpath(s, p, 'x'))
+  -- Empty parts are left out (Neovim 0.12 leaves them out, 0.11 does not:
+  -- vim.fs.joinpath gets only the others).
+  local parts = {}
+  for _, v in ipairs({ s, p, 'x' }) do
+    if v ~= '' then
+      parts[#parts + 1] = v
+    end
+  end
+  same('joinpath', util.joinpath(s, p, 'x'), vim.fs.joinpath(unpack(parts)))
   local a, b = value(0), value(0)
   same('deep_equal', util.deep_equal(a, b), vim.deep_equal(a, b))
   same('deep_equal self', util.deep_equal(a, vim.deepcopy(a)), vim.deep_equal(a, vim.deepcopy(a)))

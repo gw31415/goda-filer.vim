@@ -79,14 +79,15 @@ local editor = {
 	end,
 	command_name = function (line)
 		local c = api.nvim_parse_cmd(line, {})
-		return c.cmd, c.nextcmd or ''
+		-- (cmd is there whenever the line parses.)
+		return c.cmd --[[@as string]], c.nextcmd or ''
 	end,
 
 	autocmd = function (event, opts)
 		-- (The argument of a callback of Neovim has every field of
 		-- goda_filer.Event, and more.)
 		api.nvim_create_autocmd(
-			event,
+			event --[[@as any]], -- (0.12 types it as the names of events, 0.11 as string)
 			opts --[[@as vim.api.keyset.create_autocmd]]
 		)
 	end,
@@ -100,7 +101,7 @@ local editor = {
 	end,
 	autocmd_patterns = function (event)
 		local out = {}
-		for _, a in ipairs(api.nvim_get_autocmds({ event = event })) do
+		for _, a in ipairs(api.nvim_get_autocmds({ event = event --[[@as any]] })) do
 			out[#out + 1] = { buflocal = a.buflocal or false, pattern = a.pattern }
 		end
 		return out
