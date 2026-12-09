@@ -799,6 +799,9 @@ local function echo(text, opts, group)
     cmd('let v:errmsg = g:goda_filer_host_msg')
   end
   gdict.goda_filer_host_msg = text
+  if not history then
+    cmd('redraw')
+  end
   cmd(('echohl %s | %s g:goda_filer_host_msg | echohl None'):format(group or 'None', history and 'echomsg' or 'echo'))
   gdict.goda_filer_host_msg = nil
 end
@@ -841,7 +844,7 @@ local editor = {
   buf_name = buf_name,
   set_buf_name = function(buf, name)
     buf_call(buf, function()
-      cmd('keepalt file ' .. vfn.fnameescape(name))
+      cmd('silent keepalt file ' .. vfn.fnameescape(name))
     end)
   end,
   buf_valid = function(buf)

@@ -725,6 +725,12 @@ local reopen
 -- and not of the window that Neovim makes for an autocommand.
 local function set_filetype(buf, ft)
   if host.bo[buf].filetype == ft then
+    -- (:edit keeps 'filetype' and clears the syntax items, which hide the
+    -- IDs in Vim)
+    local syn = host.bo[buf].syntax
+    if syn ~= '' then
+      host.bo[buf].syntax = syn
+    end
     return
   end
   if #host.fn.win_findbuf(buf) > 0 then
@@ -1233,7 +1239,7 @@ local function read_in(buf, spec, name)
   end
   if old ~= name then
     detach_lsp(buf)
-    host.buf_call(buf, function() host.cmd('keepalt file ' .. host.fn.fnameescape(name)) end)
+    host.buf_call(buf, function() host.cmd('silent keepalt file ' .. host.fn.fnameescape(name)) end)
     bufs[buf].name = host.buf_name(buf)
     attach_lsp(buf)
     for _, b in ipairs(host.list_bufs()) do
@@ -2077,7 +2083,10 @@ function actions.system_open()
   if not path then
     return warn((e and e.spec or bufs[buf].root.spec) .. ' has no local path to open (see :help goda-filer-mount)')
   end
-  host.open_external(path)
+  local _, e = host.open_external(path)
+  if e then
+    warn(tostring(e))
+  end
 end
 
 function actions.refresh()
@@ -2090,7 +2099,7 @@ table.sort(M._action_names)
 
 -- After a save (done or not), every filer buffer reads the disk again,
 -- with no undo history: a save cannot be undone.
-local function after_save()
+local function after_save(done)
   local read, named = {}, {}
   for buf in pairs(bufs) do
     if live(buf) then
@@ -2107,7 +2116,7 @@ local function after_save()
           st.moved = true
           table.insert(named, buf)
         end
-        local r = not host.bo[buf].modified and M.resolve(st.spec)
+        local r = (done or not host.bo[buf].modified) and M.resolve(st.spec)
         if r and r.exists == false then
           -- Gone (deleted by the save, or from outside).
           unreadable(buf)
@@ -2187,7 +2196,7 @@ local function finish_save(res, err)
   local s = saving
   saving = nil
   host.echo('')
-  after_save()
+  after_save(res ~= nil and res.ok and not (err and err ~= ''))
   if err and err ~= '' then
     notify(err, host.levels.ERROR)
   end
@@ -2201,7 +2210,11 @@ local function finish_save(res, err)
     return confirm.report(res)
   end
   if s and s.quit and host.current_win() == s.win then
-    pcall(host.cmd, s.quit)
+    -- (why not, when another buffer is not saved: E37, E162)
+    local ok, e = pcall(host.cmd, s.quit)
+    if not ok then
+      notify('saved; ' .. errmsg(e), host.levels.WARN)
+    end
   end
 end
 
@@ -2831,7 +2844,7 @@ function M._rename_files(ops)
           end
           renaming[b] = true
           host.buf_call(b, function()
-            pcall(host.cmd, 'keepalt file ' .. host.fn.fnameescape(name))
+            pcall(host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(name))
           end)
           renaming[b] = nil
           for _, o in ipairs(host.list_bufs()) do
@@ -2866,7 +2879,7 @@ function M._local_to_backend(ops)
             local spec = op.dst .. rel
             renaming[b] = true
             host.buf_call(b, function()
-              pcall(host.cmd, 'keepalt file ' .. host.fn.fnameescape(bufname({ spec = spec, dir = false, n = 1 })))
+              pcall(host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(bufname({ spec = spec, dir = false, n = 1 })))
             end)
             renaming[b] = nil
             for _, o in ipairs(host.list_bufs()) do

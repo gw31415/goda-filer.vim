@@ -2422,6 +2422,21 @@ run('round 20: opened with nohidden', function()
   pcall(vim.api.nvim_buf_delete, fb, { force = true })
 end)
 
+run('round 23: the IDs hidden after :edit (the syntax, in Vim)', function()
+  local dir = tmp .. '/r23syn'
+  write(dir, { 'a' })
+  local b = filer.open('local:' .. dir)
+  vim.cmd('syntax on')
+  local function hidden()
+    return vim.fn.synIDattr(vim.fn.synID(1, 1, 0), 'name')
+  end
+  check('hidden', hidden(), 'GodaFilerId')
+  vim.cmd('edit')
+  check('after :edit', hidden(), 'GodaFilerId')
+  vim.cmd('enew!')
+  pcall(vim.api.nvim_buf_delete, b, { force = true })
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')
