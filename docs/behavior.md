@@ -405,9 +405,8 @@ the Lua side refuses to start in it.
 
 ## Choosing domains and backends
 
-The default `config/main.go` has only the domain `local` (the author's
-decision, 2026-12-09): no rclone, no trash (deletes are permanent), no Git
-marks, no mounts. Every other built-in plugin is added by the user, as the
+The default `config/main.go` has only the domain `local` and the trash
+(the author's decision, 2026-12-09): no rclone, no Git marks, no mounts. Every other built-in plugin is added by the user, as the
 SETUP section of its help says. A configuration with all of them (the
 rclone backends are whatever `main.go` imports):
 

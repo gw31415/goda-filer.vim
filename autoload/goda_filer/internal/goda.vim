@@ -20,7 +20,7 @@ function! s:goda() abort
           \ status: v:false,
           \ }
     " The configuration of the user when there is one, else that of this
-    " plugin (only the local files).
+    " plugin (the local files and the trash).
     if !has_key(g:, 'goda_filer#config_dir')
           \ && !isdirectory((has('nvim') ? stdpath('config') : expand('~/.vim')) . '/goda-filer')
       let opts.dir = s:root . '/config'

@@ -11,7 +11,7 @@
 
 ## 設定
 
-設定のモジュールの `main.go` で `Trashes` に入れます。既定の [`config/main.go`](../../config/main.go) には入っていません。入れないと、消したファイルはゴミ箱に行かずに消えます。
+設定のモジュールの `main.go` で `Trashes` に入れます。既定の [`config/main.go`](../../config/main.go) には入っています。外すと、消したファイルはゴミ箱に行かずに消えます。
 
 ```go
 import "github.com/gw31415/goda-filer.vim/plugins/trash"

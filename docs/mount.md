@@ -13,7 +13,7 @@ mapped.
 ## Setup
 
 Call `mount.Run` before `host.Main` in `main.go` (the bundled
-`config/main.go` does not: it has only `local`). The same binary becomes the mount process when
+`config/main.go` does not: it has only `local` and the trash). The same binary becomes the mount process when
 started for a mount. Pass the trashes, and deletes inside the mount go to
 the same trash as the filer's.
 

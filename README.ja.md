@@ -13,7 +13,7 @@
 - マルチバッファ・ツリー表示対応
 - 拡張性の高いバックエンド
   - ローカルファイルシステム (デフォルト設定)
-- 組み込みプラグイン（既定では入っていないので、[設定](#goda-filer-用プラグインの設定方法)で足します）
+- 組み込みプラグイン（trash のほかは既定では入っていないので、[設定](#goda-filer-用プラグインの設定方法)で足します）
   - [rclonefs](plugins/rclonefs/README.ja.md): rclone のリモート（Google Drive・S3・SFTP など）
   - [trash](plugins/trash/README.ja.md): 削除したファイルをゴミ箱へ
   - [git](plugins/git/README.ja.md): ファイル名の横に Git の状態を表示
@@ -114,7 +114,7 @@ let g:goda_filer_confirm = v:false     " 保存前に確認しない
 
 ### goda-filer 用プラグインの設定方法
 
-既定の [`config/main.go`](config/main.go) には `local` だけが入っています。
+既定の [`config/main.go`](config/main.go) には `local` と `trash` だけが入っています。
 
 変更したい場合は `config/` を `stdpath('config')/goda-filer`（Vim では `~/.vim/goda-filer`、または `g:goda_filer#config_dir`）にコピーし、`go.mod` の最後の `replace` の行を消して、そこで次を実行します。
 

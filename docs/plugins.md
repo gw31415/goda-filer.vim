@@ -17,7 +17,7 @@ A plugin is made of capabilities: kinds of work the core hands to plugins.
 
 A Go plugin only has functions that make values; it does not register
 itself. The configuration module's `main.go` lists them by role in
-`godafiler.Options`. The default `config/main.go` lists only `local`; this
+`godafiler.Options`. The default `config/main.go` lists only `local` and the trash; this
 one has every built-in plugin:
 
 ```go

@@ -12,7 +12,7 @@ English | [日本語](README.ja.md)
 - Works in both Vim and Neovim
 - Several buffers at once, and a tree view
 - Extensible backends
-  - The local file system (the default; everything below is a built-in plugin to add in the configuration)
+  - The local file system (the default, with the trash; everything below is a built-in plugin to add in the configuration)
   - [rclone](https://rclone.org) remotes
     - Google Drive, S3, SFTP, WebDAV and the other storage rclone supports
     - Reading archive files (zip, squashfs; with rclone's `archive` backend imported)
@@ -116,7 +116,7 @@ let g:goda_filer_confirm = v:false     " Do not confirm before saving
 
 ### Configuring the goda-filer plugins
 
-The default [`config/main.go`](config/main.go) has only `local`.
+The default [`config/main.go`](config/main.go) has only `local` and `trash`.
 
 To change them, copy `config/` to `stdpath('config')/goda-filer` (in Vim, `~/.vim/goda-filer`, or `g:goda_filer#config_dir`), remove the last `replace` line from `go.mod`, and run this there:
 

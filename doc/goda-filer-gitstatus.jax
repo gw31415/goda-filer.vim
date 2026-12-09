@@ -66,7 +66,8 @@ USAGE                                             *goda-filer-gitstatus-usage*
 						ものは消え、未追跡は消す。
 						ゴミ箱のプラグイン
 						|goda-filer-trash| を入れて
-						いれば未追跡はゴミ箱へ）
+						いれば（既定）未追跡はゴミ
+						箱へ）
 	ディレクトリの行を消す			中を全部 HEAD に戻す *
 
 * は取り消せず、|g:goda_filer_confirm| によらずいつも確認する。ほかの書き換

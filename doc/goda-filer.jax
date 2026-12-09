@@ -45,7 +45,7 @@ goda-filer はディレクトリを 1 項目 1 行のバッファとして見せ
 ディレクトリは Go の側のバックエンドを通して読む。ローカルのファイル、
 rclone のリモート（Google Drive・S3・SFTP など）、Git の変更や履歴、自分で
 書いたバックエンドを同じ操作で扱う。既定で入っているのはローカルのファイル
-だけで、ほかは組み込みのプラグインを設定のモジュールに足して使う
+とゴミ箱だけで、ほかは組み込みのプラグインを設定のモジュールに足して使う
 （|goda-filer-backends|）。1 回の保存が複数のバックエンドにまたがってもよい。
 ローカルのディレクトリから切り取った行をリモートのディレクトリに貼れば、ファ
 イルがそこへ移る。
@@ -169,8 +169,8 @@ domain の無い spec や、設定に無い domain の spec はエラーにな�
 	名前の変更	名前を書き換えて |:write|
 	作る		行を足す。"/" で終わる名前はディレクトリ。
 			"a/b/c.txt" は途中のディレクトリも作る
-	消す		行を消す（ゴミ箱のプラグイン |goda-filer-trash| を
-			入れていればゴミ箱へ。既定では入っていない）
+	消す		行を消す（ゴミ箱のプラグイン |goda-filer-trash|
+			があればゴミ箱へ。既定で入っている）
 	移す		|dd| して別の場所かバッファに |p|
 	複製する	|yy| して |p|
 
@@ -682,8 +682,8 @@ BUILT-IN PLUGINS                                         *goda-filer-backends*
 
 このプラグインの Go のパッケージ plugins/ の下にある組み込みのプラグイン。入
 れるものと domain の名前は設定のモジュールで決める（|goda-filer-config|）。
-既定の config/main.go は local だけを入れている。ほかのものは、それぞれのヘ
-ルプの SETUP のとおりに設定のモジュールに足す。
+既定の config/main.go は local と trash だけを入れている。ほかのものは、それ
+ぞれのヘルプの SETUP のとおりに設定のモジュールに足す。
 
 	local		ローカルのファイル（|goda-filer-local|）
 	rclonefs	rclone のリモート（|goda-filer-rclonefs|）
@@ -708,7 +708,8 @@ CONFIGURATION MODULE                                       *goda-filer-config*
 
 domain の名前と入れるプラグイン（|goda-filer-backends|）は、Go の側のバイ
 ナリに組み込む Go のモジュールで決める。このプラグインの config/main.go が既
-定で、local（|goda-filer-local|）だけを入れている。
+定で、local（|goda-filer-local|）と trash（|goda-filer-trash|）だけを入れて
+いる。
 
 変えるには config/ を stdpath('config')/goda-filer（か
 |g:goda_filer#config_dir|）にコピーし、go.mod の "replace" の行を消して、そ

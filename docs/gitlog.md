@@ -14,7 +14,7 @@ are reordered or rewritten and saved (see "Rewriting history").
 ## Setup
 
 In `main.go`, write the three domain names in `gitlog.Domains` and add its
-`Openers()` (the bundled `config/main.go` does not: it has only `local`). The names are used to go
+`Openers()` (the bundled `config/main.go` does not: it has only `local` and the trash). The names are used to go
 from a commit line to its tree, and from the parent of a tree or change
 list back to the list. The backend colors the changed files' letters and
 the branch/tag names itself (`backend.SelfMarker`). Commit lines carry the

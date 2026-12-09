@@ -14,7 +14,7 @@ documents, with different readers. Keep each in its lane.
 ## Split between the main docs and the built-in plugins
 
 The author's decision (2026-12-09): the default build includes only
-`local` (done in `config/main.go`); the other built-in plugins (rclonefs, trash, git, gitstatus,
+`local` and `trash` (done in `config/main.go`); the other built-in plugins (rclonefs, git, gitstatus,
 gitlog, mount) are introduced in a line each in the main README, with a link
 to their own README, and their details live in their own help file, not in
 the main help. The author asked for them in this repository:
@@ -35,8 +35,8 @@ the main help. The author asked for them in this repository:
   goda-filer-mount, because it needs the Go plugin.
 - Main help examples avoid plugin domains where a local one shows the same
   thing (g:goda_filer_bufname, GodaFilerRead).
-- `config/main.go` has only `local`. Each plugin help's SETUP says the
-  default does not include it; the main help and README show a full
+- `config/main.go` has only `local` and `trash`. Each other plugin help's
+  SETUP says the default does not include it (trash's says it does); the main help and README show a full
   `main.go` only as an example of adding them. Change the docs when the
   code changes, not before.
 - The English help `doc/goda-filer.txt` is still the translation of the
