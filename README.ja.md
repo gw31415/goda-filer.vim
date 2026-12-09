@@ -8,6 +8,37 @@
 
 [動画（MP4）で見る](assets/demo.ja.mp4)
 
+※ 動画 [0:26] 中の `g.`、[2:06]・[2:54] 中の `gs`、[2:16] 中の `<<` はユーザーによるカスタムマップです。goda-filer 自身が割り当てるのは `<CR>`・`-`・`z` のキーだけです。
+
+<details>
+<summary>動画中のカスタムマップの設定</summary>
+
+```lua
+-- after/ftplugin/goda_filer.lua
+local function map(lhs, rhs, desc)
+  vim.keymap.set('n', lhs, rhs, { buffer = true, nowait = true, desc = desc })
+end
+
+map('g.', '<Plug>(goda-filer-toggle-hidden)', 'goda-filer: hidden files')
+-- local: <-> gitstatus:, gittree: <-> gitdiff:
+map('gs', function() require('filer_git').toggle() end, 'goda-filer: Git view')
+
+-- gitstatus: < stages, > unstages (operators; << and >> for one line)
+if require('filer_git').is_git(vim.api.nvim_get_current_buf()) then
+  local git = require('filer_git')
+  local function op(lhs, fn, desc)
+    vim.keymap.set({ 'n', 'x' }, lhs, fn, { buffer = true, expr = true, desc = desc })
+    vim.keymap.set('n', lhs .. lhs, function() return fn() .. '_' end, { buffer = true, expr = true, desc = desc })
+  end
+  op('<', git.stage, 'goda-filer: stage')
+  op('>', git.unstage, 'goda-filer: unstage')
+end
+```
+
+`filer_git`（`gs` の切り替えと `<`・`>` のオペレータ）は [demo/nvim/lua/filer_git.lua](demo/nvim/lua/filer_git.lua) と [demo/nvim/lua/operator.lua](demo/nvim/lua/operator.lua) にあります。動画の設定の全体は [demo/](demo/README.md) にあります。
+
+</details>
+
 ## 特徴
 
 - テキスト編集のようにファイル操作・その他ツリー構造の操作ができる
