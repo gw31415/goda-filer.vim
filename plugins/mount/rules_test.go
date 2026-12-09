@@ -37,6 +37,10 @@ func testBackends() map[string]backend.Opener {
 
 type roBackend struct{ backend.Backend }
 
+// Unwrap: the capabilities of the local backend (its Writer), so that
+// the mount is read-only for the rule tested, not for want of a Writer.
+func (b roBackend) Unwrap() backend.Backend { return b.Backend }
+
 func (b roBackend) Info() backend.Info {
 	i := b.Backend.Info()
 	i.ReadOnly = true
@@ -45,6 +49,10 @@ func (b roBackend) Info() backend.Info {
 
 type labeled struct{ backend.Backend }
 
+// Unwrap: the capabilities of the local backend (its Writer), so that
+// the mount is read-only for the rule tested, not for want of a Writer.
+func (b labeled) Unwrap() backend.Backend { return b.Backend }
+
 func (b labeled) Info() backend.Info {
 	i := b.Backend.Info()
 	i.Labeled = true
@@ -52,6 +60,10 @@ func (b labeled) Info() backend.Info {
 }
 
 type editor struct{ backend.Backend }
+
+// Unwrap: the capabilities of the local backend (its Writer), so that
+// the mount is read-only for the rule tested, not for want of a Writer.
+func (b editor) Unwrap() backend.Backend { return b.Backend }
 
 func (editor) Check(context.Context, backend.Edit, bool) ([]backend.Change, []backend.Problem) {
 	return nil, nil
@@ -88,6 +100,10 @@ func (b roFiles) List(ctx context.Context, dir string) ([]backend.Entry, error) 
 func (b roFiles) Move(ctx context.Context, src, dst string) error {
 	return b.Backend.(backend.Mover).Move(ctx, src, dst)
 }
+
+// Unwrap: the Writer of the local backend, which backend.As finds only
+// through it (the paths are those of the local backend).
+func (b roFiles) Unwrap() backend.Backend { return b.Backend }
 
 // testTrash takes the files named "t*": it moves them to "<name>.trashed".
 type testTrash struct{}
