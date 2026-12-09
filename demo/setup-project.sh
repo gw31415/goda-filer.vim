@@ -1,17 +1,22 @@
 #!/bin/sh
 # Regenerate the demo project ("starling", a small notes app) in the state
 # the recording starts from:
-#   - 5 commits, the 4th with a typo in its subject ("Fix tpyo in README")
-#     and the newest a "WIP: debug logging" to drop (the gitlog scene)
+#   - 6 commits for the history scenes: "Fix tpyo in README" to reword,
+#     "Fix S3 sync build" to fix up into "Add S3 sync", and the newest,
+#     "WIP: debug logging", to drop
 #   - README.md and internal/sync/s3.go modified, not staged
 #   - docs/*.txt and CHANGELOG.md untracked (the rename and stage scenes)
-#   - dist/ ignored, holding the release archive copied to S3
+#   - dist/ ignored, holding the release archive (a .zip)
+# and the folder behind the rclone remote "cloud" (demo/rclone.conf, an
+# alias standing in for a cloud storage).
 # Commit dates and authors are fixed, so the hashes are the same each time.
 #
-# Usage: ./setup-project.sh [target-dir]   (default: /tmp/starling)
+# Usage: ./setup-project.sh [target-dir [cloud-dir]]
+#        (default: /tmp/starling /tmp/goda-demo/cloud)
 set -eu
 
 TARGET="${1:-/tmp/starling}"
+CLOUD="${2:-/tmp/goda-demo/cloud}"
 
 rm -rf "$TARGET"
 mkdir -p "$TARGET"
@@ -92,7 +97,19 @@ cat >> README.md <<'EOF'
 EOF
 commit "2026-12-08T18:44:20+09:00" "Fix tpyo in README"
 
-# --- 5: the commit to drop --------------------------------------------
+# --- 5: a fix that belongs in "Add S3 sync" ---------------------------
+cat > internal/sync/s3.go <<'EOF2'
+package sync
+
+// Push uploads the notes to an S3 bucket.
+func Push(bucket string) error {
+	_ = bucket
+	return nil
+}
+EOF2
+commit "2026-12-09T11:20:31+09:00" "Fix S3 sync build"
+
+# --- 6: the commit to drop --------------------------------------------
 cat > internal/notes/debug.go <<'EOF'
 package notes
 
@@ -112,6 +129,7 @@ package sync
 
 // Push uploads the notes to an S3 bucket, skipping unchanged ones.
 func Push(bucket string) error {
+	_ = bucket
 	return nil
 }
 EOF
@@ -121,7 +139,15 @@ printf '# Design\n\nNotes are plain files.\n' > docs/design.txt
 printf '# Roadmap\n\n- Encryption\n- Mobile app\n' > docs/roadmap.txt
 printf '# Usage\n\n    starling add "title"\n' > docs/usage.txt
 printf '# Changelog\n\n## v0.1.0\n\n- First preview\n' > CHANGELOG.md
-tar -czf dist/starling-v0.1.0.tar.gz cmd internal go.mod README.md LICENSE
+zip -qrX dist/starling-v0.1.0.zip cmd internal go.mod README.md LICENSE
 
 echo "demo project ready at: $TARGET"
 git status --short
+
+# --- the cloud ----------------------------------------------------------
+rm -rf "$CLOUD"
+mkdir -p "$CLOUD/releases/v0.0.9" "$CLOUD/inbox"
+printf '# v0.0.9\n\n- Preview build\n' > "$CLOUD/releases/v0.0.9/NOTES.md"
+printf 'starling v0.0.9\n' > "$CLOUD/releases/v0.0.9/starling-v0.0.9.zip"
+printf '# Meeting notes\n\n- Ship v0.1.0 this week\n' > "$CLOUD/inbox/meeting-notes.md"
+echo "cloud folder ready at: $CLOUD"

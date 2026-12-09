@@ -462,5 +462,8 @@ combination lives in this plugin's `config/` as a Go module.
 - Install with lazy.nvim:
   `{ 'gw31415/goda-filer.vim', dependencies = { 'Shougo/goda.vim' }, build = ':call goda_filer#build()' }`;
   with other managers run `:call goda_filer#build()` once after install and update.
-- The demo is `assets/demo.gif` (and `assets/demo.mp4`), recorded with VHS
-  from `demo/` (`demo/record.sh`; the story is in `demo/README.md`).
+- The demo is `assets/demo.gif` and `assets/demo.mp4` (English subtitles,
+  README.md) and `assets/demo.ja.gif`, `assets/demo.ja.mp4` (Japanese,
+  README.ja.md), recorded with VHS and cut with ffmpeg by
+  `demo/director.py` (the sections and how to re-record are in
+  `demo/README.md`).

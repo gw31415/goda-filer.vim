@@ -1,0 +1,35 @@
+" The Vim configuration of the demo's Vim scene (Vim 9.2+ with +lua):
+" the same filer, the same keys, the same configuration module as
+" ../nvim/init.lua, Vim's own habamax colors.
+set nocompatible encoding=utf-8 termguicolors
+set laststatus=2 noshowmode noruler noshowcmd shortmess+=IcsFW
+set cursorline signcolumn=yes nohlsearch noswapfile viminfo=
+set fillchars=eob:\ ,vert:│
+filetype plugin indent on
+syntax on
+colorscheme habamax
+" Flat: the terminal's own background, a quiet status line.
+highlight Normal guibg=NONE ctermbg=NONE
+highlight EndOfBuffer guibg=NONE ctermbg=NONE
+highlight SignColumn guibg=NONE ctermbg=NONE
+highlight CursorLine guibg=#292e42 cterm=NONE
+highlight StatusLine guifg=#565f89 guibg=NONE gui=NONE cterm=NONE
+highlight StatusLineNC guifg=#3b4261 guibg=NONE gui=NONE cterm=NONE
+
+let s:demo = expand('<sfile>:p:h:h')
+for s:p in ['goda.vim', 'goda-filer.vim']
+  execute 'set runtimepath+=' .. fnameescape(s:demo .. '/plugins/' .. s:p)
+endfor
+let g:goda_filer#config_dir = s:demo .. '/goda-filer'
+
+" Directories open in the filer, as in the Neovim scenes.
+let g:loaded_netrwPlugin = 1
+function s:Open(buf, file) abort
+  if getbufvar(a:buf, '&buftype') ==# '' && isdirectory(a:file) && bufnr() == a:buf
+    call goda_filer#open('local:' .. fnamemodify(a:file, ':p'), #{replace: a:buf})
+  endif
+endfunction
+function s:Later(buf, file) abort
+  call timer_start(0, {-> s:Open(a:buf, a:file)})
+endfunction
+autocmd BufEnter * call s:Later(str2nr(expand('<abuf>')), expand('<afile>'))

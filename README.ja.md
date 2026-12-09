@@ -4,9 +4,9 @@
 
 [English](README.md) | 日本語
 
-![操作の紹介動画](assets/demo.gif)
+![操作の紹介動画](assets/demo.ja.gif)
 
-[動画（MP4）で見る](assets/demo.mp4)
+[動画（MP4）で見る](assets/demo.ja.mp4)
 
 ## 特徴
 
