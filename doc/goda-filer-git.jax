@@ -61,17 +61,17 @@ Git の組み込みのプラグイン（plugins/git、gitstatus、gitlog）が�
 （|goda-filer-plugins|）が既定のリンクとして定義するので、Go の側にこれらの
 プラグインを入れていなくても定義される。カラースキームや設定が優先される。
 
-	グループ			リンク先	使う場所 ~
-	*hl-GodaFilerGitModified*	DiagnosticWarn	変更
-	*hl-GodaFilerGitAdded*		DiagnosticOk	追加
-	*hl-GodaFilerGitStaged*		DiagnosticOk	ステージ済み
-	*hl-GodaFilerGitDeleted*	DiagnosticError	削除
-	*hl-GodaFilerGitConflict*	DiagnosticError	衝突
-	*hl-GodaFilerGitUntracked*	DiagnosticHint	未追跡
-	*hl-GodaFilerGitIgnored*	Comment		無視
-	*hl-GodaFilerGitRefs*		Special		ブランチ・タグ
-	*hl-GodaFilerGitDate*		Number		コミットの日付
-	*hl-GodaFilerGitHash*		Identifier	コミットのハッシュ
-	*hl-GodaFilerGitScope*		Type		件名の頭（feat(ui):）
+グループ			リンク先	使う場所 ~
+*hl-GodaFilerGitModified*	DiagnosticWarn	変更
+*hl-GodaFilerGitAdded*		DiagnosticOk	追加
+*hl-GodaFilerGitStaged*		DiagnosticOk	ステージ済み
+*hl-GodaFilerGitDeleted*	DiagnosticError	削除
+*hl-GodaFilerGitConflict*	DiagnosticError	衝突
+*hl-GodaFilerGitUntracked*	DiagnosticHint	未追跡
+*hl-GodaFilerGitIgnored*	Comment		無視
+*hl-GodaFilerGitRefs*		Special		ブランチ・タグ
+*hl-GodaFilerGitDate*		Number		コミットの日付
+*hl-GodaFilerGitHash*		Identifier	コミットのハッシュ
+*hl-GodaFilerGitScope*		Type		件名の頭（feat(ui):）
 
  vim:tw=78:ts=8:noet:ft=help:norl:

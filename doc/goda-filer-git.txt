@@ -65,17 +65,17 @@ gitlog) use. The Lua plugin lua/goda_filer/plugins/git.lua
 even when these plugins are not in the Go side. Color schemes and your own
 settings take precedence.
 
-	Group				Link		Used for ~
-	*hl-GodaFilerGitModified*	DiagnosticWarn	Modified
-	*hl-GodaFilerGitAdded*		DiagnosticOk	Added
-	*hl-GodaFilerGitStaged*		DiagnosticOk	Staged
-	*hl-GodaFilerGitDeleted*	DiagnosticError	Deleted
-	*hl-GodaFilerGitConflict*	DiagnosticError	Conflict
-	*hl-GodaFilerGitUntracked*	DiagnosticHint	Untracked
-	*hl-GodaFilerGitIgnored*	Comment		Ignored
-	*hl-GodaFilerGitRefs*		Special		Branches and tags
-	*hl-GodaFilerGitDate*		Number		Commit dates
-	*hl-GodaFilerGitHash*		Identifier	Commit hashes
-	*hl-GodaFilerGitScope*		Type		Prefix (feat(ui):)
+Group				Link		Used for ~
+*hl-GodaFilerGitModified*	DiagnosticWarn	Modified
+*hl-GodaFilerGitAdded*		DiagnosticOk	Added
+*hl-GodaFilerGitStaged*		DiagnosticOk	Staged
+*hl-GodaFilerGitDeleted*	DiagnosticError	Deleted
+*hl-GodaFilerGitConflict*	DiagnosticError	Conflict
+*hl-GodaFilerGitUntracked*	DiagnosticHint	Untracked
+*hl-GodaFilerGitIgnored*	Comment		Ignored
+*hl-GodaFilerGitRefs*		Special		Branches and tags
+*hl-GodaFilerGitDate*		Number		Commit dates
+*hl-GodaFilerGitHash*		Identifier	Commit hashes
+*hl-GodaFilerGitScope*		Type		Prefix (feat(ui):)
 
  vim:tw=78:ts=8:noet:ft=help:norl:

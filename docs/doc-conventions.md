@@ -123,33 +123,28 @@ Formatting. The style files are checked in: `.editorconfig` (encoding,
 line ends, indent per file type, 78 columns for help), `.luafmt.toml` and
 `.luafmtignore` (EmmyLua's luafmt), `.rumdl.toml` (rumdl), and
 `scripts/jaspace.py` (a space between Japanese text and the markup next to
-it, in Markdown and in Vim help; it keeps help lines within 78 columns).
-Run everything with:
+it, in Markdown and in Vim help; it keeps help lines within 78 columns and
+right-aligns the heading tags by display width). Run everything with:
 
 ```sh
 scripts/format.sh           # format in place
 scripts/format.sh --check   # change nothing; fail if anything would change
 ```
 
-vimdoc-language-server is not part of it; run it by hand as below.
-
-- Help: vimdoc-language-server 0.2.2 has no config file; always pass
-  `--reflow never` (it joins Japanese lines with spaces). This covers every
-  `doc/goda-filer*.txt` and `.jax` (the main help and one per built-in plugin;
-  the .txt is the English translation of the .jax, kept in step with the
-  same tags). It right-aligns heading tags with spaces, but counts a CJK
-  character as one column, so after it align the headings with Japanese text
-  to column 78 by display width. It also takes a table row that starts with
-  a tag (a Tab, `*hl-...*`, a Tab, the link, a Tab, the use) for a heading
-  tag and drops the rest of the row: it deleted the HIGHLIGHTS tables in
-  fe6b73f. Those two are the only changes it makes to the current files, so
-  after formatting, compare the text with the version before, ignoring
-  whitespace (squeeze blanks with `tr -s` on both, then `diff`), and put
-  back any such rows and headings. Check links with
-  `vimdoc-language-server check` (copy the .jax files as .txt into a
-  temporary directory; it only reads .txt). Unresolved Neovim tags
-  (vim.lsp.start() and the like) and |g:goda#workspace| (goda.vim's help)
-  are expected.
+- Help: every `doc/goda-filer*.txt` and `.jax` (the main help and one per
+  built-in plugin; the .txt is the English translation of the .jax, kept in
+  step with the same tags). format.sh runs vimdoc-language-server 0.2.2
+  with `--reflow never` (it has no config file, and its reflow joins
+  Japanese lines with spaces), then jaspace.py. vimdoc-language-server
+  counts a CJK character as one column when it right-aligns heading tags;
+  jaspace.py aligns them again to column 78 by display width. It also takes
+  an indented line that starts with a tag for a heading tag and drops the
+  rest of the line (it deleted the HIGHLIGHTS tables in fe6b73f), so a table
+  row that starts with a tag is not indented: the HIGHLIGHTS rows (and their
+  header) start in column 1. Check links with `vimdoc-language-server check`
+  (copy the .jax files as .txt into a temporary directory; it only reads
+  .txt). Unresolved Neovim tags (vim.lsp.start() and the like) and
+  |g:goda#workspace| (goda.vim's help) are expected.
 - Lua: EmmyLua's formatter, the `luafmt` command of the emmylua_formatter
   crate (EmmyLuaLs/emmylua-analyzer-rust, the same project as emmylua_ls),
   0.25.1, with `.luafmt.toml` (from

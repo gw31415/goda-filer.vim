@@ -2,3 +2,5 @@
 *.test
 doc/tags
 doc/tags-*
+__pycache__/
+.rumdl_cache/

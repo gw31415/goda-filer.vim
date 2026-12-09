@@ -10,7 +10,9 @@ space, so none is added next to it.
 
 In help files a line that the spaces push past 78 display columns (a CJK
 character counts as 2) is broken, and the rest goes to the front of the
-next line of the same paragraph.
+next line of the same paragraph. The tags of every heading are right-aligned
+to column 78 by display width, which vimdoc-language-server gets wrong for
+Japanese headings (scripts/format.sh runs this script after it).
 
 Usage: scripts/jaspace.py [--check] FILE...
   --check  change nothing; list the files that would change, exit 1 if any
@@ -152,12 +154,16 @@ def vimhelp(text):
             i += 1
             continue
         m = HEADING.match(line)
-        if m:
+        if m and '\t' not in m.group(0):
+            # Right-align the tags to column 78 by display width, also where
+            # nothing was spaced: vimdoc-language-server counts a Japanese
+            # character as one column and leaves such headings misaligned.
             head = space(m.group(1), HELP_TOKEN)
-            if head != m.group(1):
-                tags = m.group(2).strip()
-                pad = WIDTH - width(head) - width(tags)
-                lines[i] = head + ' ' * max(pad, 2) + tags
+            tags = m.group(2).strip()
+            pad = WIDTH - width(head) - width(tags)
+            lines[i] = head + ' ' * max(pad, 2) + tags
+        elif m:
+            pass
         else:
             new = space(line, HELP_TOKEN)
             if new != line and width(new) > WIDTH and '\t' not in new.lstrip('\t') \

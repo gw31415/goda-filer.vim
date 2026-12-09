@@ -669,18 +669,18 @@ HIGHLIGHTS                                             *goda-filer-highlights*
 They are defined as default links (|:highlight-default|), so colorschemes
 and your settings win. They are defined again after |:colorscheme|.
 
-	Group				Link		Used for ~
-	*hl-GodaFilerDirectory*		Directory	Directory names
-	*hl-GodaFilerIcon*		Special		Icons
-	*hl-GodaFilerDirIcon*		Directory	Directory icons
-	*hl-GodaFilerLink*		Constant	Symbolic links
-	*hl-GodaFilerLinkTarget*	Comment		" -> target"
-	*hl-GodaFilerExecutable*	Function	Executable files
-	*hl-GodaFilerEmpty*		Comment		"(empty)" and the like
-	*hl-GodaFilerLabelName*		Normal		The name after a label
-	*hl-GodaFilerNew*		DiffAdd		Lines a save creates
-	*hl-GodaFilerCopy*		DiffChange	Lines a save copies
-	*hl-GodaFilerMoved*		DiffText	Lines moved or renamed
+Group				Link		Used for ~
+*hl-GodaFilerDirectory*		Directory	Directory names
+*hl-GodaFilerIcon*		Special		Icons
+*hl-GodaFilerDirIcon*		Directory	Directory icons
+*hl-GodaFilerLink*		Constant	Symbolic links
+*hl-GodaFilerLinkTarget*	Comment		" -> target"
+*hl-GodaFilerExecutable*	Function	Executable files
+*hl-GodaFilerEmpty*		Comment		"(empty)" and the like
+*hl-GodaFilerLabelName*		Normal		The name after a label
+*hl-GodaFilerNew*		DiffAdd		Lines a save creates
+*hl-GodaFilerCopy*		DiffChange	Lines a save copies
+*hl-GodaFilerMoved*		DiffText	Lines moved or renamed
 
 Steps in the confirm window: GodaFilerOpCreate, GodaFilerOpMove,
 GodaFilerOpCopy, GodaFilerOpTrash, GodaFilerOpDelete, GodaFilerOpWarning,

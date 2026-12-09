@@ -639,18 +639,18 @@ HIGHLIGHTS                                             *goda-filer-highlights*
 既定（|:highlight-default|）のリンクとして定義するので、カラースキームや設
 定が優先される。|:colorscheme| のあとにも定義し直す。
 
-	グループ			リンク先	使う場所 ~
-	*hl-GodaFilerDirectory*		Directory	ディレクトリの名前
-	*hl-GodaFilerIcon*		Special		アイコン
-	*hl-GodaFilerDirIcon*		Directory	ディレクトリのアイコン
-	*hl-GodaFilerLink*		Constant	シンボリックリンク
-	*hl-GodaFilerLinkTarget*	Comment		" -> リンク先"
-	*hl-GodaFilerExecutable*	Function	実行できるファイル
-	*hl-GodaFilerEmpty*		Comment		"(empty)" など
-	*hl-GodaFilerLabelName*		Normal		ラベルの後ろの名前
-	*hl-GodaFilerNew*		DiffAdd		保存で作る行
-	*hl-GodaFilerCopy*		DiffChange	保存で複製する行
-	*hl-GodaFilerMoved*		DiffText	移す・名前を変える行
+グループ			リンク先	使う場所 ~
+*hl-GodaFilerDirectory*		Directory	ディレクトリの名前
+*hl-GodaFilerIcon*		Special		アイコン
+*hl-GodaFilerDirIcon*		Directory	ディレクトリのアイコン
+*hl-GodaFilerLink*		Constant	シンボリックリンク
+*hl-GodaFilerLinkTarget*	Comment		" -> リンク先"
+*hl-GodaFilerExecutable*	Function	実行できるファイル
+*hl-GodaFilerEmpty*		Comment		"(empty)" など
+*hl-GodaFilerLabelName*		Normal		ラベルの後ろの名前
+*hl-GodaFilerNew*		DiffAdd		保存で作る行
+*hl-GodaFilerCopy*		DiffChange	保存で複製する行
+*hl-GodaFilerMoved*		DiffText	移す・名前を変える行
 
 確認のウィンドウの段: GodaFilerOpCreate、GodaFilerOpMove、GodaFilerOpCopy、
 GodaFilerOpTrash、GodaFilerOpDelete、GodaFilerOpWarning、GodaFilerOpFailed、
