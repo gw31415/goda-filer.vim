@@ -43,6 +43,11 @@ local function label_of(op)
   return labels[op.kind] or { op.kind, 'GodaFilerOpMove' }
 end
 
+-- What a backend says, on one line (git's errors have several).
+local function one_line(s)
+  return (s:gsub('%s+$', ''):gsub('%s*\n%s*', ' / '))
+end
+
 local function describe(op)
   local text
   if op.kind == 'move' or op.kind == 'copy' then
@@ -51,12 +56,12 @@ local function describe(op)
     text = dirmark(op, op.dst)
   elseif op.kind == 'edit' or op.kind == 'warning' then
     -- What the backend says.
-    return op.note or ''
+    return one_line(op.note or '')
   else
     text = dirmark(op, op.src)
   end
   if (op.note or '') ~= '' then
-    text = text .. '  (' .. op.note .. ')'
+    text = text .. '  (' .. one_line(op.note) .. ')'
   end
   return text
 end
@@ -98,7 +103,7 @@ local function lines_of(ops, with_status)
     local group = label[2]
     if with_status then
       if op.status == 'failed' then
-        text = text .. '  ✗ ' .. (op.error or '')
+        text = text .. '  ✗ ' .. one_line(op.error or '')
         group = 'GodaFilerOpFailed'
       elseif op.status == 'not_run' then
         text = text .. '  (not run)'
@@ -128,8 +133,9 @@ local function keys_of(buf, plug)
   return table.concat(out, '/')
 end
 
--- on_close: the window closed (by the answer, or by the user).
-local function float(title, lines, marks, footer, on_close)
+-- on_close: the window closed (by the answer, or by the user). asked: by
+-- a command of the user (host.dialog).
+local function float(title, lines, marks, footer, on_close, asked)
   local buf = host.new_buf(true)
   host.set_lines(buf, 1, nil, lines)
   for i, m in ipairs(marks) do
@@ -143,7 +149,7 @@ local function float(title, lines, marks, footer, on_close)
   end
   width = math.min(width, host.o.columns - 4)
   local height = math.min(#lines, host.o.lines - 6)
-  local win = host.dialog(buf, title, width, height, on_close)
+  local win = host.dialog(buf, title, width, height, on_close, asked)
   -- In the window, so that a FileType autocommand's setlocal is in it; the
   -- footer names the keys the ftplugin maps.
   host.bo[buf].filetype = 'goda_filer_confirm'
@@ -176,7 +182,7 @@ function M.ask(plan, cb)
   local buf, win = float(n .. (n == 1 and ' change' or ' changes'), lines, marks, function(b)
     local y, no = keys_of(b, '<Plug>(goda-filer-confirm-yes)'), keys_of(b, '<Plug>(goda-filer-confirm-no)')
     return (y ~= '' and y .. ': save  ' or '') .. (no ~= '' and no .. ': cancel' or '')
-  end, function() finish(false) end)
+  end, function() finish(false) end, true)
   local done = false
   function finish(yes)
     if done then
@@ -204,12 +210,12 @@ function M.report(res)
   for _, op in ipairs(res.ops or {}) do
     if op.status == 'failed' then
       host.notify('goda-filer: the save stopped at a failure: ' .. label_of(op)[1] .. ' ' .. describe(op) .. ': '
-        .. (op.error or ''), host.levels.ERROR)
+        .. one_line(op.error or ''), host.levels.ERROR)
     end
   end
   local lines, marks = lines_of(res.ops, true)
   for _, l in ipairs(res.left or {}) do
-    table.insert(lines, 'Left behind: ' .. l)
+    table.insert(lines, 'Left behind: ' .. one_line(l))
     table.insert(marks, { 0, 'Normal' })
   end
   local close
@@ -220,7 +226,7 @@ function M.report(res)
     if current == close then
       current = nil
     end
-  end)
+  end, false)
   function close()
     current = nil
     if host.win_valid(win) then

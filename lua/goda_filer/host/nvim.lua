@@ -191,8 +191,11 @@ local features = {
 
   has_lsp = true,
 
-  dialog = function(buf, title, width, height, on_close)
-    local win = api.nvim_open_win(buf, true, {
+  dialog = function(buf, title, width, height, on_close, asked)
+    -- Come by itself in another mode than Normal: entered when the user is
+    -- back in Normal mode.
+    local later = not asked and api.nvim_get_mode().mode ~= 'n'
+    local win = api.nvim_open_win(buf, not later, {
       relative = 'editor', width = width, height = height,
       row = math.floor((vim.o.lines - height) / 2) - 1, col = math.floor((vim.o.columns - width) / 2),
       -- 'winborder' when it is set; a title needs a border.
@@ -201,6 +204,16 @@ local features = {
     })
     -- (a long line is read by moving in it)
     vim.wo[win].wrap = false
+    if later then
+      api.nvim_create_autocmd('ModeChanged', {
+        pattern = '*:n', once = true,
+        callback = function()
+          if api.nvim_win_is_valid(win) then
+            api.nvim_set_current_win(win)
+          end
+        end,
+      })
+    end
     api.nvim_create_autocmd('WinClosed', {
       pattern = tostring(win), once = true,
       callback = function() vim.schedule(on_close) end,

@@ -33,6 +33,7 @@ end
 
 local asked, reported
 local real_ask = confirm.ask
+local real_report = confirm.report
 confirm.ask = function(plan, cb)
   asked = plan
   cb(true)
@@ -2331,6 +2332,33 @@ run('round 17: the keys of the confirmation; closed with no answer', function()
   host.close_win(win)
   vim.wait(200, function() return answer ~= nil end)
   check('closed: no', answer, false)
+  -- A map of <Space> (:normal skips a space at the start).
+  local au = vim.api.nvim_create_autocmd('FileType', {
+    pattern = 'goda_filer_confirm',
+    callback = function() vim.cmd('nmap <buffer> <Space> <Plug>(goda-filer-confirm-yes)') end,
+  })
+  answer = nil
+  real_ask(plan, function(yes) answer = yes end)
+  feed('<Space>')
+  vim.wait(200, function() return answer ~= nil end)
+  vim.api.nvim_del_autocmd(au)
+  check('<Space> mapped: yes', answer, true)
+end)
+
+run('round 19: a failure told on several lines', function()
+  local host = require('goda_filer.host')
+  local ok, e = pcall(real_report, {
+    ok = false, left = { 'local:/x\ny' },
+    ops = { { kind = 'delete', src = 'local:/x', status = 'failed', error = 'error: a\nfatal: b\n' } },
+  })
+  check('reported', ok or e, true)
+  local win = vim.fn.has('nvim') == 1 and vim.api.nvim_get_current_win() or vim.fn.popup_list()[1]
+  local text = table.concat(host.get_lines(host.win_buf(win), 1), '|')
+  check('on one line', text:find('error: a / fatal: b', 1, true) ~= nil, true)
+  check('left on one line', text:find('local:/x / y', 1, true) ~= nil, true)
+  package.loaded['goda_filer.confirm'].answer(false)
+  vim.wait(200, function() return not host.win_valid(win) end)
+  check('closed', host.win_valid(win), false)
 end)
 
 run('round 17: 250 lines moved by :move and :sort are no change', function()

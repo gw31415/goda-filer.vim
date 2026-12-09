@@ -704,9 +704,9 @@ For example, |gx| that mounts the entry when it has no local path: >lua
 VIM						*goda-filer-vim*
 
 In Vim (9.2 or later, with |+lua|: tested with LuaJIT and Lua 5.4) the Lua
-side reaches the editor through require('goda_filer.host'): an interface of its
-own (lua/goda_filer/host/meta.lua), in the words of neither editor, with an
-adapter for each (host/nvim.lua, host/vim.lua). 'encoding' must be "utf-8".
+side reaches the editor through require('goda_filer.host'): an interface of
+its own (lua/goda_filer/host/meta.lua), in the words of neither editor, with
+an adapter for each (host/nvim.lua, host/vim.lua). 'encoding' must be "utf-8".
 What differs from Neovim:
 
 - No language client: the problems of a filer buffer are shown after their
@@ -715,10 +715,11 @@ What differs from Neovim:
   show.
 - |ZZ| in a filer buffer saves, and the window stays.
 - The window that asks before a save (and the one that tells a failure) is
-  a |popup|, whose long lines wrap. It takes the keys of Normal mode: the
-  maps of one key of its buffer (|ftplugin| goda_filer_confirm), and j, k,
-  CTRL-E, CTRL-Y, CTRL-D, CTRL-U, CTRL-F, CTRL-B and G, which scroll it.
-  Any other key is eaten (no |:|); CTRL-C closes it, which is "no".
+  a |popup|, whose long lines wrap. Its keys are the maps of one key of its
+  buffer (|ftplugin| goda_filer_confirm), and j, k, CTRL-E, CTRL-Y, CTRL-D,
+  CTRL-U, CTRL-F, CTRL-B and G, which scroll it. Any other key is eaten
+  (no |:|); CTRL-C closes it, which is "no". The one that tells a failure
+  of a save done in the background takes the keys of Normal mode only.
 - Without LuaJIT (its ffi), whether a mount lives (|goda-filer-mount|) is
   told by its process id, not by its lock.
 - A global variable holds a |Funcref| only under a name with a capital

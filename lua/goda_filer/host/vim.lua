@@ -1049,17 +1049,32 @@ local features = {
   setlocal = function(win, name, value)
     win_call(win, function() let('&l:' .. name, opt_arg(value)) end)
   end,
-  dialog = function(buf, title, width, height, on_close)
+  dialog = function(buf, title, width, height, on_close, asked)
     local win
+    -- Come by itself: the keys of Normal mode only, and the maps of the
+    -- other modes kept ('mapping' off stops them in every mode).
+    local function mapping()
+      if vfn.win_gettype(win) == 'popup' then
+        local normal = vfn.mode() == 'n'
+        vfn.popup_setoptions(win, vim.dict({ mapping = normal and 0 or 1 }))
+        if normal then
+          cmd('call feedkeys("\\<Ignore>", "n")')
+        end
+      end
+    end
     win = call('popup_create', { buf, {
       title = ' ' .. title .. ' ', border = {}, padding = { 0, 1, 0, 1 }, pos = 'center',
       minwidth = width, maxwidth = width, minheight = height,
       maxheight = math.max(height, vfn.eval('&lines') - 6),
       -- (wrapped: a popup does not scroll sideways)
-      mapping = 0, zindex = 200, filtermode = 'n', wrap = 1,
+      mapping = 0, zindex = 200, filtermode = asked and 'a' or 'n', wrap = 1,
       -- (closed by popup_close() or CTRL-C)
       callback = function()
         titles[win], dialogs[buf] = nil, nil
+        if not asked then
+          pcall(cmd, 'autocmd! goda_filer_dialog_' .. win)
+          pcall(cmd, 'augroup! goda_filer_dialog_' .. win)
+        end
         schedule(on_close)
       end,
       filter = function(w, key)
@@ -1068,13 +1083,25 @@ local features = {
     } }, 2)
     titles[win] = title
     dialogs[buf] = win
-    -- Vim decided whether to map the next key before the popup came (from a
-    -- timer): that key is taken again, now unmapped ('mapping' off).
-    cmd('call feedkeys("\\<Ignore>", "n")')
+    if asked then
+      -- Vim decided whether to map the next key before the popup came (from
+      -- a timer): that key is taken again, now unmapped ('mapping' off).
+      cmd('call feedkeys("\\<Ignore>", "n")')
+    else
+      autocmd('ModeChanged', { group = augroup('goda_filer_dialog_' .. win), callback = mapping })
+      mapping()
+    end
     return win
   end,
   dialog_footer = function(win, text)
-    call('popup_setoptions', { win, { title = ' ' .. (titles[win] or '') .. ' · ' .. text .. ' ' } }, 2)
+    -- (no footer in a popup: in the title, which the popup is widened for)
+    local title = ' ' .. (titles[win] or '') .. ' · ' .. text .. ' '
+    local width = math.min(vfn.strdisplaywidth(title) - 2, vfn.eval('&columns') - 6)
+    local opts = { title = title }
+    if width > vfn.popup_getoptions(win).minwidth then
+      opts.minwidth, opts.maxwidth = width, width
+    end
+    call('popup_setoptions', { win, opts }, 2)
   end,
   filetype_match = function(path, buf)
     return buf_call(buf, function()
