@@ -41,17 +41,17 @@ local stale = false
 -- Read the filer buffers again on a new Go side, and end the save the old
 -- one was doing. true when it was to be done.
 local function rehost_now()
-	if not stale or rehosting then
-		return false
-	end
-	stale = false
-	rehosting = true
-	local ok, err = pcall(M._rehost)
-	rehosting = false
-	if not ok then
-		host.notify('goda-filer: ' .. tostring(err), host.levels.ERROR)
-	end
-	return true
+  if not stale or rehosting then
+    return false
+  end
+  stale = false
+  rehosting = true
+  local ok, err = pcall(M._rehost)
+  rehosting = false
+  if not ok then
+    host.notify('goda-filer: ' .. tostring(err), host.levels.ERROR)
+  end
+  return true
 end
 
 -- Whether the Go side stopped and the buffers are to be read again. It
@@ -59,33 +59,33 @@ end
 -- the next request or key. (Not in a callback of vim.schedule: one may run
 -- while goda.vim waits for the new Go side to start.)
 local function seen_gone()
-	if not stale and hosted and not rehosting and host.fn['goda#is_running']('filer') == 0 then
-		stale = true
-		hosted = false
-	end
-	return stale
+  if not stale and hosted and not rehosting and host.fn['goda#is_running']('filer') == 0 then
+    stale = true
+    hosted = false
+  end
+  return stale
 end
 
 -- Whether no buffer can be changed now (E565: a 'statusline', an
 -- <expr> map): tried on a scratch buffer of the plugin's.
 local probe
 local function text_locked()
-	if not (probe and host.buf_valid(probe)) then
-		local ok, b = pcall(host.new_buf, true)
-		if not ok then
-			return true
-		end
-		probe = b
-	end
-	local ok, err = pcall(host.set_lines, probe, 1, nil, {})
-	return not ok and tostring(err):find('E565', 1, true) ~= nil
+  if not (probe and host.buf_valid(probe)) then
+    local ok, b = pcall(host.new_buf, true)
+    if not ok then
+      return true
+    end
+    probe = b
+  end
+  local ok, err = pcall(host.set_lines, probe, 1, nil, {})
+  return not ok and tostring(err):find('E565', 1, true) ~= nil
 end
 
 -- The Go side stopped: read the filer buffers again now (from a request,
 -- a command or a key; not where the text cannot change). true when it had.
 local function host_gone()
-	seen_gone()
-	return rehost_now()
+  seen_gone()
+  return rehost_now()
 end
 M._host_gone = host_gone
 
@@ -95,38 +95,38 @@ local restarted = 'goda-filer: the Go side stopped (goda_filer#build(), or it en
 -- The requests that name a buffer or an entry of the Go side that was
 -- stopped (the others do not need what it knew).
 local of_old = {
-	apply = true,
-	check = true,
-	close = true,
-	discard = true,
-	entries = true,
-	entry = true,
-	expand = true,
-	plan = true,
-	render = true,
-	root = true
+  apply = true,
+  check = true,
+  close = true,
+  discard = true,
+  entries = true,
+  entry = true,
+  expand = true,
+  plan = true,
+  render = true,
+  root = true
 }
 local function call(wait, method, args)
-	if host_gone() and of_old[method] then
-		error(restarted, 0)
-	end
-	if saving and method ~= 'cancel' then
-		error('goda-filer: saving, wait for it or cancel it (require("goda_filer").cancel())', 0)
-	end
-	local ok, res = pcall(host.fn['goda_filer#internal#goda#request'], method, args, wait)
-	if ok then
-		hosted = true
-		return res
-	end
-	error(res, 0)
+  if host_gone() and of_old[method] then
+    error(restarted, 0)
+  end
+  if saving and method ~= 'cancel' then
+    error('goda-filer: saving, wait for it or cancel it (require("goda_filer").cancel())', 0)
+  end
+  local ok, res = pcall(host.fn['goda_filer#internal#goda#request'], method, args, wait)
+  if ok then
+    hosted = true
+    return res
+  end
+  error(res, 0)
 end
 
 local function req(method, ...)
-	return call(false, method, { ... })
+  return call(false, method, { ... })
 end
 
 local function req_wait(method, ...)
-	return call(true, method, { ... })
+  return call(true, method, { ... })
 end
 
 -- The errors of a public function that returns them (quietly()) in place
@@ -134,34 +134,34 @@ end
 local collected
 
 local function notify(msg, level)
-	-- An error thrown by a public function names the plugin already.
-	msg = tostring(msg):gsub('^goda%-filer: ', '')
-	if collected and (level or 0) >= host.levels.WARN then
-		table.insert(collected, msg)
-		return
-	end
-	host.notify('goda-filer: ' .. msg, level or host.levels.INFO)
+  -- An error thrown by a public function names the plugin already.
+  msg = tostring(msg):gsub('^goda%-filer: ', '')
+  if collected and (level or 0) >= host.levels.WARN then
+    table.insert(collected, msg)
+    return
+  end
+  host.notify('goda-filer: ' .. msg, level or host.levels.INFO)
 end
 
 -- f(...), with the errors and warnings it would tell returned: its result,
 -- or nil and the first of them.
 local function quietly(f, ...)
-	local outer = collected
-	collected = {}
-	local ok, res = pcall(f, ...)
-	local msgs = collected
-	collected = outer
-	if not ok then
-		return nil, (tostring(res):gsub('^goda%-filer: ', ''))
-	end
-	if res == nil and msgs[1] then
-		return nil, msgs[1]
-	end
-	-- Done, with warnings on the way: those are told.
-	for _, m in ipairs(msgs) do
-		notify(m, host.levels.WARN)
-	end
-	return res
+  local outer = collected
+  collected = {}
+  local ok, res = pcall(f, ...)
+  local msgs = collected
+  collected = outer
+  if not ok then
+    return nil, (tostring(res):gsub('^goda%-filer: ', ''))
+  end
+  if res == nil and msgs[1] then
+    return nil, msgs[1]
+  end
+  -- Done, with warnings on the way: those are told.
+  for _, m in ipairs(msgs) do
+    notify(m, host.levels.WARN)
+  end
+  return res
 end
 M._quietly = quietly
 
@@ -169,13 +169,13 @@ M._quietly = quietly
 -- chain of the calls that carried it ("...Error invoking 'filer.read' on
 -- channel 4:").
 local function errmsg(e)
-	e = tostring(e)
-	e = e:match(".*Error invoking '[^']*' on channel %d+:%s*(.*)$") or e
-	e = e:gsub('^Vim:', ''):gsub('^vim/_editor%.lua:%d+: ', ''):gsub('^Vim%(%a+%):', '')
-	-- Where in Vim script it was thrown.
-	e = e:gsub('^command line%.%..-, line %d+: ', ''):gsub('^function .-, line %d+: ', '')
-	e = util.trim(e):gsub('^goda%-filer: ', '')
-	return e
+  e = tostring(e)
+  e = e:match(".*Error invoking '[^']*' on channel %d+:%s*(.*)$") or e
+  e = e:gsub('^Vim:', ''):gsub('^vim/_editor%.lua:%d+: ', ''):gsub('^Vim%(%a+%):', '')
+  -- Where in Vim script it was thrown.
+  e = e:gsub('^command line%.%..-, line %d+: ', ''):gsub('^function .-, line %d+: ', '')
+  e = util.trim(e):gsub('^goda%-filer: ', '')
+  return e
 end
 
 -- The state of the filer buffers: buf -> {spec, root, meta (id -> line),
@@ -200,54 +200,54 @@ local bufs = {}
 M._bufs = bufs
 
 local function is_filer(buf)
-	return bufs[buf] ~= nil and host.buf_valid(buf)
+  return bufs[buf] ~= nil and host.buf_valid(buf)
 end
 
 -- A filer buffer with its text: one unloaded (:bdelete) has none, and is
 -- read again when it is shown.
 local function live(buf)
-	return is_filer(buf) and host.buf_loaded(buf)
+  return is_filer(buf) and host.buf_loaded(buf)
 end
 
 local function lines_of(buf)
-	return host.get_lines(buf, 1)
+  return host.get_lines(buf, 1)
 end
 
 -- Whether the text of buf is lines. A buffer holds at least one line, so
 -- an empty listing ({}) shows as one empty line ({ '' }): that is no edit.
 local function same_text(buf, lines)
-	local now = lines_of(buf)
-	if #lines == 0 and #now == 1 and now[1] == '' then
-		return true
-	end
-	return util.deep_equal(now, lines)
+  local now = lines_of(buf)
+  if #lines == 0 and #now == 1 and now[1] == '' then
+    return true
+  end
+  return util.deep_equal(now, lines)
 end
 
 -- The base of buf, or nil and an error.
 local function current(buf)
-	local s = bufs[buf].base
-	if not s then
-		return nil, 'not loaded'
-	end
-	return s
+  local s = bufs[buf].base
+  if not s then
+    return nil, 'not loaded'
+  end
+  return s
 end
 
 -- Whole labels of entries of buf set apart from their lines
 -- (M.set_label), not saved yet.
 local function has_labels(buf)
-	return next(bufs[buf].labels or {}) ~= nil
+  return next(bufs[buf].labels or {}) ~= nil
 end
 
 -- 'modified' of buf: its text is not its base, or a whole label was set.
 -- (Vim's own flag would say that a directory opened is a change.)
 local function update_modified(buf)
-	if not live(buf) then
-		return
-	end
-	local s = bufs[buf].base
-	if s then
-		host.bo[buf].modified = not same_text(buf, s.lines) or has_labels(buf)
-	end
+  if not live(buf) then
+    return
+  end
+  local s = bufs[buf].base
+  if s then
+    host.bo[buf].modified = not same_text(buf, s.lines) or has_labels(buf)
+  end
 end
 
 local watch
@@ -255,79 +255,79 @@ local watch
 -- Note the text of buf as it is now, so that the next change can be told
 -- apart (lines put in, see paste.lua), with its cursor line.
 local function settle(buf)
-	local st = bufs[buf]
-	if not (st and live(buf)) then
-		return
-	end
-	st.prev = lines_of(buf)
-	st.rows = {}
-	for i = 1, #st.prev do
-		st.rows[i] = { o = i }
-	end
-	watch(buf)
-	st.prev_seq = host.buf_call(buf, function () return host.fn.undotree().seq_last end)
-	if host.current_buf() == buf then
-		st.cur = (host.cursor(0))
-	end
+  local st = bufs[buf]
+  if not (st and live(buf)) then
+    return
+  end
+  st.prev = lines_of(buf)
+  st.rows = {}
+  for i = 1, #st.prev do
+    st.rows[i] = { o = i }
+  end
+  watch(buf)
+  st.prev_seq = host.buf_call(buf, function () return host.fn.undotree().seq_last end)
+  if host.current_buf() == buf then
+    st.cur = (host.cursor(0))
+  end
 end
 
 -- The open directories of lines (exp) with no line under them: they were
 -- read empty. Without this, an open empty directory would look closed (no
 -- line under it) and open again on a toggle.
 local function empty_of(exp, lines)
-	local out = {}
-	for i, l in ipairs(lines) do
-		local p = view.parse(l)
-		if p.id and exp[p.id] then
-			local j = i + 1
-			while lines[j] and util.trim(lines[j]) == '' do
-				j = j + 1
-			end
-			if not (lines[j] and view.parse(lines[j]).indent > p.indent) then
-				out[p.id] = true
-			end
-		end
-	end
-	return out
+  local out = {}
+  for i, l in ipairs(lines) do
+    local p = view.parse(l)
+    if p.id and exp[p.id] then
+      local j = i + 1
+      while lines[j] and util.trim(lines[j]) == '' do
+        j = j + 1
+      end
+      if not (lines[j] and view.parse(lines[j]).indent > p.indent) then
+        out[p.id] = true
+      end
+    end
+  end
+  return out
 end
 
 local function set_base(buf, exp, hidden, lines)
-	bufs[buf].base = { exp = exp, hidden = hidden, lines = lines, empty = empty_of(exp, lines) }
-	settle(buf)
+  bufs[buf].base = { exp = exp, hidden = hidden, lines = lines, empty = empty_of(exp, lines) }
+  settle(buf)
 end
 
 local function is_dir(st, p)
-	local meta = p.id and st.meta[p.id]
-	return p.dir or (meta and (meta.type == 'dir' or meta.linkdir)) and true or false
+  local meta = p.id and st.meta[p.id]
+  return p.dir or (meta and (meta.type == 'dir' or meta.linkdir)) and true or false
 end
 
 -- Lines just put into buf take the indent of where they land (paste.lua).
 -- Only a new change (not an undo or a redo) that only puts lines in.
 local function reindent_put(buf)
-	local st = bufs[buf]
-	if not (st and st.prev) or not host.bo[buf].modifiable then
-		return
-	end
-	local ut = host.fn.undotree()
-	if ut.seq_cur ~= ut.seq_last or ut.seq_last <= (st.prev_seq or 0) then
-		return
-	end
-	local new = lines_of(buf)
-	local s, k = paste.inserted(st.prev, new, host.mark(buf, '['))
-	if not s then
-		return
-	end
-	local block = paste.reindent(st.prev, new, s, k, st.cur, function (p) return is_dir(st, p) end)
-	if not block then
-		return
-	end
-	-- One undo step with the put.
-	pcall(host.cmd, 'undojoin')
-	host.set_lines(buf, s, s - 1 + k, block)
-	local row = (host.cursor(0))
-	if row >= s and row < s + k then
-		host.set_cursor(0, row, view.parse(block[row - s + 1]).col)
-	end
+  local st = bufs[buf]
+  if not (st and st.prev) or not host.bo[buf].modifiable then
+    return
+  end
+  local ut = host.fn.undotree()
+  if ut.seq_cur ~= ut.seq_last or ut.seq_last <= (st.prev_seq or 0) then
+    return
+  end
+  local new = lines_of(buf)
+  local s, k = paste.inserted(st.prev, new, host.mark(buf, '['))
+  if not s then
+    return
+  end
+  local block = paste.reindent(st.prev, new, s, k, st.cur, function (p) return is_dir(st, p) end)
+  if not block then
+    return
+  end
+  -- One undo step with the put.
+  pcall(host.cmd, 'undojoin')
+  host.set_lines(buf, s, s - 1 + k, block)
+  local row = (host.cursor(0))
+  if row >= s and row < s + k then
+    host.set_cursor(0, row, view.parse(block[row - s + 1]).col)
+  end
 end
 
 -- Where each line of buf came from since settle(), told by watch_lines:
@@ -336,49 +336,49 @@ end
 -- <BS>, I)}. A change of whole lines (dd, p, Vp, O) removes and puts in
 -- lines; a change inside lines (J, <CR> in a name, o) keeps the first.
 local function touch(st, lnum, inside, removed, added)
-	local rows = st.rows
-	if not rows then
-		return
-	end
-	local first = lnum
-	if inside then
-		if rows[lnum] then
-			rows[lnum].inline = true
-		end
-		first = lnum + 1
-	end
-	for _ = 1, removed do
-		table.remove(rows, first)
-	end
-	for _ = 1, added do
-		table.insert(rows, math.min(first, #rows + 1), {})
-	end
+  local rows = st.rows
+  if not rows then
+    return
+  end
+  local first = lnum
+  if inside then
+    if rows[lnum] then
+      rows[lnum].inline = true
+    end
+    first = lnum + 1
+  end
+  for _ = 1, removed do
+    table.remove(rows, first)
+  end
+  for _ = 1, added do
+    table.insert(rows, math.min(first, #rows + 1), {})
+  end
 end
 
 -- Watch the changes of buf (touch), again after :edit or :bdelete, which
 -- end the watch.
 local watching = {}
 watch = function (buf)
-	if watching[buf] or not host.buf_loaded(buf) then
-		return
-	end
-	watching[buf] = host.watch_lines(
-		buf,
-		function (b, lnum, inside, removed, added)
-			local st = bufs[b]
-			if st then
-				touch(st, lnum, inside, removed, added)
-			end
-		end,
-		function (b)
-			watching[b] = nil
-			host.schedule(function ()
-				if bufs[b] and host.buf_valid(b) then
-					watch(b)
-				end
-			end)
-		end
-	) or nil
+  if watching[buf] or not host.buf_loaded(buf) then
+    return
+  end
+  watching[buf] = host.watch_lines(
+    buf,
+    function (b, lnum, inside, removed, added)
+      local st = bufs[b]
+      if st then
+        touch(st, lnum, inside, removed, added)
+      end
+    end,
+    function (b)
+      watching[b] = nil
+      host.schedule(function ()
+        if bufs[b] and host.buf_valid(b) then
+          watch(b)
+        end
+      end)
+    end
+  ) or nil
 end
 
 -- The hidden ID is text, and standard commands reach it: cc, S and :s
@@ -391,144 +391,144 @@ end
 -- the ID of the line it replaced, when no line has it. A line emptied
 -- (S<Esc>) gets it back when text is typed on it again.
 local function keep_ids(buf)
-	local st = bufs[buf]
-	if not (st and st.prev) or not host.bo[buf].modifiable then
-		return
-	end
-	-- Not after an undo (a redo to the tip brings the IDs back itself).
-	local ut = host.buf_call(buf, host.fn.undotree)
-	if ut.seq_cur ~= ut.seq_last then
-		return
-	end
-	local new = lines_of(buf)
-	local rows = watching[buf] and st.rows and #st.rows == #new and st.rows or nil
-	local same = #new == #st.prev
-	if not same then
-		st.lost = nil
-	end
-	st.lost = st.lost or {}
-	local has = {}
-	for _, l in ipairs(new) do
-		local id = view.parse(l).id
-		if id then
-			has[id] = true
-		end
-	end
-	local fix = {}
-	for i, l in ipairs(new) do
-		-- The line it was, and how it changed.
-		local o, inline
-		if rows then
-			o, inline = rows[i].o, rows[i].inline
-		elseif same then
-			o = i
-		end
-		local prev = o and st.prev[o]
-		if not prev and same and not view.parse(l).id then
-			-- Put whole with no ID in place of the line there.
-			o, prev = i, st.prev[i]
-		end
-		local was = view.parse(prev or '')
-		local lost = o and st.lost[o]
-		if not was.id and lost and util.trim(prev) == '' then
-			was = { id = lost.id, col = #lost.prefix }
-			prev = lost.prefix
-			inline = true
-		end
-		local now = view.parse(l)
-		if was.id and l ~= prev and (inline or (not now.id and not has[was.id])) then
-			local tag = '/' .. was.id .. ' '
-			local indent = l:match('^[ \t]*')
-			local rest = l:sub(#indent + 1)
-			local name
-			if util.trim(l) == '' then
-				-- Emptied: given back when typed again.
-				if same then
-					st.lost[i] = { id = was.id, prefix = prev:sub(1, was.col) }
-				end
-			elseif now.id then
-				if now.id ~= was.id then
-					name = l:sub(now.col + 1)
-				end
-			else
-				local at = rest:find(tag, 2, true)
-				if at then
-					-- Text put before the ID.
-					name = rest:sub(1, at - 1) .. rest:sub(at + #tag)
-				else
-					-- What is left of the ID, if anything.
-					local k = 0
-					while k < #tag and rest:sub(k + 1, k + 1) == tag:sub(k + 1, k + 1) do
-						k = k + 1
-					end
-					name = rest:sub(k >= 2 and k + 1 or 1)
-				end
-			end
-			if name then
-				fix[i] = prev:sub(1, was.col - #tag) .. tag .. name
-				has[was.id] = true
-				st.lost[i] = nil
-			end
-		end
-	end
-	if next(fix) == nil then
-		return
-	end
-	host.buf_call(buf, function ()
-		pcall(host.cmd, 'undojoin')
-		local here = host.current_buf() == buf
-		local row, col = host.cursor(0)
-		for i, l in pairs(fix) do
-			local old = new[i]
-			host.set_lines(buf, i, i, { l })
-			if here and i == row then
-				host.set_cursor(0, row, math.max(col + #l - #old, view.parse(l).col))
-			end
-		end
-	end)
+  local st = bufs[buf]
+  if not (st and st.prev) or not host.bo[buf].modifiable then
+    return
+  end
+  -- Not after an undo (a redo to the tip brings the IDs back itself).
+  local ut = host.buf_call(buf, host.fn.undotree)
+  if ut.seq_cur ~= ut.seq_last then
+    return
+  end
+  local new = lines_of(buf)
+  local rows = watching[buf] and st.rows and #st.rows == #new and st.rows or nil
+  local same = #new == #st.prev
+  if not same then
+    st.lost = nil
+  end
+  st.lost = st.lost or {}
+  local has = {}
+  for _, l in ipairs(new) do
+    local id = view.parse(l).id
+    if id then
+      has[id] = true
+    end
+  end
+  local fix = {}
+  for i, l in ipairs(new) do
+    -- The line it was, and how it changed.
+    local o, inline
+    if rows then
+      o, inline = rows[i].o, rows[i].inline
+    elseif same then
+      o = i
+    end
+    local prev = o and st.prev[o]
+    if not prev and same and not view.parse(l).id then
+      -- Put whole with no ID in place of the line there.
+      o, prev = i, st.prev[i]
+    end
+    local was = view.parse(prev or '')
+    local lost = o and st.lost[o]
+    if not was.id and lost and util.trim(prev) == '' then
+      was = { id = lost.id, col = #lost.prefix }
+      prev = lost.prefix
+      inline = true
+    end
+    local now = view.parse(l)
+    if was.id and l ~= prev and (inline or (not now.id and not has[was.id])) then
+      local tag = '/' .. was.id .. ' '
+      local indent = l:match('^[ \t]*')
+      local rest = l:sub(#indent + 1)
+      local name
+      if util.trim(l) == '' then
+        -- Emptied: given back when typed again.
+        if same then
+          st.lost[i] = { id = was.id, prefix = prev:sub(1, was.col) }
+        end
+      elseif now.id then
+        if now.id ~= was.id then
+          name = l:sub(now.col + 1)
+        end
+      else
+        local at = rest:find(tag, 2, true)
+        if at then
+          -- Text put before the ID.
+          name = rest:sub(1, at - 1) .. rest:sub(at + #tag)
+        else
+          -- What is left of the ID, if anything.
+          local k = 0
+          while k < #tag and rest:sub(k + 1, k + 1) == tag:sub(k + 1, k + 1) do
+            k = k + 1
+          end
+          name = rest:sub(k >= 2 and k + 1 or 1)
+        end
+      end
+      if name then
+        fix[i] = prev:sub(1, was.col - #tag) .. tag .. name
+        has[was.id] = true
+        st.lost[i] = nil
+      end
+    end
+  end
+  if next(fix) == nil then
+    return
+  end
+  host.buf_call(buf, function ()
+    pcall(host.cmd, 'undojoin')
+    local here = host.current_buf() == buf
+    local row, col = host.cursor(0)
+    for i, l in pairs(fix) do
+      local old = new[i]
+      host.set_lines(buf, i, i, { l })
+      if here and i == row then
+        host.set_cursor(0, row, math.max(col + #l - #old, view.parse(l).col))
+      end
+    end
+  end)
 end
 
 -- {hidden, expanded} of a base, for the Go side.
 local function state_of(s)
-	local ids = {}
-	for id in pairs(s.exp) do
-		table.insert(ids, id)
-	end
-	table.sort(ids)
-	return { hidden = s.hidden, expanded = ids }
+  local ids = {}
+  for id in pairs(s.exp) do
+    table.insert(ids, id)
+  end
+  table.sort(ids)
+  return { hidden = s.hidden, expanded = ids }
 end
 
 -- The IDs on lines.
 local function ids_of(lines)
-	local out = {}
-	for _, l in ipairs(lines) do
-		local id = view.parse(l).id
-		if id then
-			table.insert(out, id)
-		end
-	end
-	return out
+  local out = {}
+  for _, l in ipairs(lines) do
+    local id = view.parse(l).id
+    if id then
+      table.insert(out, id)
+    end
+  end
+  return out
 end
 
 -- The edits of the modified filer buffers, for the Go side.
 local function edits()
-	local out = {}
-	for buf, st in pairs(bufs) do
-		if live(buf) and st.base and (not same_text(buf, st.base.lines) or has_labels(buf)) then
-			local labels = {}
-			for id, text in pairs(st.labels or {}) do
-				table.insert(labels, { id = id, text = text })
-			end
-			table.insert(out, {
-				buf = buf,
-				uri = host.buf_uri(buf),
-				lines = lines_of(buf),
-				visible = ids_of(st.base.lines),
-				labels = labels
-			})
-		end
-	end
-	return out
+  local out = {}
+  for buf, st in pairs(bufs) do
+    if live(buf) and st.base and (not same_text(buf, st.base.lines) or has_labels(buf)) then
+      local labels = {}
+      for id, text in pairs(st.labels or {}) do
+        table.insert(labels, { id = id, text = text })
+      end
+      table.insert(out, {
+        buf = buf,
+        uri = host.buf_uri(buf),
+        lines = lines_of(buf),
+        visible = ids_of(st.base.lines),
+        labels = labels
+      })
+    end
+  end
+  return out
 end
 
 -- The problems of each filer buffer, as the last check found them: buf ->
@@ -543,108 +543,108 @@ local problems = {}
 -- side is asked even when no buffer has edits once there were problems: it
 -- tells the language server that they are gone.
 local function recolor()
-	if saving then
-		return
-	end
-	local es = edits()
-	local ok, res = true, { states = {}, problems = {} }
-	if #es > 0 or next(problems) then
-		ok, res = pcall(req, 'check', es)
-	end
-	local by = {}
-	for _, e in ipairs(es) do
-		by[e.buf] = e.lines
-	end
-	for _, st in pairs(bufs) do
-		st.states = nil
-	end
-	for _, r in ipairs(ok and res.states or {}) do
-		local st, lines = bufs[r.buf], by[r.buf]
-		if st and lines then
-			st.states = {}
-			for i, state in ipairs(r.states) do
-				if lines[i] then
-					st.states[lines[i]] = state
-				end
-			end
-		end
-	end
-	local probs = {}
-	for buf, st in pairs(bufs) do
-		if live(buf) then
-			view.decorate(buf, st)
-			probs[buf] = {}
-		end
-	end
-	for _, p in ipairs(ok and res.problems or {}) do
-		if probs[p.buf] then
-			table.insert(probs[p.buf], p)
-		end
-	end
-	local now = {}
-	for buf, list in pairs(probs) do
-		if #list > 0 then
-			now[buf] = list
-		end
-	end
-	problems = now
-	-- Without the language server (g:goda_filer_lsp false), the problems go
-	-- to vim.diagnostic directly.
-	if not (config.get('lsp') and host.has_lsp) then
-		for buf in pairs(probs) do
-			local ds = {}
-			for _, p in ipairs(probs[buf]) do
-				table.insert(ds, {
-					lnum = p.line + 1,
-					col = p.col,
-					end_col = p.end_col,
-					severity = p.severity,
-					code = p.code,
-					message = p.message,
-					source = 'goda-filer'
-				})
-			end
-			host.set_diagnostics(buf, ds)
-		end
-	end
+  if saving then
+    return
+  end
+  local es = edits()
+  local ok, res = true, { states = {}, problems = {} }
+  if #es > 0 or next(problems) then
+    ok, res = pcall(req, 'check', es)
+  end
+  local by = {}
+  for _, e in ipairs(es) do
+    by[e.buf] = e.lines
+  end
+  for _, st in pairs(bufs) do
+    st.states = nil
+  end
+  for _, r in ipairs(ok and res.states or {}) do
+    local st, lines = bufs[r.buf], by[r.buf]
+    if st and lines then
+      st.states = {}
+      for i, state in ipairs(r.states) do
+        if lines[i] then
+          st.states[lines[i]] = state
+        end
+      end
+    end
+  end
+  local probs = {}
+  for buf, st in pairs(bufs) do
+    if live(buf) then
+      view.decorate(buf, st)
+      probs[buf] = {}
+    end
+  end
+  for _, p in ipairs(ok and res.problems or {}) do
+    if probs[p.buf] then
+      table.insert(probs[p.buf], p)
+    end
+  end
+  local now = {}
+  for buf, list in pairs(probs) do
+    if #list > 0 then
+      now[buf] = list
+    end
+  end
+  problems = now
+  -- Without the language server (g:goda_filer_lsp false), the problems go
+  -- to vim.diagnostic directly.
+  if not (config.get('lsp') and host.has_lsp) then
+    for buf in pairs(probs) do
+      local ds = {}
+      for _, p in ipairs(probs[buf]) do
+        table.insert(ds, {
+          lnum = p.line + 1,
+          col = p.col,
+          end_col = p.end_col,
+          severity = p.severity,
+          code = p.code,
+          message = p.message,
+          source = 'goda-filer'
+        })
+      end
+      host.set_diagnostics(buf, ds)
+    end
+  end
 end
 
 local recolor_pending = false
 
 local function recolor_later()
-	if recolor_pending then
-		return
-	end
-	recolor_pending = true
-	host.schedule(function ()
-		recolor_pending = false
-		recolor()
-	end)
+  if recolor_pending then
+    return
+  end
+  recolor_pending = true
+  host.schedule(function ()
+    recolor_pending = false
+    recolor()
+  end)
 end
 
 local function exp_of(lines)
-	local exp = {}
-	for _, l in ipairs(lines) do
-		if l.expanded then
-			exp[l.id] = true
-		end
-	end
-	return exp
+  local exp = {}
+  for _, l in ipairs(lines) do
+    if l.expanded then
+      exp[l.id] = true
+    end
+  end
+  return exp
 end
 
 -- exp_of(lines), keeping from old the directories not on lines: those
 -- inside a closed directory, which open again with it as they were.
 local function exp_kept(old, lines)
-	local exp, shown = exp_of(lines), {}
-	for _, l in ipairs(lines) do
-		shown[l.id] = true
-	end
-	for id in pairs(old or {}) do
-		if not shown[id] then
-			exp[id] = true
-		end
-	end
-	return exp
+  local exp, shown = exp_of(lines), {}
+  for _, l in ipairs(lines) do
+    shown[l.id] = true
+  end
+  for id in pairs(old or {}) do
+    if not shown[id] then
+      exp[id] = true
+    end
+  end
+  return exp
 end
 
 -- User GodaFilerRead, data {buf, spec, reason}: buf read the disk, for
@@ -653,10 +653,10 @@ end
 -- open then is the user's: the Git status all open, say (run('expand_all',
 -- buf)).
 local function read_event(buf, reason)
-	local st = bufs[buf]
-	if st then
-		host.fire_user('GodaFilerRead', { buf = buf, spec = st.spec, reason = reason })
-	end
+  local st = bufs[buf]
+  if st then
+    host.fire_user('GodaFilerRead', { buf = buf, spec = st.spec, reason = reason })
+  end
 end
 
 -- Where the language server listens ({pipe} or {host, port}), false when
@@ -669,22 +669,22 @@ local lsp_addr
 -- describes the labels. Set it up as any client (vim.diagnostic.config,
 -- LspAttach, where client.name tells it). Not with g:goda_filer_lsp false.
 local function attach_lsp(buf)
-	if not (config.get('lsp') and host.has_lsp) then
-		return
-	end
-	if lsp_addr == nil then
-		local ok, addr = pcall(req, 'lsp')
-		if not ok then
-			notify('no language server: ' .. errmsg(addr), host.levels.WARN)
-			lsp_addr = false
-		else
-			lsp_addr = addr
-		end
-	end
-	if not lsp_addr then
-		return
-	end
-	host.lsp_attach(buf, lsp_addr)
+  if not (config.get('lsp') and host.has_lsp) then
+    return
+  end
+  if lsp_addr == nil then
+    local ok, addr = pcall(req, 'lsp')
+    if not ok then
+      notify('no language server: ' .. errmsg(addr), host.levels.WARN)
+      lsp_addr = false
+    else
+      lsp_addr = addr
+    end
+  end
+  if not lsp_addr then
+    return
+  end
+  host.lsp_attach(buf, lsp_addr)
 end
 
 -- Read the disk again for buf, with the directories of its state open
@@ -693,45 +693,45 @@ end
 local rename_moved
 
 local function reload(buf, reason, flip_hidden, quiet)
-	local st = bufs[buf]
-	local state = state_of(st.base)
-	if flip_hidden then
-		state.hidden = not state.hidden
-	end
-	local ok, page = pcall(req_wait, 'render', buf, state)
-	if not ok then
-		notify(errmsg(page), host.levels.ERROR)
-		return false
-	end
-	st.root = page.root
-	-- A save moved the directory (or one it is in): the buffer shows it
-	-- where it is now.
-	if page.root.spec and page.root.spec ~= st.spec then
-		st.spec = page.root.spec
-		st.moved = true
-	end
-	st.labels = {}
-	local texts = view.texts(page.lines, st)
-	view.reset(buf, texts)
-	st.holds = {}
-	set_base(buf, exp_kept(st.base.exp, page.lines), state.hidden, texts)
-	host.bo[buf].modifiable = not page.root.read_only
-	view.decorate(buf, st)
-	if not quiet then
-		rename_moved({ buf })
-		read_event(buf, reason)
-	end
-	return true
+  local st = bufs[buf]
+  local state = state_of(st.base)
+  if flip_hidden then
+    state.hidden = not state.hidden
+  end
+  local ok, page = pcall(req_wait, 'render', buf, state)
+  if not ok then
+    notify(errmsg(page), host.levels.ERROR)
+    return false
+  end
+  st.root = page.root
+  -- A save moved the directory (or one it is in): the buffer shows it
+  -- where it is now.
+  if page.root.spec and page.root.spec ~= st.spec then
+    st.spec = page.root.spec
+    st.moved = true
+  end
+  st.labels = {}
+  local texts = view.texts(page.lines, st)
+  view.reset(buf, texts)
+  st.holds = {}
+  set_base(buf, exp_kept(st.base.exp, page.lines), state.hidden, texts)
+  host.bo[buf].modifiable = not page.root.read_only
+  view.decorate(buf, st)
+  if not quiet then
+    rename_moved({ buf })
+    read_event(buf, reason)
+  end
+  return true
 end
 
 -- Read the directory of buf again (refused when it has edits).
 local function refresh(buf)
-	update_modified(buf)
-	if host.bo[buf].modified then
-		notify('save or undo the changes before reading the directory again', host.levels.WARN)
-		return false
-	end
-	return reload(buf, 'reload')
+  update_modified(buf)
+  if host.bo[buf].modified then
+    notify('save or undo the changes before reading the directory again', host.levels.WARN)
+    return false
+  end
+  return reload(buf, 'reload')
 end
 
 -- Open the directories that the current undo state holds closed (set
@@ -743,40 +743,40 @@ local reopen
 -- is first shown, so that the setlocal of an ftplugin is of that window
 -- and not of the window that Neovim makes for an autocommand.
 local function set_filetype(buf, ft, again)
-	if host.bo[buf].filetype == ft then
-		-- (:edit keeps 'filetype' and clears the syntax items, which hide the
-		-- IDs in Vim)
-		local syn = host.bo[buf].syntax
-		if again and syn ~= '' then
-			host.bo[buf].syntax = syn
-		end
-		return
-	end
-	if #host.fn.win_findbuf(buf) > 0 then
-		host.bo[buf].filetype = ft
-		return
-	end
-	host.autocmd('BufWinEnter', {
-		group = host.augroup('goda_filer_filetype_' .. buf),
-		buffer = buf,
-		once = true,
-		callback = function ()
-			if host.bo[buf].filetype ~= ft then
-				host.bo[buf].filetype = ft
-			end
-		end
-	})
+  if host.bo[buf].filetype == ft then
+    -- (:edit keeps 'filetype' and clears the syntax items, which hide the
+    -- IDs in Vim)
+    local syn = host.bo[buf].syntax
+    if again and syn ~= '' then
+      host.bo[buf].syntax = syn
+    end
+    return
+  end
+  if #host.fn.win_findbuf(buf) > 0 then
+    host.bo[buf].filetype = ft
+    return
+  end
+  host.autocmd('BufWinEnter', {
+    group = host.augroup('goda_filer_filetype_' .. buf),
+    buffer = buf,
+    once = true,
+    callback = function ()
+      if host.bo[buf].filetype ~= ft then
+        host.bo[buf].filetype = ft
+      end
+    end
+  })
 end
 
 -- The options of a filer buffer. :bdelete clears those that are not
 -- set when it is read again (filetype, so the syntax that hides the IDs).
 local function buffer_options(buf, again)
-	host.bo[buf].buftype = 'acwrite'
-	host.bo[buf].bufhidden = 'hide'
-	host.bo[buf].swapfile = false
-	-- The IDs mean nothing in another session.
-	host.bo[buf].undofile = false
-	set_filetype(buf, 'goda_filer', again)
+  host.bo[buf].buftype = 'acwrite'
+  host.bo[buf].bufhidden = 'hide'
+  host.bo[buf].swapfile = false
+  -- The IDs mean nothing in another session.
+  host.bo[buf].undofile = false
+  set_filetype(buf, 'goda_filer', again)
 end
 
 -- Save every filer buffer (set below).
@@ -788,176 +788,176 @@ local save
 -- An error of a write command, told as Vim tells one (no Lua traceback):
 -- the buffer stays modified, so :wq does not quit.
 local function write_error(e)
-	local msg = tostring(e):gsub('^goda%-filer: ', '')
-	host.echo('goda-filer: ' .. msg, { history = true, error = true })
+  local msg = tostring(e):gsub('^goda%-filer: ', '')
+  host.echo('goda-filer: ' .. msg, { history = true, error = true })
 end
 
 local function written_elsewhere(buf)
-	local afile = host.fn.expand('<afile>')
-	if afile == '' then
-		return nil
-	end
-	local name = host.buf_name(buf)
-	if afile == name or host.fn.fnamemodify(afile, ':p') == host.fn.fnamemodify(name, ':p') then
-		return nil
-	end
-	return afile
+  local afile = host.fn.expand('<afile>')
+  if afile == '' then
+    return nil
+  end
+  local name = host.buf_name(buf)
+  if afile == name or host.fn.fnamemodify(afile, ':p') == host.fn.fnamemodify(name, ':p') then
+    return nil
+  end
+  return afile
 end
 
 -- Filer buffers with on_bytes attached: buf -> true.
 -- again: read in a buffer that was not a filer buffer (a file of the same
 -- name): its syntax is set again (buffer_options).
 local function setup_buffer(buf, again)
-	buffer_options(buf, again)
-	watch(buf)
-	local group = host.augroup('goda_filer_buf_' .. buf)
-	-- :edit reads the disk again, unless there are edits; :edit! drops them.
-	host.autocmd('BufReadCmd', {
-		group = group,
-		buffer = buf,
-		callback = function ()
-			if not bufs[buf] then
-				return
-			end
-			-- Read again after :bdelete: the text and its edits are gone.
-			if bufs[buf].unloaded then
-				bufs[buf].unloaded = nil
-				buffer_options(buf, true)
-				reload(buf, 'reload')
-				attach_lsp(buf)
-				return recolor_later()
-			end
-			update_modified(buf)
-			if host.v.cmdbang == 1 or not host.bo[buf].modified then
-				reload(buf, 'reload')
-				recolor_later()
-			end
-		end
-	})
-	host.autocmd({ 'FileWriteCmd', 'FileAppendCmd' }, {
-		group = group,
-		buffer = buf,
-		callback = function (ev)
-			write_error(('a filer buffer is saved with :write, not written to %s'):format(ev.match))
-		end
-	})
-	host.autocmd('BufWriteCmd', {
-		group = group,
-		buffer = buf,
-		callback = function ()
-			local other = written_elsewhere(buf)
-			if other then
-				return write_error(('a filer buffer is saved with :write, not written to %s'):format(other))
-			end
-			local st = bufs[buf]
-			local now = host.buf_name(buf)
-			if st and st.name and st.name ~= now then
-				-- :saveas, or :file then :write: the name is not what the filer
-				-- read. The buffer gets its name back (:saveas left the old name
-				-- to an unread buffer: wiped).
-				host.buf_call(buf, function ()
-					host.cmd('keepalt file ' .. host.fn.fnameescape(st.name))
-				end)
-				for _, b in ipairs(host.list_bufs()) do
-					if b ~= buf and host.buf_name(b) == st.name and not host.buf_loaded(b) then
-						host.wipe_buf(b)
-					end
-				end
-				return write_error(('a filer buffer is saved under its own name, not as %s (named back)'):format(now))
-			end
-			local ok, e = pcall(save)
-			if not ok then
-				write_error(e)
-			end
-		end
-	})
-	host.autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
-		group = group,
-		buffer = buf,
-		callback = function () view.decorate_later(buf, bufs[buf]) end
-	})
-	host.autocmd({ 'TextChanged', 'InsertLeave' }, {
-		group = group,
-		buffer = buf,
-		callback = function (ev)
-			if ev.event == 'TextChanged' then
-				reindent_put(buf)
-			end
-			keep_ids(buf)
-			reopen(buf)
-			settle(buf)
-			update_modified(buf)
-			recolor_later()
-		end
-	})
-	-- Keep the cursor off the hidden ID, so that an edit starts at the name.
-	host.autocmd({ 'CursorMoved', 'CursorMovedI', 'InsertEnter' }, {
-		group = group,
-		buffer = buf,
-		callback = function (ev)
-			local lnum, col = host.cursor(0)
-			-- The cursor line before a change (as long as no line came or went).
-			local st = bufs[buf]
-			if st and st.prev and #st.prev == host.line_count(buf) then
-				st.cur = lnum
-			end
-			local line = host.current_line()
-			local p = view.parse(line)
-			if p.id and col < p.col then
-				host.set_cursor(0, lnum, p.col)
-				if ev.event == 'InsertEnter' then
-					-- I, gI, 0i: insert at the name (and not back where it was).
-					host.v.char = 'k'
-				end
-			end
-		end
-	})
-	host.autocmd('BufHidden', {
-		group = group,
-		buffer = buf,
-		callback = function ()
-			update_modified(buf)
-		end
-	})
-	host.autocmd('BufUnload', {
-		group = group,
-		buffer = buf,
-		callback = function ()
-			if bufs[buf] then
-				bufs[buf].unloaded = true
-			end
-			host.schedule(recolor)
-		end
-	})
-	host.autocmd('BufWipeout', {
-		group = group,
-		buffer = buf,
-		callback = function ()
-			bufs[buf] = nil
-			-- (A client stopped later would touch it: vim.lsp of Neovim 0.11
-			-- resets the options of every buffer it had, gone or not.)
-			host.lsp_detach(buf)
-			if not saving then
-				pcall(req, 'close', buf)
-			end
-			host.schedule(recolor)
-		end
-	})
-	host.autocmd('BufWinEnter', {
-		group = group,
-		buffer = buf,
-		callback = function () view.window_options(host.current_win()) end
-	})
+  buffer_options(buf, again)
+  watch(buf)
+  local group = host.augroup('goda_filer_buf_' .. buf)
+  -- :edit reads the disk again, unless there are edits; :edit! drops them.
+  host.autocmd('BufReadCmd', {
+    group = group,
+    buffer = buf,
+    callback = function ()
+      if not bufs[buf] then
+        return
+      end
+      -- Read again after :bdelete: the text and its edits are gone.
+      if bufs[buf].unloaded then
+        bufs[buf].unloaded = nil
+        buffer_options(buf, true)
+        reload(buf, 'reload')
+        attach_lsp(buf)
+        return recolor_later()
+      end
+      update_modified(buf)
+      if host.v.cmdbang == 1 or not host.bo[buf].modified then
+        reload(buf, 'reload')
+        recolor_later()
+      end
+    end
+  })
+  host.autocmd({ 'FileWriteCmd', 'FileAppendCmd' }, {
+    group = group,
+    buffer = buf,
+    callback = function (ev)
+      write_error(('a filer buffer is saved with :write, not written to %s'):format(ev.match))
+    end
+  })
+  host.autocmd('BufWriteCmd', {
+    group = group,
+    buffer = buf,
+    callback = function ()
+      local other = written_elsewhere(buf)
+      if other then
+        return write_error(('a filer buffer is saved with :write, not written to %s'):format(other))
+      end
+      local st = bufs[buf]
+      local now = host.buf_name(buf)
+      if st and st.name and st.name ~= now then
+        -- :saveas, or :file then :write: the name is not what the filer
+        -- read. The buffer gets its name back (:saveas left the old name
+        -- to an unread buffer: wiped).
+        host.buf_call(buf, function ()
+          host.cmd('keepalt file ' .. host.fn.fnameescape(st.name))
+        end)
+        for _, b in ipairs(host.list_bufs()) do
+          if b ~= buf and host.buf_name(b) == st.name and not host.buf_loaded(b) then
+            host.wipe_buf(b)
+          end
+        end
+        return write_error(('a filer buffer is saved under its own name, not as %s (named back)'):format(now))
+      end
+      local ok, e = pcall(save)
+      if not ok then
+        write_error(e)
+      end
+    end
+  })
+  host.autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
+    group = group,
+    buffer = buf,
+    callback = function () view.decorate_later(buf, bufs[buf]) end
+  })
+  host.autocmd({ 'TextChanged', 'InsertLeave' }, {
+    group = group,
+    buffer = buf,
+    callback = function (ev)
+      if ev.event == 'TextChanged' then
+        reindent_put(buf)
+      end
+      keep_ids(buf)
+      reopen(buf)
+      settle(buf)
+      update_modified(buf)
+      recolor_later()
+    end
+  })
+  -- Keep the cursor off the hidden ID, so that an edit starts at the name.
+  host.autocmd({ 'CursorMoved', 'CursorMovedI', 'InsertEnter' }, {
+    group = group,
+    buffer = buf,
+    callback = function (ev)
+      local lnum, col = host.cursor(0)
+      -- The cursor line before a change (as long as no line came or went).
+      local st = bufs[buf]
+      if st and st.prev and #st.prev == host.line_count(buf) then
+        st.cur = lnum
+      end
+      local line = host.current_line()
+      local p = view.parse(line)
+      if p.id and col < p.col then
+        host.set_cursor(0, lnum, p.col)
+        if ev.event == 'InsertEnter' then
+          -- I, gI, 0i: insert at the name (and not back where it was).
+          host.v.char = 'k'
+        end
+      end
+    end
+  })
+  host.autocmd('BufHidden', {
+    group = group,
+    buffer = buf,
+    callback = function ()
+      update_modified(buf)
+    end
+  })
+  host.autocmd('BufUnload', {
+    group = group,
+    buffer = buf,
+    callback = function ()
+      if bufs[buf] then
+        bufs[buf].unloaded = true
+      end
+      host.schedule(recolor)
+    end
+  })
+  host.autocmd('BufWipeout', {
+    group = group,
+    buffer = buf,
+    callback = function ()
+      bufs[buf] = nil
+      -- (A client stopped later would touch it: vim.lsp of Neovim 0.11
+      -- resets the options of every buffer it had, gone or not.)
+      host.lsp_detach(buf)
+      if not saving then
+        pcall(req, 'close', buf)
+      end
+      host.schedule(recolor)
+    end
+  })
+  host.autocmd('BufWinEnter', {
+    group = group,
+    buffer = buf,
+    callback = function () view.window_options(host.current_win()) end
+  })
 end
 
 -- A filer buffer that cannot be read (any more) is not one: nothing in it
 -- is written anywhere, and :edit (the BufReadCmd of goda-filer://) tries
 -- again.
 local function unreadable(buf)
-	bufs[buf] = nil
-	pcall(host.del_augroup, 'goda_filer_buf_' .. buf)
-	host.bo[buf].buftype = 'nofile'
-	host.bo[buf].modifiable = false
+  bufs[buf] = nil
+  pcall(host.del_augroup, 'goda_filer_buf_' .. buf)
+  host.bo[buf].buftype = 'nofile'
+  host.bo[buf].modifiable = false
 end
 
 -- Set while a session is restored: the session file set the filetype, and
@@ -966,115 +966,115 @@ local restoring = false
 
 -- Open spec in buf, with no undo history. Returns the buffer or nil.
 local function load(buf, spec, reason)
-	local was = bufs[buf] ~= nil
-	if M._files and M._files[buf] then
-		M._files[buf] = nil
-		pcall(host.del_augroup, 'goda_filer_file_' .. buf)
-	end
-	local st = { meta = {} }
-	bufs[buf] = st
-	local hidden = config.get('show_hidden')
-	local ok, page = pcall(req_wait, 'open', buf, spec, { hidden = hidden, expanded = {} })
-	if not ok then
-		bufs[buf] = nil
-		-- A filer buffer that cannot be read (any more: gone, or out of
-		-- reach) is not one: nothing in it is written anywhere, and :edit
-		-- tries again. (A buffer the user gave to open() is left as it is.)
-		if host.buf_valid(buf) and (was or util.startswith(host.buf_name(buf), 'goda-filer://')) then
-			unreadable(buf)
-		end
-		notify(errmsg(page), host.levels.ERROR)
-		return nil
-	end
-	host.bo[buf].modifiable = true
-	st.spec = spec
-	st.root = page.root
-	setup_buffer(buf, not was and not restoring)
-	local texts = view.texts(page.lines, st)
-	view.reset(buf, texts)
-	st.holds = {}
-	set_base(buf, exp_of(page.lines), hidden, texts)
-	host.bo[buf].modifiable = not page.root.read_only
-	view.decorate(buf, st)
-	-- A buffer already in a window (a session that gives a filer its name
-	-- with :file and reads it later) gets no BufWinEnter: hide the IDs there.
-	for _, win in ipairs(host.fn.win_findbuf(buf)) do
-		view.window_options(win)
-	end
-	attach_lsp(buf)
-	bufs[buf].name = host.buf_name(buf)
-	if (page.root.bad_names or 0) > 0 then
-		notify(
-			('%d entries are not shown: their names are not UTF-8 or hold a line break'):format(page.root.bad_names),
-			host.levels.WARN
-		)
-	end
-	read_event(buf, reason or 'open')
-	return buf
+  local was = bufs[buf] ~= nil
+  if M._files and M._files[buf] then
+    M._files[buf] = nil
+    pcall(host.del_augroup, 'goda_filer_file_' .. buf)
+  end
+  local st = { meta = {} }
+  bufs[buf] = st
+  local hidden = config.get('show_hidden')
+  local ok, page = pcall(req_wait, 'open', buf, spec, { hidden = hidden, expanded = {} })
+  if not ok then
+    bufs[buf] = nil
+    -- A filer buffer that cannot be read (any more: gone, or out of
+    -- reach) is not one: nothing in it is written anywhere, and :edit
+    -- tries again. (A buffer the user gave to open() is left as it is.)
+    if host.buf_valid(buf) and (was or util.startswith(host.buf_name(buf), 'goda-filer://')) then
+      unreadable(buf)
+    end
+    notify(errmsg(page), host.levels.ERROR)
+    return nil
+  end
+  host.bo[buf].modifiable = true
+  st.spec = spec
+  st.root = page.root
+  setup_buffer(buf, not was and not restoring)
+  local texts = view.texts(page.lines, st)
+  view.reset(buf, texts)
+  st.holds = {}
+  set_base(buf, exp_of(page.lines), hidden, texts)
+  host.bo[buf].modifiable = not page.root.read_only
+  view.decorate(buf, st)
+  -- A buffer already in a window (a session that gives a filer its name
+  -- with :file and reads it later) gets no BufWinEnter: hide the IDs there.
+  for _, win in ipairs(host.fn.win_findbuf(buf)) do
+    view.window_options(win)
+  end
+  attach_lsp(buf)
+  bufs[buf].name = host.buf_name(buf)
+  if (page.root.bad_names or 0) > 0 then
+    notify(
+      ('%d entries are not shown: their names are not UTF-8 or hold a line break'):format(page.root.bad_names),
+      host.levels.WARN
+    )
+  end
+  read_event(buf, reason or 'open')
+  return buf
 end
 
 -- Every filer buffer read again on a Go side that does not know them (it
 -- was started again), and the language server joined again. Edits are
 -- dropped, and told.
 function M._rehost()
-	local cut = saving
-	saving = nil
-	lsp_addr = nil
-	host.lsp_stop_all()
-	local lost = {}
-	for b, st in pairs(bufs) do
-		if host.buf_valid(b) and host.buf_loaded(b) and st.spec then
-			if host.bo[b].modified then
-				table.insert(lost, host.buf_name(b))
-			end
-			load(b, st.spec, 'reload')
-		else
-			bufs[b] = nil
-		end
-	end
-	if #lost > 0 then
-		notify('the edits of ' .. table.concat(lost, ', ') .. ' are dropped: make them again', host.levels.WARN)
-	end
-	if cut then
-		saving = cut
-		M._applied(
-			cut.id, nil,
-			'the save was cut (the Go side stopped): what was done stays done, and a file being copied or moved may be left as a hidden .goda-filer-… beside its place'
-		)
-	end
+  local cut = saving
+  saving = nil
+  lsp_addr = nil
+  host.lsp_stop_all()
+  local lost = {}
+  for b, st in pairs(bufs) do
+    if host.buf_valid(b) and host.buf_loaded(b) and st.spec then
+      if host.bo[b].modified then
+        table.insert(lost, host.buf_name(b))
+      end
+      load(b, st.spec, 'reload')
+    else
+      bufs[b] = nil
+    end
+  end
+  if #lost > 0 then
+    notify('the edits of ' .. table.concat(lost, ', ') .. ' are dropped: make them again', host.levels.WARN)
+  end
+  if cut then
+    saving = cut
+    M._applied(
+      cut.id, nil,
+      'the save was cut (the Go side stopped): what was done stays done, and a file being copied or moved may be left as a hidden .goda-filer-… beside its place'
+    )
+  end
 end
 
 -- The spec written the one way ("local:~/src" -> "local:/home/me/src"),
 -- and what it names: {spec, dir, local_path}. nil and an error when it
 -- cannot be opened. A spec always names its backend ("domain:path").
 function M.resolve(spec)
-	local ok, out = pcall(req_wait, 'resolve', spec or '')
-	if not ok then
-		return nil, errmsg(out)
-	end
-	return out
+  local ok, out = pcall(req_wait, 'resolve', spec or '')
+  if not ok then
+    return nil, errmsg(out)
+  end
+  return out
 end
 
 local function resolve(spec)
-	local r, err = M.resolve(spec)
-	if not r then
-		notify(err, host.levels.ERROR)
-	end
-	return r
+  local r, err = M.resolve(spec)
+  if not r then
+    notify(err, host.levels.ERROR)
+  end
+  return r
 end
 
 -- The buffer named name exactly (bufnr() would take a part of a name), or
 -- nil.
 local function buf_named(name)
-	-- A name with no scheme ("filer local:/x") is kept by Vim as a path.
-	local full = name:match('^%a[%w+.-]*://') and name or host.fn.fnamemodify(name, ':p')
-	for _, b in ipairs(host.list_bufs()) do
-		local n = host.buf_name(b)
-		if n == name or n == full then
-			return b
-		end
-	end
-	return nil
+  -- A name with no scheme ("filer local:/x") is kept by Vim as a path.
+  local full = name:match('^%a[%w+.-]*://') and name or host.fn.fnamemodify(name, ':p')
+  for _, b in ipairs(host.list_bufs()) do
+    local n = host.buf_name(b)
+    if n == name or n == full then
+      return b
+    end
+  end
+  return nil
 end
 
 -- The prefix of the names of the buffers that the filer reads itself
@@ -1088,44 +1088,44 @@ M._scheme = 'goda-filer://'
 -- one way), or the local path of a file that has one, as :edit would name
 -- it.
 local function bufname(target)
-	local f = config.raw('bufname')
-	if type(f) == 'function' then
-		local ok, name = pcall(f, util.deepcopy(target))
-		if not ok then
-			notify('g:goda_filer_bufname: ' .. errmsg(name), host.levels.ERROR)
-		elseif type(name) == 'string' and name ~= '' then
-			return name
-		end
-	end
-	if not target.dir and target.local_path then
-		return host.fn.fnamemodify(target.local_path, ':~:.')
-	end
-	if target.n > 1 then
-		return ('%s%d/%s'):format(M._scheme, target.n, target.spec)
-	end
-	return M._scheme .. target.spec
+  local f = config.raw('bufname')
+  if type(f) == 'function' then
+    local ok, name = pcall(f, util.deepcopy(target))
+    if not ok then
+      notify('g:goda_filer_bufname: ' .. errmsg(name), host.levels.ERROR)
+    elseif type(name) == 'string' and name ~= '' then
+      return name
+    end
+  end
+  if not target.dir and target.local_path then
+    return host.fn.fnamemodify(target.local_path, ':~:.')
+  end
+  if target.n > 1 then
+    return ('%s%d/%s'):format(M._scheme, target.n, target.spec)
+  end
+  return M._scheme .. target.spec
 end
 
 -- A name for spec that no buffer has: the first of n = 1, 2, ... (only 1
 -- unless new).
 local function free_name(target, new)
-	local n = 1
-	local last
-	while true do
-		target.n = n
-		local name = bufname(target)
-		if not new or not buf_named(name) then
-			return name
-		end
-		if name == last or n > 99 then
-			error(
-				'g:goda_filer_bufname gives the name ' .. name .. ' again for n = ' .. n
-					.. ': a buffer with new = true needs a name of its n', 0
-			)
-		end
-		last = name
-		n = n + 1
-	end
+  local n = 1
+  local last
+  while true do
+    target.n = n
+    local name = bufname(target)
+    if not new or not buf_named(name) then
+      return name
+    end
+    if name == last or n > 99 then
+      error(
+        'g:goda_filer_bufname gives the name ' .. name .. ' again for n = ' .. n
+          .. ': a buffer with new = true needs a name of its n', 0
+      )
+    end
+    last = name
+    n = n + 1
+  end
 end
 
 -- Name the buffers of list whose directory moved (st.moved) as their spec
@@ -1136,83 +1136,83 @@ end
 local detach_lsp = host.lsp_detach
 
 local function set_name(b, name, quiet)
-	-- The language server knows a buffer by its name, given when it is
-	-- attached (didOpen): detached here, attached again after (attach_lsp).
-	if bufs[b] then
-		detach_lsp(b)
-	end
-	return pcall(host.buf_call, b, function ()
-		host.cmd((quiet and 'noautocmd ' or '') .. 'silent keepalt file ' .. host.fn.fnameescape(name))
-	end)
+  -- The language server knows a buffer by its name, given when it is
+  -- attached (didOpen): detached here, attached again after (attach_lsp).
+  if bufs[b] then
+    detach_lsp(b)
+  end
+  return pcall(host.buf_call, b, function ()
+    host.cmd((quiet and 'noautocmd ' or '') .. 'silent keepalt file ' .. host.fn.fnameescape(name))
+  end)
 end
 
 rename_moved = function (list)
-	local olds, held = {}, {}
-	for _, b in ipairs(list) do
-		local st = bufs[b]
-		if st and st.moved and host.buf_valid(b) then
-			st.moved = nil
-			olds[b] = host.buf_name(b)
-			held[olds[b]] = b
-		end
-	end
-	-- The buffers of the names given up (:file leaves them, unread).
-	local function wipe(gone)
-		for _, o in ipairs(host.list_bufs()) do
-			if gone[host.buf_name(o)] and not host.buf_loaded(o) then
-				pcall(host.wipe_buf, o)
-			end
-		end
-	end
-	local function target(b)
-		local st = bufs[b]
-		return { spec = st.spec, dir = true, local_path = st.root and st.root.local_path }
-	end
-	-- A name another of them takes (two directories traded names, or moved
-	-- one after the other) is given up first, under a name held for a moment
-	-- (no autocommand for it).
-	local gone = {}
-	for b in pairs(olds) do
-		local t = target(b)
-		t.n = 1
-		local o = held[bufname(t)]
-		if o and o ~= b and host.buf_name(o) == olds[o] then
-			gone[olds[o]] = true
-			set_name(o, ('%s (moved %d)'):format(olds[o], o), true)
-		end
-	end
-	wipe(gone)
-	gone = {}
-	for b, old in pairs(olds) do
-		local st = bufs[b]
-		gone[host.buf_name(b)] = true
-		gone[old] = true
-		local ok, name = pcall(free_name, target(b), true)
-		if not ok or not set_name(b, name) then
-			set_name(b, old)
-		end
-		st.name = host.buf_name(b)
-		attach_lsp(b)
-	end
-	wipe(gone)
+  local olds, held = {}, {}
+  for _, b in ipairs(list) do
+    local st = bufs[b]
+    if st and st.moved and host.buf_valid(b) then
+      st.moved = nil
+      olds[b] = host.buf_name(b)
+      held[olds[b]] = b
+    end
+  end
+  -- The buffers of the names given up (:file leaves them, unread).
+  local function wipe(gone)
+    for _, o in ipairs(host.list_bufs()) do
+      if gone[host.buf_name(o)] and not host.buf_loaded(o) then
+        pcall(host.wipe_buf, o)
+      end
+    end
+  end
+  local function target(b)
+    local st = bufs[b]
+    return { spec = st.spec, dir = true, local_path = st.root and st.root.local_path }
+  end
+  -- A name another of them takes (two directories traded names, or moved
+  -- one after the other) is given up first, under a name held for a moment
+  -- (no autocommand for it).
+  local gone = {}
+  for b in pairs(olds) do
+    local t = target(b)
+    t.n = 1
+    local o = held[bufname(t)]
+    if o and o ~= b and host.buf_name(o) == olds[o] then
+      gone[olds[o]] = true
+      set_name(o, ('%s (moved %d)'):format(olds[o], o), true)
+    end
+  end
+  wipe(gone)
+  gone = {}
+  for b, old in pairs(olds) do
+    local st = bufs[b]
+    gone[host.buf_name(b)] = true
+    gone[old] = true
+    local ok, name = pcall(free_name, target(b), true)
+    if not ok or not set_name(b, name) then
+      set_name(b, old)
+    end
+    st.name = host.buf_name(b)
+    attach_lsp(b)
+  end
+  wipe(gone)
 end
 
 -- The spec a name of the filer's own (goda-filer://{spec} or
 -- goda-filer://{n}/{spec}) stands for, or nil.
 function M._spec_of_name(name)
-	if not util.startswith(name, M._scheme) then
-		return nil
-	end
-	local rest = name:sub(#M._scheme + 1)
-	return rest:match('^%d+/(%a.*)$') or rest
+  if not util.startswith(name, M._scheme) then
+    return nil
+  end
+  local rest = name:sub(#M._scheme + 1)
+  return rest:match('^%d+/(%a.*)$') or rest
 end
 
 -- Show buf in the current window, as :buffer does (the window's # and
 -- jumps stay as they would).
 local function show(buf)
-	if host.current_buf() ~= buf then
-		host.cmd('buffer ' .. buf)
-	end
+  if host.current_buf() ~= buf then
+    host.cmd('buffer ' .. buf)
+  end
 end
 
 -- The filer buffer of the current window, when a move inside the filer
@@ -1221,20 +1221,20 @@ end
 -- A buffer with edits stays, so that a line cut from it can be put in the
 -- next one. Opening a filer from outside (open()) never reuses one.
 local function reusable(spec)
-	local buf = host.current_buf()
-	if not live(buf) or bufs[buf].spec == spec or #host.fn.win_findbuf(buf) ~= 1 then
-		return nil
-	end
-	for b, st in pairs(bufs) do
-		if st.spec == spec and is_filer(b) then
-			return nil
-		end
-	end
-	update_modified(buf)
-	if host.bo[buf].modified then
-		return nil
-	end
-	return buf
+  local buf = host.current_buf()
+  if not live(buf) or bufs[buf].spec == spec or #host.fn.win_findbuf(buf) ~= 1 then
+    return nil
+  end
+  for b, st in pairs(bufs) do
+    if st.spec == spec and is_filer(b) then
+      return nil
+    end
+  end
+  update_modified(buf)
+  if host.bo[buf].modified then
+    return nil
+  end
+  return buf
 end
 
 -- opts.replace of open(): a buffer that only stands for a directory in the
@@ -1246,24 +1246,24 @@ end
 -- when buf is not one: not the current buffer, a filer, edited, or shown in
 -- another window too.
 local function standin(buf)
-	if not buf or buf == 0 or buf ~= host.current_buf() or is_filer(buf) or host.bo[buf].modified
-		or #host.fn.win_findbuf(buf) ~= 1 then
-		return nil
-	end
-	return buf, host.fn.bufnr('#')
+  if not buf or buf == 0 or buf ~= host.current_buf() or is_filer(buf) or host.bo[buf].modified
+    or #host.fn.win_findbuf(buf) ~= 1 then
+    return nil
+  end
+  return buf, host.fn.bufnr('#')
 end
 
 -- Wipe the stand-in when no window shows it any more, and give the current
 -- window back the # the stand-in had in place of the stand-in itself.
 local function drop_standin(stand, alt)
-	if not host.buf_valid(stand) or is_filer(stand) or #host.fn.win_findbuf(stand) > 0 or host.bo[stand].modified then
-		return
-	end
-	local was = host.fn.bufnr('#') == stand
-	host.wipe_buf(stand)
-	if was and alt > 0 and alt ~= host.current_buf() and host.buf_valid(alt) then
-		host.fn.setreg('#', alt)
-	end
+  if not host.buf_valid(stand) or is_filer(stand) or #host.fn.win_findbuf(stand) > 0 or host.bo[stand].modified then
+    return
+  end
+  local was = host.fn.bufnr('#') == stand
+  host.wipe_buf(stand)
+  if was and alt > 0 and alt ~= host.current_buf() and host.buf_valid(alt) then
+    host.fn.setreg('#', alt)
+  end
 end
 
 -- Read spec in buf (a filer buffer with no edits, or a stand-in) and give
@@ -1271,30 +1271,30 @@ end
 -- buffer of the old name, unread: it is wiped. Returns buf, or nil when
 -- spec cannot be read (buf then shows what it showed).
 local function read_in(buf, spec, name)
-	local was = bufs[buf] and bufs[buf].spec
-	local old = host.buf_name(buf)
-	if was then
-		pcall(req, 'close', buf)
-		host.bo[buf].modifiable = true
-	end
-	if not load(buf, spec) then
-		if was then
-			load(buf, was, 'reload')
-		end
-		return nil
-	end
-	if old ~= name then
-		detach_lsp(buf)
-		host.buf_call(buf, function () host.cmd('silent keepalt file ' .. host.fn.fnameescape(name)) end)
-		bufs[buf].name = host.buf_name(buf)
-		attach_lsp(buf)
-		for _, b in ipairs(host.list_bufs()) do
-			if b ~= buf and host.buf_name(b) == old and not host.buf_loaded(b) then
-				host.wipe_buf(b)
-			end
-		end
-	end
-	return buf
+  local was = bufs[buf] and bufs[buf].spec
+  local old = host.buf_name(buf)
+  if was then
+    pcall(req, 'close', buf)
+    host.bo[buf].modifiable = true
+  end
+  if not load(buf, spec) then
+    if was then
+      load(buf, was, 'reload')
+    end
+    return nil
+  end
+  if old ~= name then
+    detach_lsp(buf)
+    host.buf_call(buf, function () host.cmd('silent keepalt file ' .. host.fn.fnameescape(name)) end)
+    bufs[buf].name = host.buf_name(buf)
+    attach_lsp(buf)
+    for _, b in ipairs(host.list_bufs()) do
+      if b ~= buf and host.buf_name(b) == old and not host.buf_loaded(b) then
+        host.wipe_buf(b)
+      end
+    end
+  end
+  return buf
 end
 
 -- Open the directory spec ("local:/home/me", "rclone:drive:photos": the
@@ -1308,276 +1308,276 @@ end
 -- inside the filer, which may read spec in the current buffer.
 -- Returns the filer buffer shown, or nil.
 local function open_dir(spec, opts, moving)
-	opts = opts or {}
-	local r = resolve(spec)
-	if not r then
-		return nil
-	end
-	spec = r.spec
-	if not r.dir then
-		notify(spec .. (r.exists and ' is not a directory' or ': no such directory'), host.levels.ERROR)
-		return nil
-	end
-	if opts.buf then
-		local buf = opts.buf
-		if is_filer(buf) then
-			if bufs[buf].spec == spec or not live(buf) then
-				return buf
-			end
-			update_modified(buf)
-			if host.bo[buf].modified then
-				notify('save or undo the changes before reading another directory in this buffer', host.levels.WARN)
-				return nil
-			end
-			pcall(req, 'close', buf)
-			host.bo[buf].modifiable = true
-			local was = bufs[buf].spec
-			if load(buf, spec) then
-				return buf
-			end
-			load(buf, was, 'reload')
-			return nil
-		end
-		return load(buf, spec)
-	end
-	-- Shown already: show it again, read again unless it has edits.
-	if not opts.new then
-		for b, st in pairs(bufs) do
-			if st.spec == spec and is_filer(b) then
-				local stand, alt = standin(opts.replace)
-				show(b)
-				if stand then
-					drop_standin(stand, alt)
-				end
-				if live(b) then
-					update_modified(b)
-					if not host.bo[b].modified then
-						reload(b, 'reload')
-					end
-				end
-				return b
-			end
-		end
-	end
-	local name = free_name({ spec = spec, dir = true }, opts.new)
-	local stand = standin(opts.replace)
-	local into = stand or moving and not opts.new and reusable(spec) or nil
-	if into and not buf_named(name) then
-		local buf = read_in(into, spec, name)
-		if buf then
-			if moving then
-				host.set_cursor(0, 1, 0)
-			end
-			return buf
-		end
-		return nil
-	end
-	local buf = buf_named(name)
-	if buf and M._files and M._files[buf] and not host.bo[buf].modified and #host.fn.win_findbuf(buf) == 0 then
-		host.wipe_buf(buf)
-		buf = nil
-	end
-	if not buf then
-		buf = host.new_buf(false)
-		host.set_buf_name(buf, name)
-	end
-	if not load(buf, spec) then
-		if host.buf_name(buf) == name and #host.fn.win_findbuf(buf) == 0 then
-			host.wipe_buf(buf)
-		end
-		return nil
-	end
-	local alt = stand and host.fn.bufnr('#')
-	show(buf)
-	if stand then
-		drop_standin(stand, alt)
-	end
-	return buf
+  opts = opts or {}
+  local r = resolve(spec)
+  if not r then
+    return nil
+  end
+  spec = r.spec
+  if not r.dir then
+    notify(spec .. (r.exists and ' is not a directory' or ': no such directory'), host.levels.ERROR)
+    return nil
+  end
+  if opts.buf then
+    local buf = opts.buf
+    if is_filer(buf) then
+      if bufs[buf].spec == spec or not live(buf) then
+        return buf
+      end
+      update_modified(buf)
+      if host.bo[buf].modified then
+        notify('save or undo the changes before reading another directory in this buffer', host.levels.WARN)
+        return nil
+      end
+      pcall(req, 'close', buf)
+      host.bo[buf].modifiable = true
+      local was = bufs[buf].spec
+      if load(buf, spec) then
+        return buf
+      end
+      load(buf, was, 'reload')
+      return nil
+    end
+    return load(buf, spec)
+  end
+  -- Shown already: show it again, read again unless it has edits.
+  if not opts.new then
+    for b, st in pairs(bufs) do
+      if st.spec == spec and is_filer(b) then
+        local stand, alt = standin(opts.replace)
+        show(b)
+        if stand then
+          drop_standin(stand, alt)
+        end
+        if live(b) then
+          update_modified(b)
+          if not host.bo[b].modified then
+            reload(b, 'reload')
+          end
+        end
+        return b
+      end
+    end
+  end
+  local name = free_name({ spec = spec, dir = true }, opts.new)
+  local stand = standin(opts.replace)
+  local into = stand or moving and not opts.new and reusable(spec) or nil
+  if into and not buf_named(name) then
+    local buf = read_in(into, spec, name)
+    if buf then
+      if moving then
+        host.set_cursor(0, 1, 0)
+      end
+      return buf
+    end
+    return nil
+  end
+  local buf = buf_named(name)
+  if buf and M._files and M._files[buf] and not host.bo[buf].modified and #host.fn.win_findbuf(buf) == 0 then
+    host.wipe_buf(buf)
+    buf = nil
+  end
+  if not buf then
+    buf = host.new_buf(false)
+    host.set_buf_name(buf, name)
+  end
+  if not load(buf, spec) then
+    if host.buf_name(buf) == name and #host.fn.win_findbuf(buf) == 0 then
+      host.wipe_buf(buf)
+    end
+    return nil
+  end
+  local alt = stand and host.fn.bufnr('#')
+  show(buf)
+  if stand then
+    drop_standin(stand, alt)
+  end
+  return buf
 end
 
 -- Returns the buffer, or nil and the error (not told: goda_filer#open()
 -- and the maps tell it).
 function M.open(spec, opts)
-	return quietly(open_dir, spec, opts, false)
+  return quietly(open_dir, spec, opts, false)
 end
 
 -- Go to the directory spec from the filer of the current window (<CR>, the
 -- parent): in the same buffer when it has no edits.
 local function move(spec)
-	return open_dir(spec, {}, true)
+  return open_dir(spec, {}, true)
 end
 
 -- The entry of the cursor line: {id, depth, line} or nil.
 local function cursor_entry()
-	local buf = host.current_buf()
-	local lnum = (host.cursor(0))
-	local line = host.get_lines(buf, lnum, lnum)[1] or ''
-	local p = view.parse(line)
-	return buf, lnum, p
+  local buf = host.current_buf()
+  local lnum = (host.cursor(0))
+  local line = host.get_lines(buf, lnum, lnum)[1] or ''
+  local p = view.parse(line)
+  return buf, lnum, p
 end
 
 local function next_is_child(buf, lnum, indent)
-	local next = host.get_lines(buf, lnum + 1, lnum + 1)[1]
-	if not next or util.trim(next) == '' then
-		return false
-	end
-	return view.parse(next).indent > indent
+  local next = host.get_lines(buf, lnum + 1, lnum + 1)[1]
+  if not next or util.trim(next) == '' then
+    return false
+  end
+  return view.parse(next).indent > indent
 end
 
 -- Is the directory of line lnum (p) of buf open: lines under it, or open
 -- and read empty.
 local function is_open(buf, lnum, p)
-	if next_is_child(buf, lnum, p.indent) then
-		return true
-	end
-	local s = bufs[buf] and bufs[buf].base
-	return p.id ~= nil and s ~= nil and s.empty[p.id] == true
+  if next_is_child(buf, lnum, p.indent) then
+    return true
+  end
+  local s = bufs[buf] and bufs[buf].base
+  return p.id ~= nil and s ~= nil and s.empty[p.id] == true
 end
 
 -- The line of id in lines: its index, and how many lines have it.
 local function find(lines, id)
-	local at, n = nil, 0
-	for i, l in ipairs(lines) do
-		if view.parse(l).id == id then
-			at = at or i
-			n = n + 1
-		end
-	end
-	return at, n
+  local at, n = nil, 0
+  for i, l in ipairs(lines) do
+    if view.parse(l).id == id then
+      at = at or i
+      n = n + 1
+    end
+  end
+  return at, n
 end
 
 -- The lines under line i (of indent) in lines: the index of the last one
 -- (i when none), and their texts with the indent from line i, blank lines
 -- left out.
 local function subtree(lines, i, indent)
-	local last, out = i, {}
-	for j = i + 1, #lines do
-		local l = lines[j]
-		if util.trim(l) ~= '' then
-			local c = view.parse(l)
-			if c.indent <= indent then
-				break
-			end
-			table.insert(out, string.rep(' ', c.indent - indent) .. l:gsub('^[ \t]*', ''))
-			last = j
-		end
-	end
-	return last, out
+  local last, out = i, {}
+  for j = i + 1, #lines do
+    local l = lines[j]
+    if util.trim(l) ~= '' then
+      local c = view.parse(l)
+      if c.indent <= indent then
+        break
+      end
+      table.insert(out, string.rep(' ', c.indent - indent) .. l:gsub('^[ \t]*', ''))
+      last = j
+    end
+  end
+  return last, out
 end
 
 -- The text of an undo state with its hold: the lines with the directories
 -- that it holds closed opened (real), and the IDs of those (hidden).
 local function held(text, hold)
-	if hold then
-		return util.deepcopy(hold.real), util.deepcopy(hold.hidden)
-	end
-	return text, {}
+  if hold then
+    return util.deepcopy(hold.real), util.deepcopy(hold.hidden)
+  end
+  return text, {}
 end
 
 -- The lines shown for real with the directories of hidden closed, and the
 -- hold to keep (nil when none is closed).
 local function shown_of(real, hidden)
-	if next(hidden) == nil then
-		return real, nil
-	end
-	local drop = {}
-	for id in pairs(hidden) do
-		local at, n = find(real, id)
-		if n == 1 then
-			for j = at + 1, subtree(real, at, view.parse(real[at]).indent) do
-				drop[j] = true
-			end
-		end
-	end
-	local out, line = {}, nil
-	for j, l in ipairs(real) do
-		if not drop[j] then
-			table.insert(out, l)
-			local id = view.parse(l).id
-			if not line and id and hidden[id] then
-				line = #out
-			end
-		end
-	end
-	return out, { real = real, hidden = hidden, line = line }
+  if next(hidden) == nil then
+    return real, nil
+  end
+  local drop = {}
+  for id in pairs(hidden) do
+    local at, n = find(real, id)
+    if n == 1 then
+      for j = at + 1, subtree(real, at, view.parse(real[at]).indent) do
+        drop[j] = true
+      end
+    end
+  end
+  local out, line = {}, nil
+  for j, l in ipairs(real) do
+    if not drop[j] then
+      table.insert(out, l)
+      local id = view.parse(l).id
+      if not line and id and hidden[id] then
+        line = #out
+      end
+    end
+  end
+  return out, { real = real, hidden = hidden, line = line }
 end
 
 local function warn(msg)
-	notify(msg, host.levels.WARN)
+  notify(msg, host.levels.WARN)
 end
 
 -- Open the directory of line lnum (p) of buf: every directory in it too,
 -- deep.
 local function expand(buf, lnum, p, deep)
-	local st = bufs[buf]
-	local s, err = current(buf)
-	if not s then
-		return notify(err, host.levels.ERROR)
-	end
-	local bi = find(s.lines, p.id)
-	local _, n = find(lines_of(buf), p.id)
-	if not bi then
-		return warn(p.name .. '/ is not on the disk yet: save first')
-	elseif n > 1 then
-		return warn(p.name .. '/ is on ' .. n .. ' lines: save first')
-	end
-	local bp = view.parse(s.lines[bi])
-	if subtree(s.lines, bi, bp.indent) > bi then
-		return warn('the lines in ' .. p.name .. '/ were deleted: save or undo first')
-	end
-	local exp = util.deepcopy(s.exp)
-	exp[p.id] = true
-	local state = state_of({ exp = exp, hidden = s.hidden })
-	local ok, res = pcall(req_wait, 'expand', buf, p.id, math.floor(bp.indent / 2) + 1, state, deep and true or false)
-	if not ok then
-		return notify(errmsg(res), host.levels.ERROR)
-	end
-	local lines = res.lines
-	if st.meta[p.id] then
-		st.meta[p.id].hidden = res.hidden
-	end
-	local add = view.texts(lines, st)
-	for id in pairs(exp_of(lines)) do
-		exp[id] = true
-	end
-	-- Put the lines under the directory in a text (the base, the lines and
-	-- every state of the undo history), indented as the directory is there.
-	-- A text where it is not on one line, or open already, is kept as it is.
-	local function put(text)
-		local at, n = find(text, p.id)
-		if n ~= 1 then
-			return text
-		end
-		local next = text[at + 1]
-		if next and util.trim(next) ~= '' and view.parse(next).indent > view.parse(text[at]).indent then
-			return text
-		end
-		local shift = view.parse(text[at]).indent - bp.indent
-		local out = util.list_slice(text, 1, at)
-		for _, t in ipairs(add) do
-			local ws = t:match('^ *')
-			table.insert(out, string.rep(' ', math.max(0, #ws + shift)) .. t:sub(#ws + 1))
-		end
-		return util.list_extend(out, text, at + 1)
-	end
-	-- A state that holds the directory closed shows the lines it held.
-	local function open(text, hold)
-		local real, hidden = held(text, hold)
-		if hidden[p.id] then
-			hidden[p.id] = nil
-		else
-			real = put(real)
-		end
-		return shown_of(real, hidden)
-	end
-	local col = select(2, host.cursor(0))
-	st.holds = history.rebuild(buf, open, st.holds)
-	if host.current_buf() == buf then
-		host.set_cursor(0, lnum, col)
-	end
-	set_base(buf, exp, s.hidden, put(s.lines))
-	update_modified(buf)
-	view.decorate(buf, st)
+  local st = bufs[buf]
+  local s, err = current(buf)
+  if not s then
+    return notify(err, host.levels.ERROR)
+  end
+  local bi = find(s.lines, p.id)
+  local _, n = find(lines_of(buf), p.id)
+  if not bi then
+    return warn(p.name .. '/ is not on the disk yet: save first')
+  elseif n > 1 then
+    return warn(p.name .. '/ is on ' .. n .. ' lines: save first')
+  end
+  local bp = view.parse(s.lines[bi])
+  if subtree(s.lines, bi, bp.indent) > bi then
+    return warn('the lines in ' .. p.name .. '/ were deleted: save or undo first')
+  end
+  local exp = util.deepcopy(s.exp)
+  exp[p.id] = true
+  local state = state_of({ exp = exp, hidden = s.hidden })
+  local ok, res = pcall(req_wait, 'expand', buf, p.id, math.floor(bp.indent / 2) + 1, state, deep and true or false)
+  if not ok then
+    return notify(errmsg(res), host.levels.ERROR)
+  end
+  local lines = res.lines
+  if st.meta[p.id] then
+    st.meta[p.id].hidden = res.hidden
+  end
+  local add = view.texts(lines, st)
+  for id in pairs(exp_of(lines)) do
+    exp[id] = true
+  end
+  -- Put the lines under the directory in a text (the base, the lines and
+  -- every state of the undo history), indented as the directory is there.
+  -- A text where it is not on one line, or open already, is kept as it is.
+  local function put(text)
+    local at, n = find(text, p.id)
+    if n ~= 1 then
+      return text
+    end
+    local next = text[at + 1]
+    if next and util.trim(next) ~= '' and view.parse(next).indent > view.parse(text[at]).indent then
+      return text
+    end
+    local shift = view.parse(text[at]).indent - bp.indent
+    local out = util.list_slice(text, 1, at)
+    for _, t in ipairs(add) do
+      local ws = t:match('^ *')
+      table.insert(out, string.rep(' ', math.max(0, #ws + shift)) .. t:sub(#ws + 1))
+    end
+    return util.list_extend(out, text, at + 1)
+  end
+  -- A state that holds the directory closed shows the lines it held.
+  local function open(text, hold)
+    local real, hidden = held(text, hold)
+    if hidden[p.id] then
+      hidden[p.id] = nil
+    else
+      real = put(real)
+    end
+    return shown_of(real, hidden)
+  end
+  local col = select(2, host.cursor(0))
+  st.holds = history.rebuild(buf, open, st.holds)
+  if host.current_buf() == buf then
+    host.set_cursor(0, lnum, col)
+  end
+  set_base(buf, exp, s.hidden, put(s.lines))
+  update_modified(buf)
+  view.decorate(buf, st)
 end
 
 -- An undo or redo onto a state that holds directories closed (their lines
@@ -1585,68 +1585,68 @@ end
 -- to the first line that the opening brings and the base does not have.
 local reopening = false
 reopen = function (buf)
-	local st = bufs[buf]
-	if reopening or not (st and st.holds and next(st.holds)) or host.current_buf() ~= buf then
-		return
-	end
-	local seq = host.fn.undotree().seq_cur
-	if not st.holds[seq] then
-		return
-	end
-	reopening = true
-	local before = {}
-	for _, l in ipairs(lines_of(buf)) do
-		before[l] = true
-	end
-	local lnum, col = host.cursor(0)
-	for _ = 1, 100 do
-		local hold = st.holds[host.fn.undotree().seq_cur]
-		if not hold then
-			break
-		end
-		local text, opened = lines_of(buf), false
-		for id in pairs(hold.hidden) do
-			local at, n = find(text, id)
-			if n == 1 then
-				expand(buf, at, view.parse(text[at]))
-				opened = true
-				break
-			end
-		end
-		if not opened then
-			st.holds[host.fn.undotree().seq_cur] = nil
-			break
-		end
-	end
-	local base = {}
-	for _, l in ipairs(st.base and st.base.lines or {}) do
-		base[l] = true
-	end
-	local text = lines_of(buf)
-	for j, l in ipairs(text) do
-		if not before[l] and not base[l] then
-			lnum, col = j, 0
-			break
-		end
-	end
-	host.set_cursor(0, math.min(lnum, #text), col)
-	reopening = false
+  local st = bufs[buf]
+  if reopening or not (st and st.holds and next(st.holds)) or host.current_buf() ~= buf then
+    return
+  end
+  local seq = host.fn.undotree().seq_cur
+  if not st.holds[seq] then
+    return
+  end
+  reopening = true
+  local before = {}
+  for _, l in ipairs(lines_of(buf)) do
+    before[l] = true
+  end
+  local lnum, col = host.cursor(0)
+  for _ = 1, 100 do
+    local hold = st.holds[host.fn.undotree().seq_cur]
+    if not hold then
+      break
+    end
+    local text, opened = lines_of(buf), false
+    for id in pairs(hold.hidden) do
+      local at, n = find(text, id)
+      if n == 1 then
+        expand(buf, at, view.parse(text[at]))
+        opened = true
+        break
+      end
+    end
+    if not opened then
+      st.holds[host.fn.undotree().seq_cur] = nil
+      break
+    end
+  end
+  local base = {}
+  for _, l in ipairs(st.base and st.base.lines or {}) do
+    base[l] = true
+  end
+  local text = lines_of(buf)
+  for j, l in ipairs(text) do
+    if not before[l] and not base[l] then
+      lnum, col = j, 0
+      break
+    end
+  end
+  host.set_cursor(0, math.min(lnum, #text), col)
+  reopening = false
 end
 
 -- Can the directory of line i (p) of text be closed? Returns the index of
 -- its last line in text, and the index of its line in base (nil when it
 -- is not there), or nil when the lines in it were edited.
 local function closable(text, i, p, base)
-	local last, inside = subtree(text, i, p.indent)
-	local bi = p.id and find(base, p.id)
-	local was = {}
-	if bi then
-		was = select(2, subtree(base, bi, view.parse(base[bi]).indent))
-	end
-	if not util.deep_equal(inside, was) then
-		return nil
-	end
-	return last, bi
+  local last, inside = subtree(text, i, p.indent)
+  local bi = p.id and find(base, p.id)
+  local was = {}
+  if bi then
+    was = select(2, subtree(base, bi, view.parse(base[bi]).indent))
+  end
+  if not util.deep_equal(inside, was) then
+    return nil
+  end
+  return last, bi
 end
 
 -- Close the directories of lines (text index -> parse of the line, none
@@ -1654,105 +1654,105 @@ end
 -- were, to show so when they open again (as a fold does), or close too
 -- when all.
 local function close(buf, s, dirs, all)
-	local text = lines_of(buf)
-	local exp = util.deepcopy(s.exp)
-	local cut = {} -- base indexes to drop
-	for i, d in pairs(dirs) do
-		if d.bi then
-			local blast = subtree(s.lines, d.bi, view.parse(s.lines[d.bi]).indent)
-			for j = d.bi + 1, blast do
-				cut[j] = true
-				local id = view.parse(s.lines[j]).id
-				if id and all then
-					exp[id] = nil
-				end
-			end
-		end
-		exp[d.p.id] = nil
-	end
-	local base = {}
-	for j, l in ipairs(s.lines) do
-		if not cut[j] then
-			table.insert(base, l)
-		end
-	end
-	-- The lines to drop from a text (the lines and every state of the undo
-	-- history): those under each directory that is on one line there.
-	local function dropped(text)
-		local drop = {}
-		for _, d in pairs(dirs) do
-			local at, n = find(text, d.p.id)
-			if n == 1 then
-				local last = subtree(text, at, view.parse(text[at]).indent)
-				for j = at + 1, last do
-					drop[j] = true
-				end
-			end
-		end
-		return drop
-	end
-	-- The lines under each directory in the base, as subtree gives them.
-	local was = {}
-	for _, d in pairs(dirs) do
-		was[d.p.id] = d.bi and select(2, subtree(s.lines, d.bi, view.parse(s.lines[d.bi]).indent)) or {}
-	end
-	-- A state whose lines under a directory are not those of the base (an
-	-- edit undone, or one to redo) keeps them in its hold, and the
-	-- directory opens again when the state is shown (reopen).
-	local function shut(text, hold)
-		local real, hidden = held(text, hold)
-		local drop = {}
-		for _, d in pairs(dirs) do
-			local at, n = find(real, d.p.id)
-			if n == 1 then
-				local last, inside = subtree(real, at, view.parse(real[at]).indent)
-				if util.deep_equal(inside, was[d.p.id]) then
-					for j = at + 1, last do
-						drop[j] = true
-					end
-				else
-					hidden[d.p.id] = true
-				end
-			end
-		end
-		local out = {}
-		for j, l in ipairs(real) do
-			if not drop[j] then
-				table.insert(out, l)
-			end
-		end
-		return shown_of(out, hidden)
-	end
-	-- The cursor stays on its line, or goes to the line above the ones
-	-- dropped.
-	local lnum, col = host.cursor(0)
-	local drop, row = dropped(text), 0
-	for j = 1, lnum do
-		if not drop[j] then
-			row = row + 1
-		end
-	end
-	local st = bufs[buf]
-	st.holds = history.rebuild(buf, shut, st.holds)
-	if host.current_buf() == buf then
-		host.set_cursor(0, math.max(1, row), drop[lnum] and 0 or col)
-	end
-	set_base(buf, exp, s.hidden, base)
-	update_modified(buf)
-	view.decorate(buf, bufs[buf])
-	return #text
+  local text = lines_of(buf)
+  local exp = util.deepcopy(s.exp)
+  local cut = {} -- base indexes to drop
+  for i, d in pairs(dirs) do
+    if d.bi then
+      local blast = subtree(s.lines, d.bi, view.parse(s.lines[d.bi]).indent)
+      for j = d.bi + 1, blast do
+        cut[j] = true
+        local id = view.parse(s.lines[j]).id
+        if id and all then
+          exp[id] = nil
+        end
+      end
+    end
+    exp[d.p.id] = nil
+  end
+  local base = {}
+  for j, l in ipairs(s.lines) do
+    if not cut[j] then
+      table.insert(base, l)
+    end
+  end
+  -- The lines to drop from a text (the lines and every state of the undo
+  -- history): those under each directory that is on one line there.
+  local function dropped(text)
+    local drop = {}
+    for _, d in pairs(dirs) do
+      local at, n = find(text, d.p.id)
+      if n == 1 then
+        local last = subtree(text, at, view.parse(text[at]).indent)
+        for j = at + 1, last do
+          drop[j] = true
+        end
+      end
+    end
+    return drop
+  end
+  -- The lines under each directory in the base, as subtree gives them.
+  local was = {}
+  for _, d in pairs(dirs) do
+    was[d.p.id] = d.bi and select(2, subtree(s.lines, d.bi, view.parse(s.lines[d.bi]).indent)) or {}
+  end
+  -- A state whose lines under a directory are not those of the base (an
+  -- edit undone, or one to redo) keeps them in its hold, and the
+  -- directory opens again when the state is shown (reopen).
+  local function shut(text, hold)
+    local real, hidden = held(text, hold)
+    local drop = {}
+    for _, d in pairs(dirs) do
+      local at, n = find(real, d.p.id)
+      if n == 1 then
+        local last, inside = subtree(real, at, view.parse(real[at]).indent)
+        if util.deep_equal(inside, was[d.p.id]) then
+          for j = at + 1, last do
+            drop[j] = true
+          end
+        else
+          hidden[d.p.id] = true
+        end
+      end
+    end
+    local out = {}
+    for j, l in ipairs(real) do
+      if not drop[j] then
+        table.insert(out, l)
+      end
+    end
+    return shown_of(out, hidden)
+  end
+  -- The cursor stays on its line, or goes to the line above the ones
+  -- dropped.
+  local lnum, col = host.cursor(0)
+  local drop, row = dropped(text), 0
+  for j = 1, lnum do
+    if not drop[j] then
+      row = row + 1
+    end
+  end
+  local st = bufs[buf]
+  st.holds = history.rebuild(buf, shut, st.holds)
+  if host.current_buf() == buf then
+    host.set_cursor(0, math.max(1, row), drop[lnum] and 0 or col)
+  end
+  set_base(buf, exp, s.hidden, base)
+  update_modified(buf)
+  view.decorate(buf, bufs[buf])
+  return #text
 end
 
 local function collapse(buf, lnum, p, all)
-	local s, err = current(buf)
-	if not s then
-		return notify(err, host.levels.ERROR)
-	end
-	local last, bi = closable(lines_of(buf), lnum, p, s.lines)
-	if not last then
-		return warn('the lines in ' .. p.name .. '/ were edited: save or undo them first')
-	end
-	close(buf, s, { [lnum] = { p = p, last = last, bi = bi } }, all)
+  local s, err = current(buf)
+  if not s then
+    return notify(err, host.levels.ERROR)
+  end
+  local last, bi = closable(lines_of(buf), lnum, p, s.lines)
+  if not last then
+    return warn('the lines in ' .. p.name .. '/ were edited: save or undo them first')
+  end
+  close(buf, s, { [lnum] = { p = p, last = last, bi = bi } }, all)
 end
 
 -- Open the file spec of a backend: as :edit of its local path when it has
@@ -1761,69 +1761,69 @@ end
 local open_file
 
 local function open_file_buffer(spec, local_path)
-	local target = { spec = spec, dir = false, local_path = local_path, n = 1 }
-	local name = bufname(target)
-	if local_path and not util.startswith(name, M._scheme) then
-		host.cmd('edit ' .. host.fn.fnameescape(name))
-		return host.current_buf()
-	end
-	local buf = buf_named(name)
-	local made = not buf
-	if made then
-		buf = host.new_buf(false)
-		host.set_buf_name(buf, name)
-	end
-	-- Read it in the window, as :edit does (the autocommands of the read
-	-- and the filetype's setlocal are of that window).
-	local prev, alt = host.current_buf(), host.fn.bufnr('#')
-	show(buf)
-	if not open_file(spec, { buf = buf }) then
-		if host.buf_valid(prev) and prev ~= buf then
-			host.cmd('keepalt buffer ' .. prev)
-			if alt > 0 and host.buf_valid(alt) then
-				host.fn.setreg('#', alt)
-			end
-		end
-		if made and #host.fn.win_findbuf(buf) == 0 then
-			pcall(host.wipe_buf, buf)
-		end
-		return nil
-	end
-	return buf
+  local target = { spec = spec, dir = false, local_path = local_path, n = 1 }
+  local name = bufname(target)
+  if local_path and not util.startswith(name, M._scheme) then
+    host.cmd('edit ' .. host.fn.fnameescape(name))
+    return host.current_buf()
+  end
+  local buf = buf_named(name)
+  local made = not buf
+  if made then
+    buf = host.new_buf(false)
+    host.set_buf_name(buf, name)
+  end
+  -- Read it in the window, as :edit does (the autocommands of the read
+  -- and the filetype's setlocal are of that window).
+  local prev, alt = host.current_buf(), host.fn.bufnr('#')
+  show(buf)
+  if not open_file(spec, { buf = buf }) then
+    if host.buf_valid(prev) and prev ~= buf then
+      host.cmd('keepalt buffer ' .. prev)
+      if alt > 0 and host.buf_valid(alt) then
+        host.fn.setreg('#', alt)
+      end
+    end
+    if made and #host.fn.win_findbuf(buf) == 0 then
+      pcall(host.wipe_buf, buf)
+    end
+    return nil
+  end
+  return buf
 end
 
 local function open_entry(e)
-	if e.enter then
-		-- An entry that leads to the root of another backend (a commit of a
-		-- log, to its tree).
-		return move(e.enter)
-	end
-	if e.dir then
-		return move(e.spec)
-	end
-	return open_file_buffer(e.spec, e.local_path)
+  if e.enter then
+    -- An entry that leads to the root of another backend (a commit of a
+    -- log, to its tree).
+    return move(e.enter)
+  end
+  if e.dir then
+    return move(e.spec)
+  end
+  return open_file_buffer(e.spec, e.local_path)
 end
 
 local function entry(id)
-	local ok, e = pcall(req, 'entry', id)
-	if not ok then
-		notify(errmsg(e), host.levels.ERROR)
-		return nil
-	end
-	return e
+  local ok, e = pcall(req, 'entry', id)
+  if not ok then
+    notify(errmsg(e), host.levels.ERROR)
+    return nil
+  end
+  return e
 end
 
 -- buf, or the current buffer for nil and 0.
 local function bufnr(buf)
-	return (buf == nil or buf == 0) and host.current_buf() or buf
+  return (buf == nil or buf == 0) and host.current_buf() or buf
 end
 
 -- The cursor line of buf: that of the current window when it shows buf (the
 -- same buffer can be in more windows, such as a float), else of a window
 -- with it.
 local function cursor_line(buf)
-	local win = host.win_buf(0) == buf and 0 or host.fn.bufwinid(buf)
-	return (host.cursor(win ~= -1 and win or 0))
+  local win = host.win_buf(0) == buf and 0 or host.fn.bufwinid(buf)
+  return (host.cursor(win ~= -1 and win or 0))
 end
 
 -- The entry of line lnum of buf (the cursor line of the current window by
@@ -1831,78 +1831,78 @@ end
 -- label, enter, lnum}, or nil for a line that is not an entry (a new line,
 -- not saved yet) or a buffer that is not a filer buffer.
 function M.entry(buf, lnum)
-	buf = bufnr(buf)
-	if not is_filer(buf) then
-		return nil
-	end
-	-- After a stop the line is another entry: read again, and say so.
-	if seen_gone() then
-		if not text_locked() then
-			host_gone()
-		end
-		return nil, (restarted:gsub('^goda%-filer: ', ''))
-	end
-	if saving then
-		return nil, 'a save is being done'
-	end
-	lnum = lnum or cursor_line(buf)
-	local line = host.get_lines(buf, lnum, lnum)[1] or ''
-	local p = view.parse(line)
-	if not p.id then
-		return nil
-	end
-	local ok, e = pcall(req, 'entry', p.id)
-	if not ok then
-		return nil
-	end
-	e.lnum = lnum
-	return e
+  buf = bufnr(buf)
+  if not is_filer(buf) then
+    return nil
+  end
+  -- After a stop the line is another entry: read again, and say so.
+  if seen_gone() then
+    if not text_locked() then
+      host_gone()
+    end
+    return nil, (restarted:gsub('^goda%-filer: ', ''))
+  end
+  if saving then
+    return nil, 'a save is being done'
+  end
+  lnum = lnum or cursor_line(buf)
+  local line = host.get_lines(buf, lnum, lnum)[1] or ''
+  local p = view.parse(line)
+  if not p.id then
+    return nil
+  end
+  local ok, e = pcall(req, 'entry', p.id)
+  if not ok then
+    return nil
+  end
+  e.lnum = lnum
+  return e
 end
 
 -- The entries of the lines of buf (the current buffer by default), in the
 -- order of the lines, as entry() gives them: one request for all. A line
 -- that is not an entry is left out.
 function M.entries(buf)
-	buf = bufnr(buf)
-	if not is_filer(buf) then
-		return {}
-	end
-	-- After a stop the line is another entry: read again, and say so.
-	if seen_gone() then
-		if not text_locked() then
-			host_gone()
-		end
-		return {}, (restarted:gsub('^goda%-filer: ', ''))
-	end
-	if saving then
-		return {}, 'a save is being done'
-	end
-	local lnums, ids = {}, {}
-	for i, l in ipairs(lines_of(buf)) do
-		local id = view.parse(l).id
-		if id then
-			table.insert(ids, id)
-			lnums[#ids] = i
-		end
-	end
-	local ok, es = pcall(req, 'entries', ids)
-	if not ok then
-		return {}
-	end
-	local by = {}
-	for _, e in ipairs(es) do
-		by[e.id] = e
-	end
-	local out = {}
-	for k, id in ipairs(ids) do
-		local e = by[id]
-		if e then
-			e = util.deepcopy(e)
-			e.lnum = lnums[k]
-			table.insert(out, e)
-		end
-	end
-	return out
+  buf = bufnr(buf)
+  if not is_filer(buf) then
+    return {}
+  end
+  -- After a stop the line is another entry: read again, and say so.
+  if seen_gone() then
+    if not text_locked() then
+      host_gone()
+    end
+    return {}, (restarted:gsub('^goda%-filer: ', ''))
+  end
+  if saving then
+    return {}, 'a save is being done'
+  end
+  local lnums, ids = {}, {}
+  for i, l in ipairs(lines_of(buf)) do
+    local id = view.parse(l).id
+    if id then
+      table.insert(ids, id)
+      lnums[#ids] = i
+    end
+  end
+  local ok, es = pcall(req, 'entries', ids)
+  if not ok then
+    return {}
+  end
+  local by = {}
+  for _, e in ipairs(es) do
+    by[e.id] = e
+  end
+  local out = {}
+  for k, id in ipairs(ids) do
+    local e = by[id]
+    if e then
+      e = util.deepcopy(e)
+      e.lnum = lnums[k]
+      table.insert(out, e)
+    end
+  end
+  return out
 end
 
 -- What the filer buffer buf (the current buffer by default) shows: {spec,
@@ -1910,14 +1910,14 @@ end
 -- local_path, show_hidden, hidden_count, bad_names}, as it was last read;
 -- nil when buf is not a filer buffer. spec is "domain:" .. key .. path.
 function M.info(buf)
-	buf = bufnr(buf)
-	local st = is_filer(buf) and bufs[buf]
-	if not (st and st.root) then
-		return nil
-	end
-	local out = util.deepcopy(st.root)
-	out.show_hidden = st.base and st.base.hidden or false
-	return out
+  buf = bufnr(buf)
+  local st = is_filer(buf) and bufs[buf]
+  if not (st and st.root) then
+    return nil
+  end
+  local out = util.deepcopy(st.root)
+  out.show_hidden = st.base and st.base.hidden or false
+  return out
 end
 
 local actions = {}
@@ -1925,49 +1925,49 @@ local actions = {}
 -- Open the entry of the cursor line: go into a directory (as netrw's <CR>,
 -- in the same buffer when it has no edits), open a file.
 function actions.open()
-	local _, _, p = cursor_entry()
-	if not p.id then
-		return
-	end
-	local e = entry(p.id)
-	if e then
-		open_entry(e)
-	end
+  local _, _, p = cursor_entry()
+  if not p.id then
+    return
+  end
+  local e = entry(p.id)
+  if e then
+    open_entry(e)
+  end
 end
 
 -- Open or close the directory of the cursor line in place; open a file.
 function actions.toggle_or_open()
-	local buf, lnum, p = cursor_entry()
-	if not p.id then
-		return
-	end
-	local st = bufs[buf]
-	local meta = st.meta[p.id]
-	if meta and (meta.type == 'dir' or meta.linkdir) then
-		if is_open(buf, lnum, p) then
-			collapse(buf, lnum, p)
-		else
-			expand(buf, lnum, p)
-		end
-		return
-	end
-	local e = entry(p.id)
-	if e then
-		open_entry(e)
-	end
+  local buf, lnum, p = cursor_entry()
+  if not p.id then
+    return
+  end
+  local st = bufs[buf]
+  local meta = st.meta[p.id]
+  if meta and (meta.type == 'dir' or meta.linkdir) then
+    if is_open(buf, lnum, p) then
+      collapse(buf, lnum, p)
+    else
+      expand(buf, lnum, p)
+    end
+    return
+  end
+  local e = entry(p.id)
+  if e then
+    open_entry(e)
+  end
 end
 
 function actions.toggle()
-	local buf, lnum, p = cursor_entry()
-	local meta = p.id and bufs[buf].meta[p.id]
-	if not (meta and (meta.type == 'dir' or meta.linkdir)) then
-		return actions.collapse()
-	end
-	if is_open(buf, lnum, p) then
-		collapse(buf, lnum, p)
-	else
-		expand(buf, lnum, p)
-	end
+  local buf, lnum, p = cursor_entry()
+  local meta = p.id and bufs[buf].meta[p.id]
+  if not (meta and (meta.type == 'dir' or meta.linkdir)) then
+    return actions.collapse()
+  end
+  if is_open(buf, lnum, p) then
+    collapse(buf, lnum, p)
+  else
+    expand(buf, lnum, p)
+  end
 end
 
 -- The indent of a new line lnum of the current buffer ('indentexpr' of
@@ -1977,170 +1977,170 @@ end
 -- a line opened above another (O) goes beside it. Which one it was is told
 -- by the cursor line before the change (st.cur), as for a put.
 function M._indent(lnum)
-	lnum = lnum or host.v.lnum
-	local buf = host.current_buf()
-	local st = bufs[buf]
-	if not (st and st.base) or lnum < 2 or st.cur ~= lnum - 1 then
-		return -1
-	end
-	local p = view.parse(host.get_lines(buf, lnum - 1, lnum - 1)[1])
-	if not (p.id and is_dir(st, p)) then
-		return -1
-	end
-	-- Under the directory: the line after the new one, or nothing when it
-	-- was read empty.
-	local after = host.get_lines(buf, lnum + 1, lnum + 1)[1]
-	if (after and util.trim(after) ~= '' and view.parse(after).indent > p.indent) or st.base.empty[p.id] then
-		return p.indent + 2
-	end
-	return -1
+  lnum = lnum or host.v.lnum
+  local buf = host.current_buf()
+  local st = bufs[buf]
+  if not (st and st.base) or lnum < 2 or st.cur ~= lnum - 1 then
+    return -1
+  end
+  local p = view.parse(host.get_lines(buf, lnum - 1, lnum - 1)[1])
+  if not (p.id and is_dir(st, p)) then
+    return -1
+  end
+  -- Under the directory: the line after the new one, or nothing when it
+  -- was read empty.
+  local after = host.get_lines(buf, lnum + 1, lnum + 1)[1]
+  if (after and util.trim(after) ~= '' and view.parse(after).indent > p.indent) or st.base.empty[p.id] then
+    return p.indent + 2
+  end
+  return -1
 end
 
 -- Open the directory of the cursor line (nothing when it is open).
 function actions.expand()
-	local buf, lnum, p = cursor_entry()
-	local meta = p.id and bufs[buf].meta[p.id]
-	if meta and (meta.type == 'dir' or meta.linkdir) and not is_open(buf, lnum, p) then
-		expand(buf, lnum, p)
-	end
+  local buf, lnum, p = cursor_entry()
+  local meta = p.id and bufs[buf].meta[p.id]
+  if meta and (meta.type == 'dir' or meta.linkdir) and not is_open(buf, lnum, p) then
+    expand(buf, lnum, p)
+  end
 end
 
 -- Open the directory of the cursor line and every directory in it (as zO
 -- opens the folds under the cursor).
 function actions.expand_recursive()
-	local buf, lnum, p = cursor_entry()
-	local meta = p.id and bufs[buf].meta[p.id]
-	if not (meta and (meta.type == 'dir' or meta.linkdir)) then
-		return
-	end
-	if is_open(buf, lnum, p) then
-		-- Open: the directories closed in it.
-		local text = lines_of(buf)
-		local last = subtree(text, lnum, p.indent)
-		for i = last, lnum + 1, -1 do
-			local q = view.parse(text[i])
-			local m = q.id and bufs[buf].meta[q.id]
-			-- A link to a directory is not followed (it may lead up).
-			if m and m.type == 'dir' and not is_open(buf, i, q) then
-				expand(buf, i, q, true)
-			end
-		end
-	else
-		expand(buf, lnum, p, true)
-	end
+  local buf, lnum, p = cursor_entry()
+  local meta = p.id and bufs[buf].meta[p.id]
+  if not (meta and (meta.type == 'dir' or meta.linkdir)) then
+    return
+  end
+  if is_open(buf, lnum, p) then
+    -- Open: the directories closed in it.
+    local text = lines_of(buf)
+    local last = subtree(text, lnum, p.indent)
+    for i = last, lnum + 1, -1 do
+      local q = view.parse(text[i])
+      local m = q.id and bufs[buf].meta[q.id]
+      -- A link to a directory is not followed (it may lead up).
+      if m and m.type == 'dir' and not is_open(buf, i, q) then
+        expand(buf, i, q, true)
+      end
+    end
+  else
+    expand(buf, lnum, p, true)
+  end
 end
 
 -- Open every directory of the buffer (as zR opens every fold).
 function actions.expand_all()
-	local buf = host.current_buf()
-	local text = lines_of(buf)
-	local lnum, col = host.cursor(0)
-	for i = #text, 1, -1 do
-		local q = view.parse(text[i])
-		local m = q.id and bufs[buf].meta[q.id]
-		if m and m.type == 'dir' and not is_open(buf, i, q) then
-			expand(buf, i, q, true)
-		end
-	end
-	host.set_cursor(0, math.min(lnum, host.line_count(buf)), col)
+  local buf = host.current_buf()
+  local text = lines_of(buf)
+  local lnum, col = host.cursor(0)
+  for i = #text, 1, -1 do
+    local q = view.parse(text[i])
+    local m = q.id and bufs[buf].meta[q.id]
+    if m and m.type == 'dir' and not is_open(buf, i, q) then
+      expand(buf, i, q, true)
+    end
+  end
+  host.set_cursor(0, math.min(lnum, host.line_count(buf)), col)
 end
 
 -- Close the directory of the cursor line, or the one it is in (all: every
 -- directory in it too, as zC closes the folds under the cursor).
 local function collapse_here(all)
-	local buf, lnum, p = cursor_entry()
-	if p.id and is_open(buf, lnum, p) then
-		return collapse(buf, lnum, p, all)
-	end
-	for l = lnum - 1, 1, -1 do
-		local q = view.parse(host.get_lines(buf, l, l)[1])
-		if q.indent < p.indent and q.id then
-			host.set_cursor(0, l, 0)
-			return collapse(buf, l, q, all)
-		end
-	end
+  local buf, lnum, p = cursor_entry()
+  if p.id and is_open(buf, lnum, p) then
+    return collapse(buf, lnum, p, all)
+  end
+  for l = lnum - 1, 1, -1 do
+    local q = view.parse(host.get_lines(buf, l, l)[1])
+    if q.indent < p.indent and q.id then
+      host.set_cursor(0, l, 0)
+      return collapse(buf, l, q, all)
+    end
+  end
 end
 
 function actions.collapse()
-	collapse_here(false)
+  collapse_here(false)
 end
 
 function actions.collapse_recursive()
-	collapse_here(true)
+  collapse_here(true)
 end
 
 -- Close every directory whose lines were not edited, and say how many were
 -- left open.
 function actions.collapse_all()
-	local buf = host.current_buf()
-	local s, err = current(buf)
-	if not s then
-		return notify(err, host.levels.ERROR)
-	end
-	local text = lines_of(buf)
-	local dirs, left, any = {}, {}, false
-	local i = 1
-	while i <= #text do
-		local p = view.parse(text[i])
-		if util.trim(text[i]) ~= '' and is_open(buf, i, p) then
-			local last, bi = closable(text, i, p, s.lines)
-			if last then
-				dirs[i] = { p = p, last = last, bi = bi }
-				any = true
-				i = last
-			else
-				table.insert(left, p.name .. '/')
-			end
-		end
-		i = i + 1
-	end
-	if any then
-		close(buf, s, dirs, true)
-	end
-	if #left > 0 then
-		warn('left open, with edits inside: ' .. table.concat(left, ' '))
-	end
+  local buf = host.current_buf()
+  local s, err = current(buf)
+  if not s then
+    return notify(err, host.levels.ERROR)
+  end
+  local text = lines_of(buf)
+  local dirs, left, any = {}, {}, false
+  local i = 1
+  while i <= #text do
+    local p = view.parse(text[i])
+    if util.trim(text[i]) ~= '' and is_open(buf, i, p) then
+      local last, bi = closable(text, i, p, s.lines)
+      if last then
+        dirs[i] = { p = p, last = last, bi = bi }
+        any = true
+        i = last
+      else
+        table.insert(left, p.name .. '/')
+      end
+    end
+    i = i + 1
+  end
+  if any then
+    close(buf, s, dirs, true)
+  end
+  if #left > 0 then
+    warn('left open, with edits inside: ' .. table.concat(left, ' '))
+  end
 end
 
 function actions.parent()
-	local buf = host.current_buf()
-	local st = bufs[buf]
-	if not st.root.parent then
-		return
-	end
-	local name = st.root.parent_name
-	local nb = move(st.root.parent)
-	if nb and name then
-		view.cursor_to_name(nb, name, bufs[nb] and bufs[nb].meta)
-	end
+  local buf = host.current_buf()
+  local st = bufs[buf]
+  if not st.root.parent then
+    return
+  end
+  local name = st.root.parent_name
+  local nb = move(st.root.parent)
+  if nb and name then
+    view.cursor_to_name(nb, name, bufs[nb] and bufs[nb].meta)
+  end
 end
 
 function actions.toggle_hidden()
-	local buf = host.current_buf()
-	update_modified(buf)
-	if host.bo[buf].modified then
-		return warn('save or undo the changes before showing or hiding dot files')
-	end
-	reload(buf, 'hidden', true)
+  local buf = host.current_buf()
+  update_modified(buf)
+  if host.bo[buf].modified then
+    return warn('save or undo the changes before showing or hiding dot files')
+  end
+  reload(buf, 'hidden', true)
 end
 
 -- Open the entry of the cursor line (the root on a line with none) with
 -- the application of the OS (vim.ui.open), when it has a local path.
 function actions.system_open()
-	local buf, _, p = cursor_entry()
-	local e = p.id and entry(p.id)
-	local path = e and e.local_path or (not p.id and bufs[buf].root.local_path)
-	if not path then
-		return warn((e and e.spec or bufs[buf].root.spec) .. ' has no local path to open (see :help goda-filer-mount)')
-	end
-	local _, e = host.open_external(path)
-	if e then
-		warn(tostring(e))
-	end
+  local buf, _, p = cursor_entry()
+  local e = p.id and entry(p.id)
+  local path = e and e.local_path or (not p.id and bufs[buf].root.local_path)
+  if not path then
+    return warn((e and e.spec or bufs[buf].root.spec) .. ' has no local path to open (see :help goda-filer-mount)')
+  end
+  local _, e = host.open_external(path)
+  if e then
+    warn(tostring(e))
+  end
 end
 
 function actions.refresh()
-	refresh(host.current_buf())
+  refresh(host.current_buf())
 end
 
 -- The names of the actions, for run().
@@ -2150,41 +2150,41 @@ table.sort(M._action_names)
 -- After a save (done or not), every filer buffer reads the disk again,
 -- with no undo history: a save cannot be undone.
 local function after_save(done)
-	local read, named = {}, {}
-	for buf in pairs(bufs) do
-		if live(buf) then
-			if reload(buf, 'save', false, true) then
-				table.insert(read, buf)
-				table.insert(named, buf)
-			else
-				-- Where it is now (the save may have moved it), as the Go side has it.
-				local st = bufs[buf]
-				local okr, root = pcall(req, 'root', buf)
-				if okr and root.spec and root.spec ~= st.spec then
-					st.spec = root.spec
-					st.root = root
-					st.moved = true
-					table.insert(named, buf)
-				end
-				local r = (done or not host.bo[buf].modified) and M.resolve(st.spec)
-				if r and r.exists == false then
-					-- Gone (deleted by the save, or from outside).
-					unreadable(buf)
-				else
-					-- Out of reach for now: the edits left stay, to save again or
-					-- undo, and :edit reads it again.
-					host.bo[buf].modifiable = not (st.root and st.root.read_only)
-				end
-			end
-		end
-	end
-	-- Names once every spec is known (two directories may trade names), then
-	-- the events.
-	rename_moved(named)
-	for _, buf in ipairs(read) do
-		read_event(buf, 'save')
-	end
-	recolor()
+  local read, named = {}, {}
+  for buf in pairs(bufs) do
+    if live(buf) then
+      if reload(buf, 'save', false, true) then
+        table.insert(read, buf)
+        table.insert(named, buf)
+      else
+        -- Where it is now (the save may have moved it), as the Go side has it.
+        local st = bufs[buf]
+        local okr, root = pcall(req, 'root', buf)
+        if okr and root.spec and root.spec ~= st.spec then
+          st.spec = root.spec
+          st.root = root
+          st.moved = true
+          table.insert(named, buf)
+        end
+        local r = (done or not host.bo[buf].modified) and M.resolve(st.spec)
+        if r and r.exists == false then
+          -- Gone (deleted by the save, or from outside).
+          unreadable(buf)
+        else
+          -- Out of reach for now: the edits left stay, to save again or
+          -- undo, and :edit reads it again.
+          host.bo[buf].modifiable = not (st.root and st.root.read_only)
+        end
+      end
+    end
+  end
+  -- Names once every spec is known (two directories may trade names), then
+  -- the events.
+  rename_moved(named)
+  for _, buf in ipairs(read) do
+    read_event(buf, 'save')
+  end
+  recolor()
 end
 
 -- A :write that quits (:wq, :x, :exit, :wqall, :xall, :w | q, ZZ): the save
@@ -2196,141 +2196,140 @@ end
 -- the window stays.)
 local quitting
 local quit_cmds = {
-	wq = 'quit',
-	xit = 'quit',
-	exit = 'quit',
-	wqall = 'qall',
-	xall = 'qall',
-	quit = 'quit',
-	close = 'quit',
-	qall = 'qall',
-	quitall = 'qall'
+  wq = 'quit',
+  xit = 'quit',
+  exit = 'quit',
+  wqall = 'qall',
+  xall = 'qall',
+  quit = 'quit',
+  close = 'quit',
+  qall = 'qall',
+  quitall = 'qall'
 }
 local function note_quit(what)
-	quitting = what
-	host.schedule(function () quitting = nil end)
+  quitting = what
+  host.schedule(function () quitting = nil end)
 end
 local quit_group = host.augroup('goda_filer_quit')
 host.autocmd('CmdlineLeave', {
-	group = quit_group,
-	pattern = ':',
-	callback = function ()
-		-- Nothing to do while there is no filer buffer.
-		if host.v.event.abort or next(bufs) == nil then
-			return
-		end
-		local line = host.fn.getcmdline()
-		local ok, name, rest = pcall(host.command_name, line)
-		if not ok then
-			return
-		end
-		local what = name ~= 'quit' and name ~= 'close' and name ~= 'qall' and name ~= 'quitall' and quit_cmds[name]
-		-- :w | q, :update | q
-		if not what and (name == 'write' or name == 'update' or name == 'wall') and rest ~= '' then
-			local ok2, next = pcall(host.command_name, rest)
-			what = ok2 and quit_cmds[next] or nil
-		end
-		if what then
-			note_quit(what)
-		end
-	end
+  group = quit_group,
+  pattern = ':',
+  callback = function ()
+    -- Nothing to do while there is no filer buffer.
+    if host.v.event.abort or next(bufs) == nil then
+      return
+    end
+    local line = host.fn.getcmdline()
+    local ok, name, rest = pcall(host.command_name, line)
+    if not ok then
+      return
+    end
+    local what = name ~= 'quit' and name ~= 'close' and name ~= 'qall' and name ~= 'quitall' and quit_cmds[name]
+    -- :w | q, :update | q
+    if not what and (name == 'write' or name == 'update' or name == 'wall') and rest ~= '' then
+      local ok2, next = pcall(host.command_name, rest)
+      what = ok2 and quit_cmds[next] or nil
+    end
+    if what then
+      note_quit(what)
+    end
+  end
 })
 local zz = ''
 host.on_typed(function (typed)
-	-- ZZ saves the buffer it is typed in: only a filer buffer matters.
-	if not bufs[host.current_buf()] then
-		zz = ''
-		return
-	end
-	if typed ~= '' and host.mode() == 'n' then
-		zz = (zz .. typed):sub(-2)
-		if zz == 'ZZ' then
-			note_quit('quit')
-		end
-	end
+  -- ZZ saves the buffer it is typed in: only a filer buffer matters.
+  if not bufs[host.current_buf()] then
+    zz = ''
+    return
+  end
+  if typed ~= '' and host.mode() == 'n' then
+    zz = (zz .. typed):sub(-2)
+    if zz == 'ZZ' then
+      note_quit('quit')
+    end
+  end
 end)
 
 -- Whether the current window is the last that :quit counts: as Vim's
 -- only_one_window(), the windows of help (unless in one), preview and
 -- popup (a floating window) are not.
 local function only_window()
-	if host.fn.tabpagenr('$') > 1 then
-		return false
-	end
-	local help = host.bo[host.current_buf()].buftype == 'help'
-	local n = 0
-	for w = 1, host.fn.winnr('$') do
-		local ty = host.fn.win_gettype(w)
-		local bt = host.fn.getbufvar(host.fn.winbufnr(w), '&buftype')
-		if w == host.fn.winnr() or ty ~= 'popup' and ty ~= 'preview' and (help or bt ~= 'help') then
-			n = n + 1
-		end
-	end
-	return n == 1
+  if host.fn.tabpagenr('$') > 1 then
+    return false
+  end
+  local help = host.bo[host.current_buf()].buftype == 'help'
+  local n = 0
+  for w = 1, host.fn.winnr('$') do
+    local ty = host.fn.win_gettype(w)
+    local bt = host.fn.getbufvar(host.fn.winbufnr(w), '&buftype')
+    if w == host.fn.winnr() or ty ~= 'popup' and ty ~= 'preview' and (help or bt ~= 'help') then
+      n = n + 1
+    end
+  end
+  return n == 1
 end
 
 -- The whole of a plan being saved: {id, win, quit}.
 local function finish_save(res, err)
-	local s = saving
-	saving = nil
-	host.echo('')
-	after_save(res ~= nil and res.ok and not (err and err ~= ''))
-	if err and err ~= '' then
-		notify(err, host.levels.ERROR)
-	end
-	local ops = res and res.ops or {}
-	M._rename_buffers(ops)
-	host.fire_user('GodaFilerSaved', { ok = res ~= nil and res.ok or false, ops = ops, left = res and res.left or {} })
-	if not res or err and err ~= '' then
-		return
-	end
-	if not res.ok then
-		return confirm.report(res)
-	end
-	if s and s.quit and host.current_win() == s.win then
-		-- (why not, when another buffer is not saved: E37, E162)
-		-- Looked at here: a :quit that fails waits for a key in Neovim. Not
-		-- with 'confirm' (it asks) or 'autowriteall' (it writes): :quit does.
-		-- With 'autowriteall' a buffer with no name is not written: still told.
-		local confirm_on, autowrite = host.o.confirm, host.o.autowriteall
-		local last = not confirm_on and (s.quit:match('^qa') ~= nil or only_window())
-		local other
-		for _, b in ipairs(host.fn.getbufinfo({ bufmodified = 1 })) do
-			local bt = host.bo[b.bufnr].buftype
-			if last and b.bufnr ~= host.current_buf() and (bt == '' or bt == 'acwrite')
-				and (not autowrite or b.name == '') then
-				other = b
-				break
-			end
-		end
-		if other then
-			notify(
-				('saved; E162: No write since last change for buffer "%s"'):format(
-					other.name ~= '' and other.name or '[No Name]'
-				), host.levels.WARN
-			)
-		else
-			local ok, e = pcall(host.cmd, s.quit)
-			if not ok then
-				notify('saved; ' .. errmsg(e), host.levels.WARN)
-			end
-		end
-	end
+  local s = saving
+  saving = nil
+  host.echo('')
+  after_save(res ~= nil and res.ok and not (err and err ~= ''))
+  if err and err ~= '' then
+    notify(err, host.levels.ERROR)
+  end
+  local ops = res and res.ops or {}
+  M._rename_buffers(ops)
+  host.fire_user('GodaFilerSaved', { ok = res ~= nil and res.ok or false, ops = ops, left = res and res.left or {} })
+  if not res or err and err ~= '' then
+    return
+  end
+  if not res.ok then
+    return confirm.report(res)
+  end
+  if s and s.quit and host.current_win() == s.win then
+    -- (why not, when another buffer is not saved: E37, E162)
+    -- Looked at here: a :quit that fails waits for a key in Neovim. Not
+    -- with 'confirm' (it asks) or 'autowriteall' (it writes): :quit does.
+    -- With 'autowriteall' a buffer with no name is not written: still told.
+    local confirm_on, autowrite = host.o.confirm, host.o.autowriteall
+    local last = not confirm_on and (s.quit:match('^qa') ~= nil or only_window())
+    local other
+    for _, b in ipairs(host.fn.getbufinfo({ bufmodified = 1 })) do
+      local bt = host.bo[b.bufnr].buftype
+      if last and b.bufnr ~= host.current_buf() and (bt == '' or bt == 'acwrite') and (not autowrite or b.name == '') then
+        other = b
+        break
+      end
+    end
+    if other then
+      notify(
+        ('saved; E162: No write since last change for buffer "%s"'):format(
+          other.name ~= '' and other.name or '[No Name]'
+        ), host.levels.WARN
+      )
+    else
+      local ok, e = pcall(host.cmd, s.quit)
+      if not ok then
+        notify('saved; ' .. errmsg(e), host.levels.WARN)
+      end
+    end
+  end
 end
 
 -- The Go side, as a plan is applied (goda_filer#internal#goda#progress).
 function M._progress(id, done, total, op)
-	if saving and saving.id == id then
-		host.echo(('goda-filer: saving %d/%d %s'):format(done, total, op.dst or op.src or ''))
-	end
+  if saving and saving.id == id then
+    host.echo(('goda-filer: saving %d/%d %s'):format(done, total, op.dst or op.src or ''))
+  end
 end
 
 -- The Go side, when a plan is applied (goda_filer#internal#goda#applied).
 function M._applied(id, res, err)
-	if not saving or saving.id ~= id then
-		return
-	end
-	finish_save(res ~= host.NIL and res or nil, err)
+  if not saving or saving.id ~= id then
+    return
+  end
+  finish_save(res ~= host.NIL and res or nil, err)
 end
 
 -- Rename the buffers of the local files that a save moved (ops of
@@ -2338,71 +2337,71 @@ end
 -- the file again there; one with changes gets the new name only, and
 -- :write! saves them there (Vim's E13: the file exists).
 function M._rename_buffers(ops)
-	M._rename_files(ops)
-	M._local_to_backend(ops)
-	for _, op in ipairs(ops or {}) do
-		if op.kind == 'move' and op.status == 'done' and op.src_local and op.dst_local then
-			local from = host.normalize(op.src_local)
-			for _, b in ipairs(host.list_bufs()) do
-				local name = host.buf_name(b)
-				if host.bo[b].buftype == '' and name ~= '' then
-					name = host.normalize(name)
-					local rel = name == from and '' or (util.startswith(name, from .. '/') and name:sub(#from + 1))
-					if rel then
-						host.set_buf_name(b, op.dst_local .. rel)
-						host.buf_call(b, function ()
-							if not host.bo[b].modified then
-								host.cmd('silent! keepalt keepjumps edit!')
-							else
-								notify(
-									('%s moved to %s with changes: :write! saves them there'):format(
-										op.src_local .. rel, op.dst_local .. rel
-									), host.levels.WARN
-								)
-							end
-						end)
-					end
-				end
-			end
-		end
-	end
+  M._rename_files(ops)
+  M._local_to_backend(ops)
+  for _, op in ipairs(ops or {}) do
+    if op.kind == 'move' and op.status == 'done' and op.src_local and op.dst_local then
+      local from = host.normalize(op.src_local)
+      for _, b in ipairs(host.list_bufs()) do
+        local name = host.buf_name(b)
+        if host.bo[b].buftype == '' and name ~= '' then
+          name = host.normalize(name)
+          local rel = name == from and '' or (util.startswith(name, from .. '/') and name:sub(#from + 1))
+          if rel then
+            host.set_buf_name(b, op.dst_local .. rel)
+            host.buf_call(b, function ()
+              if not host.bo[b].modified then
+                host.cmd('silent! keepalt keepjumps edit!')
+              else
+                notify(
+                  ('%s moved to %s with changes: :write! saves them there'):format(
+                    op.src_local .. rel, op.dst_local .. rel
+                  ), host.levels.WARN
+                )
+              end
+            end)
+          end
+        end
+      end
+    end
+  end
 end
 
 -- Whether to ask before saving plan (g:goda_filer_confirm). A change that
 -- cannot be undone, or that its backend warns about, is always asked.
 local function ask_first(plan)
-	for _, op in ipairs(plan.ops) do
-		if op.kind == 'warning' or op.kind == 'edit' and not op.undoable then
-			return true
-		end
-	end
-	local c = config.raw('confirm')
-	if type(c) == 'function' then
-		local ok, yes = pcall(c, util.deepcopy(plan))
-		if not ok then
-			notify('g:goda_filer_confirm: ' .. errmsg(yes), host.levels.ERROR)
-			return true
-		end
-		-- (0 is false, as a Funcref of Vim script answers)
-		return yes ~= nil and yes ~= false and yes ~= 0
-	end
-	return c ~= false and c ~= 0
+  for _, op in ipairs(plan.ops) do
+    if op.kind == 'warning' or op.kind == 'edit' and not op.undoable then
+      return true
+    end
+  end
+  local c = config.raw('confirm')
+  if type(c) == 'function' then
+    local ok, yes = pcall(c, util.deepcopy(plan))
+    if not ok then
+      notify('g:goda_filer_confirm: ' .. errmsg(yes), host.levels.ERROR)
+      return true
+    end
+    -- (0 is false, as a Funcref of Vim script answers)
+    return yes ~= nil and yes ~= false and yes ~= 0
+  end
+  return c ~= false and c ~= 0
 end
 
 -- Apply plan in the background: the filer buffers cannot be changed until
 -- it is done (finish_save), and :write in one says so.
 local function apply(plan, quit, win)
-	local ok, err = pcall(req, 'apply', plan.id)
-	if not ok then
-		notify(errmsg(err), host.levels.ERROR)
-		return after_save()
-	end
-	saving = { id = plan.id, quit = quit, win = win, bufs = plan.bufs }
-	for buf in pairs(bufs) do
-		if live(buf) then
-			host.bo[buf].modifiable = false
-		end
-	end
+  local ok, err = pcall(req, 'apply', plan.id)
+  if not ok then
+    notify(errmsg(err), host.levels.ERROR)
+    return after_save()
+  end
+  saving = { id = plan.id, quit = quit, win = win, bufs = plan.bufs }
+  for buf in pairs(bufs) do
+    if live(buf) then
+      host.bo[buf].modifiable = false
+    end
+  end
 end
 
 -- A plan waiting for its confirmation, or a save begun in this tick: a
@@ -2413,98 +2412,98 @@ local pending, this_tick = false, false
 -- Save the edits of every filer buffer together (:write, :update, ZZ in
 -- any of them).
 save = function ()
-	if pending or this_tick then
-		return
-	end
-	if host_gone() then
-		error(restarted, 0)
-	end
-	if saving then
-		error('goda-filer: a save is being done: wait for it, or cancel it (require("goda_filer").cancel())', 0)
-	end
-	-- A save from Insert mode (a <Cmd> map) comes before InsertLeave.
-	for b in pairs(bufs) do
-		if live(b) then
-			keep_ids(b)
-			settle(b)
-		end
-	end
-	local es = edits()
-	for _, b in ipairs(util.tbl_keys(bufs)) do
-		update_modified(b)
-	end
-	if #es == 0 then
-		return
-	end
-	local quit, win = quitting, host.current_win()
-	this_tick = true
-	host.schedule(function () this_tick = false end)
-	local ok, plan = pcall(req_wait, 'plan', es)
-	if not ok then
-		error('goda-filer: ' .. errmsg(plan), 0)
-	end
-	if plan.problems then
-		-- Not saved: shown on their lines (the Go side keeps what only a plan
-		-- finds while the buffer is as it is).
-		recolor()
-		error('goda-filer: not saved: ' .. plan.message, 0)
-	end
-	if #plan.ops == 0 then
-		pcall(req, 'discard', plan.id)
-		after_save()
-		if quit then
-			host.schedule(function ()
-				if host.current_win() == win then
-					pcall(host.cmd, quit)
-				end
-			end)
-		end
-		return
-	end
-	if not ask_first(plan) then
-		return apply(plan, quit, win)
-	end
-	-- After the write command: a window entered inside BufWriteCmd does not
-	-- keep the focus, and the keys would go to the filer.
-	pending = true
-	host.schedule(function ()
-		local asked, err = pcall(confirm.ask, plan, function (yes)
-			pending = false
-			if yes then
-				apply(plan, quit, win)
-			else
-				pcall(req, 'discard', plan.id)
-			end
-		end)
-		if not asked then
-			pending = false
-			pcall(req, 'discard', plan.id)
-			notify(errmsg(err), host.levels.ERROR)
-		end
-	end)
+  if pending or this_tick then
+    return
+  end
+  if host_gone() then
+    error(restarted, 0)
+  end
+  if saving then
+    error('goda-filer: a save is being done: wait for it, or cancel it (require("goda_filer").cancel())', 0)
+  end
+  -- A save from Insert mode (a <Cmd> map) comes before InsertLeave.
+  for b in pairs(bufs) do
+    if live(b) then
+      keep_ids(b)
+      settle(b)
+    end
+  end
+  local es = edits()
+  for _, b in ipairs(util.tbl_keys(bufs)) do
+    update_modified(b)
+  end
+  if #es == 0 then
+    return
+  end
+  local quit, win = quitting, host.current_win()
+  this_tick = true
+  host.schedule(function () this_tick = false end)
+  local ok, plan = pcall(req_wait, 'plan', es)
+  if not ok then
+    error('goda-filer: ' .. errmsg(plan), 0)
+  end
+  if plan.problems then
+    -- Not saved: shown on their lines (the Go side keeps what only a plan
+    -- finds while the buffer is as it is).
+    recolor()
+    error('goda-filer: not saved: ' .. plan.message, 0)
+  end
+  if #plan.ops == 0 then
+    pcall(req, 'discard', plan.id)
+    after_save()
+    if quit then
+      host.schedule(function ()
+        if host.current_win() == win then
+          pcall(host.cmd, quit)
+        end
+      end)
+    end
+    return
+  end
+  if not ask_first(plan) then
+    return apply(plan, quit, win)
+  end
+  -- After the write command: a window entered inside BufWriteCmd does not
+  -- keep the focus, and the keys would go to the filer.
+  pending = true
+  host.schedule(function ()
+    local asked, err = pcall(confirm.ask, plan, function (yes)
+      pending = false
+      if yes then
+        apply(plan, quit, win)
+      else
+        pcall(req, 'discard', plan.id)
+      end
+    end)
+    if not asked then
+      pending = false
+      pcall(req, 'discard', plan.id)
+      notify(errmsg(err), host.levels.ERROR)
+    end
+  end)
 end
 
 -- Stop the save being done, before its next change (what is done stays
 -- done). false when there is none.
 function M.cancel()
-	local had = saving ~= nil
-	if host_gone() then
-		return had
-	end
-	if not saving then
-		return false
-	end
-	pcall(req, 'cancel', saving.id)
-	return true
+  local had = saving ~= nil
+  if host_gone() then
+    return had
+  end
+  if not saving then
+    return false
+  end
+  pcall(req, 'cancel', saving.id)
+  return true
 end
 
 -- Whether a save is being done in the background.
 function M.saving()
-	-- A save of a Go side that stopped is over (it is ended in a moment).
-	if seen_gone() and not text_locked() then
-		host_gone()
-	end
-	return saving ~= nil and not stale
+  -- A save of a Go side that stopped is over (it is ended in a moment).
+  if seen_gone() and not text_locked() then
+    host_gone()
+  end
+  return saving ~= nil and not stale
 end
 
 -- Files of a backend without a local path, in buffers of their own: buf ->
@@ -2517,124 +2516,122 @@ M._files = files
 -- reads and writes them as it does a file: 'fileencodings',
 -- 'fileformats', 'bomb', 'eol' and the rest.
 local function with_temp(bytes, f)
-	local tmp = host.fn.tempname()
-	if bytes then
-		local fd = assert(io.open(tmp, 'wb'))
-		fd:write(bytes)
-		fd:close()
-	end
-	local ok, res = pcall(f, tmp)
-	-- :read and :write of a name make a buffer of it: not left behind.
-	local tb = host.fn.bufnr(tmp)
-	if tb > 0 and not host.buf_loaded(tb) then
-		pcall(host.wipe_buf, tb)
-	end
-	local out
-	if ok and not bytes then
-		local fd = io.open(tmp, 'rb')
-		out = fd and fd:read('*a')
-		if fd then
-			fd:close()
-		end
-	end
-	os.remove(tmp)
-	if not ok then
-		error(res, 0)
-	end
-	return out or res
+  local tmp = host.fn.tempname()
+  if bytes then
+    local fd = assert(io.open(tmp, 'wb'))
+    fd:write(bytes)
+    fd:close()
+  end
+  local ok, res = pcall(f, tmp)
+  -- :read and :write of a name make a buffer of it: not left behind.
+  local tb = host.fn.bufnr(tmp)
+  if tb > 0 and not host.buf_loaded(tb) then
+    pcall(host.wipe_buf, tb)
+  end
+  local out
+  if ok and not bytes then
+    local fd = io.open(tmp, 'rb')
+    out = fd and fd:read('*a')
+    if fd then
+      fd:close()
+    end
+  end
+  os.remove(tmp)
+  if not ok then
+    error(res, 0)
+  end
+  return out or res
 end
 
 -- Read bytes into the current buffer below line at (0: above the first),
 -- as :read does; ++edit sets the options of the file as :edit would.
 -- cmdarg: the ++opt of the command (v:cmdarg: ++enc, ++ff, ++bad, ++bin).
 local function read_bytes(bytes, at, edit, cmdarg)
-	with_temp(bytes, function (tmp)
-		host.cmd(
-			('silent noautocmd keepalt keepjumps %dread %s %s %s'):format(
-				at, edit and '++edit' or '', cmdarg or '', host.fn.fnameescape(tmp)
-			)
-		)
-	end)
+  with_temp(bytes, function (tmp)
+    host.cmd(
+      ('silent noautocmd keepalt keepjumps %dread %s %s %s'):format(
+        at, edit and '++edit' or '', cmdarg or '', host.fn.fnameescape(tmp)
+      )
+    )
+  end)
 end
 
 -- The bytes of lines l1 to l2 of buf as :write would write them to a file
 -- (no autocommands: this is the write that a *WriteCmd stands for).
 local function bytes_of(buf, l1, l2, cmdarg)
-	return with_temp(nil, function (tmp)
-		host.buf_call(buf, function ()
-			host.cmd(
-				('silent noautocmd keepalt lockmarks %d,%dwrite! %s %s'):format(
-					l1, l2, cmdarg or '', host.fn.fnameescape(tmp)
-				)
-			)
-		end)
-	end) or ''
+  return with_temp(nil, function (tmp)
+    host.buf_call(buf, function ()
+      host.cmd(
+        ('silent noautocmd keepalt lockmarks %d,%dwrite! %s %s'):format(l1, l2, cmdarg or '', host.fn.fnameescape(tmp))
+      )
+    end)
+  end) or ''
 end
 
 -- Files not written yet (:edit of a name that is not there): buf -> true.
 local fresh = {}
 
 local function read_file(buf, cmdarg)
-	local spec = files[buf]
-	host.bo[buf].modifiable = true
-	local ok, file = pcall(req_wait, 'read', spec)
-	if not ok and fresh[buf] then
-		-- Not there yet: an empty buffer, as :edit of a new file.
-		file = { data = '', read_only = false, path = spec:match('[^/:]*$') }
-		host.echo(('"%s" [New]'):format(host.buf_name(buf)))
-	elseif not ok then
-		notify(errmsg(file), host.levels.ERROR)
-		return false
-	end
-	local name = host.buf_name(buf)
-	host.buf_call(buf, function ()
-		host.cmd('silent doautocmd <nomodeline> BufReadPre ' .. host.fn.fnameescape(name))
-	end)
-	host.bo[buf].buftype = 'acwrite'
-	host.bo[buf].swapfile = false
-	host.bo[buf].readonly = false
-	-- What was read is no change: out of the undo history.
-	view.unrecorded(buf, function ()
-		host.buf_call(buf, function ()
-			host.set_lines(buf, 1, nil, {})
-			read_bytes(host.base64_decode(file.data or ''), 0, true, cmdarg)
-			-- :0read leaves the empty line the buffer had below what it read.
-			if host.line_count(buf) > 1 then
-				host.set_lines(buf, host.line_count(buf), host.line_count(buf), {})
-			end
-		end)
-	end)
-	host.bo[buf].modified = false
-	-- A file of a backend that cannot be changed reads as read-only.
-	host.bo[buf].readonly = file.read_only
-	host.bo[buf].modifiable = not file.read_only
-	-- The filetype of its path in the backend: the spec is "domain:key"
-	-- before it ("rclone:drive:Makefile" has no name of its own).
-	local ft = host.filetype_match(file.path ~= '' and file.path or spec, buf)
-	if ft then
-		host.bo[buf].filetype = ft
-	end
-	host.buf_call(buf, function ()
-		host.cmd('doautocmd BufReadPost ' .. host.fn.fnameescape(name))
-	end)
-	return true
+  local spec = files[buf]
+  host.bo[buf].modifiable = true
+  local ok, file = pcall(req_wait, 'read', spec)
+  if not ok and fresh[buf] then
+    -- Not there yet: an empty buffer, as :edit of a new file.
+    file = { data = '', read_only = false, path = spec:match('[^/:]*$') }
+    host.echo(('"%s" [New]'):format(host.buf_name(buf)))
+  elseif not ok then
+    notify(errmsg(file), host.levels.ERROR)
+    return false
+  end
+  local name = host.buf_name(buf)
+  host.buf_call(buf, function ()
+    host.cmd('silent doautocmd <nomodeline> BufReadPre ' .. host.fn.fnameescape(name))
+  end)
+  host.bo[buf].buftype = 'acwrite'
+  host.bo[buf].swapfile = false
+  host.bo[buf].readonly = false
+  -- What was read is no change: out of the undo history.
+  view.unrecorded(buf, function ()
+    host.buf_call(buf, function ()
+      host.set_lines(buf, 1, nil, {})
+      read_bytes(host.base64_decode(file.data or ''), 0, true, cmdarg)
+      -- :0read leaves the empty line the buffer had below what it read.
+      if host.line_count(buf) > 1 then
+        host.set_lines(buf, host.line_count(buf), host.line_count(buf), {})
+      end
+    end)
+  end)
+  host.bo[buf].modified = false
+  -- A file of a backend that cannot be changed reads as read-only.
+  host.bo[buf].readonly = file.read_only
+  host.bo[buf].modifiable = not file.read_only
+  -- The filetype of its path in the backend: the spec is "domain:key"
+  -- before it ("rclone:drive:Makefile" has no name of its own).
+  local ft = host.filetype_match(file.path ~= '' and file.path or spec, buf)
+  if ft then
+    host.bo[buf].filetype = ft
+  end
+  host.buf_call(buf, function ()
+    host.cmd('doautocmd BufReadPost ' .. host.fn.fnameescape(name))
+  end)
+  return true
 end
 
 local function write_file(buf, cmdarg)
-	local name = host.buf_name(buf)
-	host.buf_call(buf, function ()
-		host.cmd('silent doautocmd <nomodeline> BufWritePre ' .. host.fn.fnameescape(name))
-	end)
-	local bytes = bytes_of(buf, 1, host.line_count(buf), cmdarg)
-	local ok, err = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes))
-	if not ok then
-		error('goda-filer: ' .. errmsg(err), 0)
-	end
-	fresh[buf] = nil
-	host.bo[buf].modified = false
-	host.buf_call(buf, function ()
-		host.cmd('silent doautocmd <nomodeline> BufWritePost ' .. host.fn.fnameescape(name))
-	end)
+  local name = host.buf_name(buf)
+  host.buf_call(buf, function ()
+    host.cmd('silent doautocmd <nomodeline> BufWritePre ' .. host.fn.fnameescape(name))
+  end)
+  local bytes = bytes_of(buf, 1, host.line_count(buf), cmdarg)
+  local ok, err = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes))
+  if not ok then
+    error('goda-filer: ' .. errmsg(err), 0)
+  end
+  fresh[buf] = nil
+  host.bo[buf].modified = false
+  host.buf_call(buf, function ()
+    host.cmd('silent doautocmd <nomodeline> BufWritePost ' .. host.fn.fnameescape(name))
+  end)
 end
 
 -- Renamed by the plugin itself (not :file or :saveas): buf -> true.
@@ -2643,13 +2640,13 @@ local renaming = {}
 -- buf stops being the buffer of a file of a backend: an ordinary buffer of
 -- the name it has now (:saveas path, :file path).
 local function detach(buf)
-	files[buf], fresh[buf] = nil, nil
-	pcall(host.del_augroup, 'goda_filer_file_' .. buf)
-	host.bo[buf].buftype = ''
-	host.bo[buf].swapfile = host.go.swapfile
-	-- Set by the plugin for a file of a read-only backend: not for a copy.
-	host.bo[buf].readonly = false
-	host.bo[buf].modifiable = true
+  files[buf], fresh[buf] = nil, nil
+  pcall(host.del_augroup, 'goda_filer_file_' .. buf)
+  host.bo[buf].buftype = ''
+  host.bo[buf].swapfile = host.go.swapfile
+  -- Set by the plugin for a file of a read-only backend: not for a copy.
+  host.bo[buf].readonly = false
+  host.bo[buf].modifiable = true
 end
 
 -- Renamed by :file or :saveas to a file of a backend, not written yet:
@@ -2663,58 +2660,58 @@ local renamed = {}
 -- alternate file. A name taken earlier with :file stays (:write! writes
 -- it). Returns '' when the name was given back, nil when it stays.
 local function name_back(buf, tried)
-	local was = host.g['goda_filer#internal#renamed']
-	local old = type(was) == 'table' and was[tostring(buf)]
-	if not old then
-		if host.b[buf].goda_filer_renamed then
-			return nil -- :file, before this command
-		end
-		old = '' -- 'cpoptions' F
-	end
-	local alt = host.fn.bufnr('#')
-	local full = old ~= '' and host.fn.fnamemodify(old, ':p')
-	local saveas = full and alt > 0
-		and alt ~= buf and not host.buf_loaded(alt)
-		and host.fn.fnamemodify(host.buf_name(alt), ':p') == full
-	if saveas then
-		host.wipe_buf(alt)
-	end
-	renaming[buf] = true
-	host.buf_call(buf, function ()
-		if old == '' then
-			pcall(host.cmd, 'silent keepalt 0file')
-		else
-			pcall(host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(old))
-		end
-	end)
-	renaming[buf] = nil
-	-- :file leaves the name it took to an unread buffer.
-	for _, o in ipairs(host.list_bufs()) do
-		if o ~= buf and host.buf_name(o) == tried and not host.buf_loaded(o) then
-			if saveas then
-				host.fn.setreg('#', o)
-			else
-				host.wipe_buf(o)
-			end
-			saveas = false
-		end
-	end
-	if saveas then
-		host.fn.setreg('#', host.fn.bufadd(tried))
-	end
-	return ''
+  local was = host.g['goda_filer#internal#renamed']
+  local old = type(was) == 'table' and was[tostring(buf)]
+  if not old then
+    if host.b[buf].goda_filer_renamed then
+      return nil -- :file, before this command
+    end
+    old = '' -- 'cpoptions' F
+  end
+  local alt = host.fn.bufnr('#')
+  local full = old ~= '' and host.fn.fnamemodify(old, ':p')
+  local saveas = full and alt > 0
+    and alt ~= buf and not host.buf_loaded(alt)
+    and host.fn.fnamemodify(host.buf_name(alt), ':p') == full
+  if saveas then
+    host.wipe_buf(alt)
+  end
+  renaming[buf] = true
+  host.buf_call(buf, function ()
+    if old == '' then
+      pcall(host.cmd, 'silent keepalt 0file')
+    else
+      pcall(host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(old))
+    end
+  end)
+  renaming[buf] = nil
+  -- :file leaves the name it took to an unread buffer.
+  for _, o in ipairs(host.list_bufs()) do
+    if o ~= buf and host.buf_name(o) == tried and not host.buf_loaded(o) then
+      if saveas then
+        host.fn.setreg('#', o)
+      else
+        host.wipe_buf(o)
+      end
+      saveas = false
+    end
+  end
+  if saveas then
+    host.fn.setreg('#', host.fn.bufadd(tried))
+  end
+  return ''
 end
 
 -- Another plugin's *Cmd autocommand of event for name (netrw's scp://):
 -- not one of the filer.
 local function handled_elsewhere(event, name)
-	for _, au in ipairs(host.autocmd_patterns(event)) do
-		if not au.buflocal and au.pattern and not util.startswith(au.pattern, M._scheme)
-			and host.fn.match(name, host.fn.glob2regpat(au.pattern)) >= 0 then
-			return true
-		end
-	end
-	return false
+  for _, au in ipairs(host.autocmd_patterns(event)) do
+    if not au.buflocal and au.pattern and not util.startswith(au.pattern, M._scheme)
+      and host.fn.match(name, host.fn.glob2regpat(au.pattern)) >= 0 then
+      return true
+    end
+  end
+  return false
 end
 
 local attach, write_to
@@ -2726,179 +2723,176 @@ local attach, write_to
 -- name g:goda_filer_bufname gives). Returns the buffer, or nil (and the
 -- error, from M.open_file()).
 open_file = function (spec, opts)
-	opts = opts or {}
-	local buf = opts.buf
-	if buf and files[buf] then
-		return buf
-	end
-	local r, err = M.resolve(spec)
-	if not r then
-		notify(err, host.levels.ERROR)
-		return nil
-	end
-	if not r.exists and not buf then
-		notify(r.spec .. ': no such file', host.levels.ERROR)
-		return nil
-	end
-	if r.dir then
-		notify(r.spec .. ' is a directory: open() it', host.levels.ERROR)
-		return nil
-	end
-	if not buf then
-		for b, s in pairs(files) do
-			if s == r.spec and host.buf_valid(b) then
-				show(b)
-				return b
-			end
-		end
-		return open_file_buffer(r.spec, r.local_path)
-	end
-	files[buf] = r.spec
-	-- Not there yet (:edit of a new name): empty, made by :write.
-	fresh[buf] = not r.exists or nil
-	if not read_file(buf, opts.cmdarg) then
-		files[buf], fresh[buf] = nil, nil
-		return nil
-	end
-	attach(buf)
-	return buf
+  opts = opts or {}
+  local buf = opts.buf
+  if buf and files[buf] then
+    return buf
+  end
+  local r, err = M.resolve(spec)
+  if not r then
+    notify(err, host.levels.ERROR)
+    return nil
+  end
+  if not r.exists and not buf then
+    notify(r.spec .. ': no such file', host.levels.ERROR)
+    return nil
+  end
+  if r.dir then
+    notify(r.spec .. ' is a directory: open() it', host.levels.ERROR)
+    return nil
+  end
+  if not buf then
+    for b, s in pairs(files) do
+      if s == r.spec and host.buf_valid(b) then
+        show(b)
+        return b
+      end
+    end
+    return open_file_buffer(r.spec, r.local_path)
+  end
+  files[buf] = r.spec
+  -- Not there yet (:edit of a new name): empty, made by :write.
+  fresh[buf] = not r.exists or nil
+  if not read_file(buf, opts.cmdarg) then
+    files[buf], fresh[buf] = nil, nil
+    return nil
+  end
+  attach(buf)
+  return buf
 end
 
 -- The autocommands of the buffer of the file files[buf].
 attach = function (buf)
-	local group = host.augroup('goda_filer_file_' .. buf)
-	local function own(name)
-		return name == host.buf_name(buf)
-	end
-	host.autocmd('BufReadCmd', {
-		group = group,
-		buffer = buf,
-		callback = function () read_file(buf, host.v.cmdarg) end
-	})
-	-- A write to another name: a goda-filer:// name is written by the
-	-- autocommands of plugin/goda_filer.vim (M._write), a path as Vim
-	-- writes one.
-	local function elsewhere(event, name, l1, l2, append)
-		if M._spec_of_name(name) or handled_elsewhere(event, name) then
-			return
-		end
-		-- A path, as Vim writes one (BufWritePre and BufWritePost of it too).
-		local ei = host.o.eventignore
-		host.o.eventignore = 'BufWriteCmd,FileWriteCmd,FileAppendCmd' .. (ei ~= '' and ',' .. ei or '')
-		local ok, e = pcall(
-			host.cmd,
-			('silent keepalt %d,%dwrite%s %s %s%s'):format(
-				l1, l2, host.v.cmdbang == 1 and '!' or '', host.v.cmdarg, append and '>> ' or '',
-				host.fn.fnameescape(name)
-			)
-		)
-		host.o.eventignore = ei
-		if not ok then
-			error(e, 0)
-		end
-	end
-	local function guarded(f)
-		return function (ev)
-			local ok, e = pcall(f, ev)
-			if not ok then
-				write_error(errmsg(e))
-			end
-		end
-	end
-	host.autocmd('BufWriteCmd', {
-		group = group,
-		buffer = buf,
-		nested = true,
-		callback = guarded(function (ev)
-			if own(ev.match) then
-				if renamed[buf] and not fresh[buf] and host.v.cmdbang ~= 1 then
-					local note = name_back(buf, ev.match)
-					if note then
-						-- Back to the file it was (the name only: nothing was read).
-						files[buf], fresh[buf] = renamed[buf], nil
-						renamed[buf] = nil
-					end
-					error('E13: File exists (add ! to override)' .. (note or ''), 0)
-				end
-				write_file(buf, host.v.cmdarg)
-				renamed[buf] = nil
-				return
-			end
-			elsewhere(ev.event, ev.match, 1, host.line_count(buf))
-		end)
-	})
-	host.autocmd({ 'FileWriteCmd', 'FileAppendCmd' }, {
-		group = group,
-		buffer = buf,
-		nested = true,
-		callback = guarded(function (ev)
-			local l1, l2 = host.fn.line("'["), host.fn.line("']")
-			if own(ev.match) and ev.event == 'FileWriteCmd' then
-				-- Part of the buffer over the whole file, as :1,2write! does.
-				if host.v.cmdbang ~= 1 then
-					error('E140: Use ! to write partial buffer', 0)
-				end
-				local ok, err = pcall(
-					req_wait, 'write', files[buf], host.base64_encode(bytes_of(buf, l1, l2, host.v.cmdarg))
-				)
-				if not ok then
-					error(errmsg(err), 0)
-				end
-				return
-			end
-			if own(ev.match) then
-				return write_to(buf, files[buf], l1, l2, true)
-			end
-			elsewhere(ev.event, ev.match, l1, l2, ev.event == 'FileAppendCmd')
-		end)
-	})
-	-- :file and :saveas: a goda-filer:// name is that file of a backend;
-	-- another name makes it an ordinary buffer of that name.
-	host.autocmd('BufFilePost', {
-		group = group,
-		buffer = buf,
-		callback = function ()
-			if renaming[buf] then
-				return
-			end
-			local spec = M._spec_of_name(host.buf_name(buf))
-			local r = spec and M.resolve(spec)
-			if r and not r.dir and not r.local_path then
-				-- The file it was, for a write refused under the new name.
-				renamed[buf] = renamed[buf] or files[buf]
-				files[buf], fresh[buf] = r.spec, not r.exists or nil
-				host.bo[buf].readonly = false
-				host.bo[buf].modifiable = true
-			else
-				detach(buf)
-			end
-		end
-	})
-	host.autocmd('BufWipeout', {
-		group = group,
-		buffer = buf,
-		callback = function () files[buf], fresh[buf], renamed[buf] = nil, nil, nil end
-	})
+  local group = host.augroup('goda_filer_file_' .. buf)
+  local function own(name)
+    return name == host.buf_name(buf)
+  end
+  host.autocmd('BufReadCmd', {
+    group = group,
+    buffer = buf,
+    callback = function () read_file(buf, host.v.cmdarg) end
+  })
+  -- A write to another name: a goda-filer:// name is written by the
+  -- autocommands of plugin/goda_filer.vim (M._write), a path as Vim
+  -- writes one.
+  local function elsewhere(event, name, l1, l2, append)
+    if M._spec_of_name(name) or handled_elsewhere(event, name) then
+      return
+    end
+    -- A path, as Vim writes one (BufWritePre and BufWritePost of it too).
+    local ei = host.o.eventignore
+    host.o.eventignore = 'BufWriteCmd,FileWriteCmd,FileAppendCmd' .. (ei ~= '' and ',' .. ei or '')
+    local ok, e = pcall(
+      host.cmd,
+      ('silent keepalt %d,%dwrite%s %s %s%s'):format(
+        l1, l2, host.v.cmdbang == 1 and '!' or '', host.v.cmdarg, append and '>> ' or '', host.fn.fnameescape(name)
+      )
+    )
+    host.o.eventignore = ei
+    if not ok then
+      error(e, 0)
+    end
+  end
+  local function guarded(f)
+    return function (ev)
+      local ok, e = pcall(f, ev)
+      if not ok then
+        write_error(errmsg(e))
+      end
+    end
+  end
+  host.autocmd('BufWriteCmd', {
+    group = group,
+    buffer = buf,
+    nested = true,
+    callback = guarded(function (ev)
+      if own(ev.match) then
+        if renamed[buf] and not fresh[buf] and host.v.cmdbang ~= 1 then
+          local note = name_back(buf, ev.match)
+          if note then
+            -- Back to the file it was (the name only: nothing was read).
+            files[buf], fresh[buf] = renamed[buf], nil
+            renamed[buf] = nil
+          end
+          error('E13: File exists (add ! to override)' .. (note or ''), 0)
+        end
+        write_file(buf, host.v.cmdarg)
+        renamed[buf] = nil
+        return
+      end
+      elsewhere(ev.event, ev.match, 1, host.line_count(buf))
+    end)
+  })
+  host.autocmd({ 'FileWriteCmd', 'FileAppendCmd' }, {
+    group = group,
+    buffer = buf,
+    nested = true,
+    callback = guarded(function (ev)
+      local l1, l2 = host.fn.line("'["), host.fn.line("']")
+      if own(ev.match) and ev.event == 'FileWriteCmd' then
+        -- Part of the buffer over the whole file, as :1,2write! does.
+        if host.v.cmdbang ~= 1 then
+          error('E140: Use ! to write partial buffer', 0)
+        end
+        local ok, err = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes_of(buf, l1, l2, host.v.cmdarg)))
+        if not ok then
+          error(errmsg(err), 0)
+        end
+        return
+      end
+      if own(ev.match) then
+        return write_to(buf, files[buf], l1, l2, true)
+      end
+      elsewhere(ev.event, ev.match, l1, l2, ev.event == 'FileAppendCmd')
+    end)
+  })
+  -- :file and :saveas: a goda-filer:// name is that file of a backend;
+  -- another name makes it an ordinary buffer of that name.
+  host.autocmd('BufFilePost', {
+    group = group,
+    buffer = buf,
+    callback = function ()
+      if renaming[buf] then
+        return
+      end
+      local spec = M._spec_of_name(host.buf_name(buf))
+      local r = spec and M.resolve(spec)
+      if r and not r.dir and not r.local_path then
+        -- The file it was, for a write refused under the new name.
+        renamed[buf] = renamed[buf] or files[buf]
+        files[buf], fresh[buf] = r.spec, not r.exists or nil
+        host.bo[buf].readonly = false
+        host.bo[buf].modifiable = true
+      else
+        detach(buf)
+      end
+    end
+  })
+  host.autocmd('BufWipeout', {
+    group = group,
+    buffer = buf,
+    callback = function () files[buf], fresh[buf], renamed[buf] = nil, nil, nil end
+  })
 end
 
 -- The lines l1 to l2 of buf to the file spec (appended with append).
 write_to = function (buf, spec, l1, l2, append)
-	local r, err = M.resolve(spec or '')
-	if not r then
-		error(err, 0)
-	end
-	if r.dir then
-		error(r.spec .. ' is a directory', 0)
-	end
-	local bytes = bytes_of(buf, l1, l2, host.v.cmdarg)
-	if append and r.exists then
-		bytes = host.base64_decode(req_wait('read', r.spec).data or '') .. bytes
-	end
-	local ok, werr = pcall(req_wait, 'write', r.spec, host.base64_encode(bytes))
-	if not ok then
-		error(errmsg(werr), 0)
-	end
-	return r
+  local r, err = M.resolve(spec or '')
+  if not r then
+    error(err, 0)
+  end
+  if r.dir then
+    error(r.spec .. ' is a directory', 0)
+  end
+  local bytes = bytes_of(buf, l1, l2, host.v.cmdarg)
+  if append and r.exists then
+    bytes = host.base64_decode(req_wait('read', r.spec).data or '') .. bytes
+  end
+  local ok, werr = pcall(req_wait, 'write', r.spec, host.base64_encode(bytes))
+  if not ok then
+    error(errmsg(werr), 0)
+  end
+  return r
 end
 
 -- :write, :saveas, :{range}write and :write >> of a goda-filer://{spec}
@@ -2906,234 +2900,231 @@ end
 -- lines l1 to l2 of buf to the file spec. A whole buffer written under its
 -- own name (:saveas) becomes the buffer of that file.
 function M._write(buf, name, l1, l2, append)
-	if is_filer(buf) then
-		return -- refused by the filer buffer itself
-	end
-	local mine = name == host.buf_name(buf)
-	if files[buf] and mine then
-		return -- its own file: the buffer's autocommands
-	end
-	local ok, e = pcall(function ()
-		local spec = M._spec_of_name(name)
-		-- Also under the buffer's own name, just taken (:saveas, :file,
-		-- 'cpoptions' F): it is not that file yet.
-		if not append and host.v.cmdbang ~= 1 then
-			local r = M.resolve(spec or '')
-			if r and r.exists then
-				local note = mine and name_back(buf, name)
-				error('E13: File exists (add ! to override)' .. (note or ''), 0)
-			end
-		end
-		-- The autocommands of the write it stands for, as for a path.
-		local whole = l1 == 1 and l2 == host.line_count(buf)
-		local kind = append and 'FileAppend' or whole and 'BufWrite' or 'FileWrite'
-		local function event(when)
-			host.buf_call(buf, function ()
-				host.cmd(('silent doautocmd <nomodeline> %s%s %s'):format(kind, when, host.fn.fnameescape(name)))
-			end)
-		end
-		event('Pre')
-		local r = write_to(buf, spec, l1, l2, append)
-		event('Post')
-		if mine and not append and l1 == 1 and l2 == host.line_count(buf) then
-			files[buf] = r.spec
-			host.bo[buf].buftype = 'acwrite'
-			host.bo[buf].swapfile = false
-			host.bo[buf].modified = false
-			attach(buf)
-		end
-	end)
-	if not ok then
-		write_error(errmsg(e))
-	end
+  if is_filer(buf) then
+    return -- refused by the filer buffer itself
+  end
+  local mine = name == host.buf_name(buf)
+  if files[buf] and mine then
+    return -- its own file: the buffer's autocommands
+  end
+  local ok, e = pcall(function ()
+    local spec = M._spec_of_name(name)
+    -- Also under the buffer's own name, just taken (:saveas, :file,
+    -- 'cpoptions' F): it is not that file yet.
+    if not append and host.v.cmdbang ~= 1 then
+      local r = M.resolve(spec or '')
+      if r and r.exists then
+        local note = mine and name_back(buf, name)
+        error('E13: File exists (add ! to override)' .. (note or ''), 0)
+      end
+    end
+    -- The autocommands of the write it stands for, as for a path.
+    local whole = l1 == 1 and l2 == host.line_count(buf)
+    local kind = append and 'FileAppend' or whole and 'BufWrite' or 'FileWrite'
+    local function event(when)
+      host.buf_call(buf, function ()
+        host.cmd(('silent doautocmd <nomodeline> %s%s %s'):format(kind, when, host.fn.fnameescape(name)))
+      end)
+    end
+    event('Pre')
+    local r = write_to(buf, spec, l1, l2, append)
+    event('Post')
+    if mine and not append and l1 == 1 and l2 == host.line_count(buf) then
+      files[buf] = r.spec
+      host.bo[buf].buftype = 'acwrite'
+      host.bo[buf].swapfile = false
+      host.bo[buf].modified = false
+      attach(buf)
+    end
+  end)
+  if not ok then
+    write_error(errmsg(e))
+  end
 end
 
 -- The buffers of files of backends moved by a save follow them: the new
 -- spec and its name (a move to a local path makes it a buffer of that
 -- path).
 function M._rename_files(ops)
-	for _, op in ipairs(ops or {}) do
-		if op.kind == 'move' and op.status == 'done' and op.src and op.dst then
-			for b, sp in pairs(files) do
-				local rel = sp == op.src and '' or (util.startswith(sp, op.src .. '/') and sp:sub(#op.src + 1))
-				if rel and host.buf_valid(b) then
-					local old = host.buf_name(b)
-					local name
-					if op.dst_local then
-						detach(b)
-						name = host.fn.fnamemodify(op.dst_local .. rel, ':~:.')
-					else
-						files[b] = op.dst .. rel
-						name = bufname({ spec = files[b], dir = false, n = 1 })
-					end
-					renaming[b] = true
-					host.buf_call(b, function ()
-						pcall(host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(name))
-					end)
-					renaming[b] = nil
-					for _, o in ipairs(host.list_bufs()) do
-						if o ~= b and host.buf_name(o) == old and not host.buf_loaded(o) then
-							host.wipe_buf(o)
-						end
-					end
-					if op.dst_local and not host.bo[b].modified then
-						host.buf_call(b, function () host.cmd('silent! keepalt keepjumps edit!') end)
-					end
-				end
-			end
-		end
-	end
+  for _, op in ipairs(ops or {}) do
+    if op.kind == 'move' and op.status == 'done' and op.src and op.dst then
+      for b, sp in pairs(files) do
+        local rel = sp == op.src and '' or (util.startswith(sp, op.src .. '/') and sp:sub(#op.src + 1))
+        if rel and host.buf_valid(b) then
+          local old = host.buf_name(b)
+          local name
+          if op.dst_local then
+            detach(b)
+            name = host.fn.fnamemodify(op.dst_local .. rel, ':~:.')
+          else
+            files[b] = op.dst .. rel
+            name = bufname({ spec = files[b], dir = false, n = 1 })
+          end
+          renaming[b] = true
+          host.buf_call(b, function ()
+            pcall(host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(name))
+          end)
+          renaming[b] = nil
+          for _, o in ipairs(host.list_bufs()) do
+            if o ~= b and host.buf_name(o) == old and not host.buf_loaded(o) then
+              host.wipe_buf(o)
+            end
+          end
+          if op.dst_local and not host.bo[b].modified then
+            host.buf_call(b, function () host.cmd('silent! keepalt keepjumps edit!') end)
+          end
+        end
+      end
+    end
+  end
 end
 
 -- A local file moved by a save to a backend with no local path: its
 -- buffer becomes the buffer of the file there (one with changes is told).
 function M._local_to_backend(ops)
-	for _, op in ipairs(ops or {}) do
-		if op.kind == 'move' and op.status == 'done' and op.src_local and not op.dst_local and op.dst then
-			local from = host.normalize(op.src_local)
-			for _, b in ipairs(host.list_bufs()) do
-				local name = host.buf_name(b)
-				if host.bo[b].buftype == '' and name ~= '' then
-					name = host.normalize(name)
-					local rel = name == from and '' or (util.startswith(name, from .. '/') and name:sub(#from + 1))
-					if rel and host.bo[b].modified then
-						notify(
-							('%s moved to %s with changes: :saveas! %s%s saves them there'):format(
-								op.src_local .. rel, op.dst .. rel, M._scheme, op.dst .. rel
-							), host.levels.WARN
-						)
-					elseif rel then
-						local spec = op.dst .. rel
-						renaming[b] = true
-						host.buf_call(b, function ()
-							pcall(
-								host.cmd,
-								'silent keepalt file ' .. host.fn.fnameescape(
-										bufname({ spec = spec, dir = false, n = 1 })
-									)
-							)
-						end)
-						renaming[b] = nil
-						for _, o in ipairs(host.list_bufs()) do
-							if o ~= b and host.normalize(host.buf_name(o)) == name and not host.buf_loaded(o) then
-								host.wipe_buf(o)
-							end
-						end
-						host.buf_call(b, function () open_file(spec, { buf = b }) end)
-					end
-				end
-			end
-		end
-	end
+  for _, op in ipairs(ops or {}) do
+    if op.kind == 'move' and op.status == 'done' and op.src_local and not op.dst_local and op.dst then
+      local from = host.normalize(op.src_local)
+      for _, b in ipairs(host.list_bufs()) do
+        local name = host.buf_name(b)
+        if host.bo[b].buftype == '' and name ~= '' then
+          name = host.normalize(name)
+          local rel = name == from and '' or (util.startswith(name, from .. '/') and name:sub(#from + 1))
+          if rel and host.bo[b].modified then
+            notify(
+              ('%s moved to %s with changes: :saveas! %s%s saves them there'):format(
+                op.src_local .. rel, op.dst .. rel, M._scheme, op.dst .. rel
+              ), host.levels.WARN
+            )
+          elseif rel then
+            local spec = op.dst .. rel
+            renaming[b] = true
+            host.buf_call(b, function ()
+              pcall(
+                host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(bufname({ spec = spec, dir = false, n = 1 }))
+              )
+            end)
+            renaming[b] = nil
+            for _, o in ipairs(host.list_bufs()) do
+              if o ~= b and host.normalize(host.buf_name(o)) == name and not host.buf_loaded(o) then
+                host.wipe_buf(o)
+              end
+            end
+            host.buf_call(b, function () open_file(spec, { buf = b }) end)
+          end
+        end
+      end
+    end
+  end
 end
 
 function M.open_file(spec, opts)
-	return quietly(open_file, spec, opts)
+  return quietly(open_file, spec, opts)
 end
 
 -- The result of M[name](...) and its error, as a list for Vim script
 -- (autoload/goda_filer.vim): {buf or v:null, error or ''}.
 function M._both(name, ...)
-	local b, err = M[name](...)
-	return { b == nil and host.NIL or b, err or '' }
+  local b, err = M[name](...)
+  return { b == nil and host.NIL or b, err or '' }
 end
 
 -- Read the buffer buf named goda-filer://{spec} (BufReadCmd of
 -- plugin/goda_filer.vim, and a session restored): the directory or the
 -- file spec names. false when buf has another name.
 function M._read(buf)
-	local spec = M._spec_of_name(host.buf_name(buf))
-	if not spec then
-		return false
-	end
-	local r, err = M.resolve(spec)
-	if not r then
-		notify(err, host.levels.ERROR)
-		return true
-	end
-	local path = not r.dir and r.local_path
-	if path then
-		-- A file with a local path is that file, as :edit of the path opens it.
-		host.schedule(function ()
-			for _, win in ipairs(host.fn.win_findbuf(buf)) do
-				host.win_call(win, function ()
-					host.cmd('keepalt edit ' .. host.fn.fnameescape(host.fn.fnamemodify(path, ':~:.')))
-				end)
-			end
-			if host.buf_valid(buf) and #host.fn.win_findbuf(buf) == 0 then
-				host.wipe_buf(buf)
-			end
-		end)
-	elseif r.dir then
-		if r.spec ~= spec and buf == host.current_buf() then
-			-- A spec written another way (local:~/src, a / at the end): the
-			-- buffer of the spec as written once, shown again if there is one.
-			open_dir(r.spec, { replace = buf })
-		else
-			open_dir(r.spec, { buf = buf })
-		end
-	else
-		-- With the ++opt of :edit (++enc, ++ff).
-		open_file(spec, { buf = buf, cmdarg = host.v.cmdarg })
-	end
-	return true
+  local spec = M._spec_of_name(host.buf_name(buf))
+  if not spec then
+    return false
+  end
+  local r, err = M.resolve(spec)
+  if not r then
+    notify(err, host.levels.ERROR)
+    return true
+  end
+  local path = not r.dir and r.local_path
+  if path then
+    -- A file with a local path is that file, as :edit of the path opens it.
+    host.schedule(function ()
+      for _, win in ipairs(host.fn.win_findbuf(buf)) do
+        host.win_call(win, function ()
+          host.cmd('keepalt edit ' .. host.fn.fnameescape(host.fn.fnamemodify(path, ':~:.')))
+        end)
+      end
+      if host.buf_valid(buf) and #host.fn.win_findbuf(buf) == 0 then
+        host.wipe_buf(buf)
+      end
+    end)
+  elseif r.dir then
+    if r.spec ~= spec and buf == host.current_buf() then
+      -- A spec written another way (local:~/src, a / at the end): the
+      -- buffer of the spec as written once, shown again if there is one.
+      open_dir(r.spec, { replace = buf })
+    else
+      open_dir(r.spec, { buf = buf })
+    end
+  else
+    -- With the ++opt of :edit (++enc, ++ff).
+    open_file(spec, { buf = buf, cmdarg = host.v.cmdarg })
+  end
+  return true
 end
 
 -- :read goda-filer://{spec} (FileReadCmd): the text of the file spec below
 -- the line '[, as :read puts it.
 function M._file_read(name, cmdarg)
-	local spec = M._spec_of_name(name)
-	local r, err = M.resolve(spec or '')
-	if not r then
-		return notify(err, host.levels.ERROR)
-	end
-	if r.dir then
-		return notify(r.spec .. ' is a directory', host.levels.ERROR)
-	end
-	local ok, file = pcall(req_wait, 'read', r.spec)
-	if not ok then
-		return notify(errmsg(file), host.levels.ERROR)
-	end
-	read_bytes(host.base64_decode(file.data or ''), host.fn.line("'["), false, cmdarg)
+  local spec = M._spec_of_name(name)
+  local r, err = M.resolve(spec or '')
+  if not r then
+    return notify(err, host.levels.ERROR)
+  end
+  if r.dir then
+    return notify(r.spec .. ' is a directory', host.levels.ERROR)
+  end
+  local ok, file = pcall(req_wait, 'read', r.spec)
+  if not ok then
+    return notify(errmsg(file), host.levels.ERROR)
+  end
+  read_bytes(host.base64_decode(file.data or ''), host.fn.line("'["), false, cmdarg)
 end
 
 -- A session restored (:mksession): a buffer of the filer that a
 -- window shows is named but empty, as the session makes it with :file and
 -- no read. Read them.
 function M._restore()
-	for _, win in ipairs(host.list_wins()) do
-		local buf = host.win_buf(win)
-		if not is_filer(buf) and not files[buf] and M._spec_of_name(host.buf_name(buf)) then
-			restoring = true
-			local ok, e = pcall(host.win_call, win, function () M._read(buf) end)
-			restoring = false
-			if not ok then
-				error(e, 0)
-			end
-		end
-	end
+  for _, win in ipairs(host.list_wins()) do
+    local buf = host.win_buf(win)
+    if not is_filer(buf) and not files[buf] and M._spec_of_name(host.buf_name(buf)) then
+      restoring = true
+      local ok, e = pcall(host.win_call, win, function () M._read(buf) end)
+      restoring = false
+      if not ok then
+        error(e, 0)
+      end
+    end
+  end
 end
 
 -- The marks of entries that a late marker (git, say) of the Go side gave
 -- after their listing: put them on the lines of those entries.
 function M._marks(updates)
-	local by = {}
-	for _, u in ipairs(updates or {}) do
-		by[u.id] = u.mark
-	end
-	for buf, st in pairs(bufs) do
-		local changed = false
-		for id, mark in pairs(by) do
-			local meta = st.meta[id]
-			if meta and not util.deep_equal(meta.mark, mark) then
-				meta.mark = mark
-				changed = true
-			end
-		end
-		if changed and live(buf) then
-			view.decorate(buf, st)
-		end
-	end
+  local by = {}
+  for _, u in ipairs(updates or {}) do
+    by[u.id] = u.mark
+  end
+  for buf, st in pairs(bufs) do
+    local changed = false
+    for id, mark in pairs(by) do
+      local meta = st.meta[id]
+      if meta and not util.deep_equal(meta.mark, mark) then
+        meta.mark = mark
+        changed = true
+      end
+    end
+    if changed and live(buf) then
+      view.decorate(buf, st)
+    end
+  end
 end
 
 -- Whole labels. A label of more than one line (the message of a commit)
@@ -3145,21 +3136,21 @@ end
 -- cursor line by default): the buffer, the index of the line, the parse
 -- of it and the state, or nil and an error.
 local function label_line(buf, lnum)
-	buf = bufnr(buf)
-	if not live(buf) then
-		return nil, 'not a filer buffer'
-	end
-	local st = bufs[buf]
-	if not (st.root and st.root.labeled) then
-		return nil, 'the lines of this buffer are names, not labels'
-	end
-	lnum = lnum or cursor_line(buf)
-	local line = host.get_lines(buf, lnum, lnum)[1]
-	local p = view.parse(line)
-	if not (line and p.id and st.meta[p.id]) then
-		return nil, 'no entry on this line'
-	end
-	return buf, lnum, p, st, line
+  buf = bufnr(buf)
+  if not live(buf) then
+    return nil, 'not a filer buffer'
+  end
+  local st = bufs[buf]
+  if not (st.root and st.root.labeled) then
+    return nil, 'the lines of this buffer are names, not labels'
+  end
+  lnum = lnum or cursor_line(buf)
+  local line = host.get_lines(buf, lnum, lnum)[1]
+  local p = view.parse(line)
+  if not (line and p.id and st.meta[p.id]) then
+    return nil, 'no entry on this line'
+  end
+  return buf, lnum, p, st, line
 end
 
 -- The whole label of the entry of line lnum of the filer buffer buf: the
@@ -3167,13 +3158,13 @@ end
 -- (set_label) or read. nil and an error when the line is not an entry of
 -- a labeled buffer.
 function M.label(buf, lnum)
-	local b, _, p, st, line = label_line(buf, lnum)
-	if not b then
-		return nil, _
-	end
-	local whole = st.labels and st.labels[p.id] or st.meta[p.id].label or ''
-	local rest = whole:match('^[^\n]*(\n.*)$') or ''
-	return line:sub(p.col + 1):gsub('%s+$', '') .. rest
+  local b, _, p, st, line = label_line(buf, lnum)
+  if not b then
+    return nil, _
+  end
+  local whole = st.labels and st.labels[p.id] or st.meta[p.id].label or ''
+  local rest = whole:match('^[^\n]*(\n.*)$') or ''
+  return line:sub(p.col + 1):gsub('%s+$', '') .. rest
 end
 
 -- Set the whole label of the entry of line lnum of the filer buffer buf to
@@ -3182,25 +3173,25 @@ end
 -- buffer), and the lines after it are kept apart. true, or nil and an
 -- error. The backend checks it as it checks the lines.
 function M.set_label(buf, lnum, text)
-	local b, i, p, st, line = label_line(buf, lnum)
-	if not b then
-		return nil, i
-	end
-	local new = line:sub(1, p.col) .. text:match('^[^\n]*')
-	if new ~= line then
-		host.set_lines(b, i, i, { new })
-	end
-	st.labels = st.labels or {}
-	local read = st.meta[p.id].label or ''
-	if read == text or (not text:find('\n') and not read:find('\n')) then
-		-- All on the line: the line says it (and an undo takes it back).
-		st.labels[p.id] = nil
-	else
-		st.labels[p.id] = text
-	end
-	update_modified(b)
-	recolor()
-	return true
+  local b, i, p, st, line = label_line(buf, lnum)
+  if not b then
+    return nil, i
+  end
+  local new = line:sub(1, p.col) .. text:match('^[^\n]*')
+  if new ~= line then
+    host.set_lines(b, i, i, { new })
+  end
+  st.labels = st.labels or {}
+  local read = st.meta[p.id].label or ''
+  if read == text or (not text:find('\n') and not read:find('\n')) then
+    -- All on the line: the line says it (and an undo takes it back).
+    st.labels[p.id] = nil
+  else
+    st.labels[p.id] = text
+  end
+  update_modified(b)
+  recolor()
+  return true
 end
 
 -- Run the action name ("open", "parent", "toggle", ...: the
@@ -3208,44 +3199,44 @@ end
 -- buf (the current buffer by default; another runs in a window that shows
 -- it). An error for a name that is not an action.
 function M.run(name, buf)
-	local f = actions[name]
-	if not f then
-		error(('goda-filer: no action %q (%s)'):format(tostring(name), table.concat(M._action_names, ', ')), 2)
-	end
-	buf = bufnr(buf)
-	if not is_filer(buf) then
-		return
-	end
-	if host_gone() then
-		return warn((restarted:gsub('^goda%-filer: ', '')))
-	end
-	if saving then
-		return warn('a save is being done: wait for it, or cancel it (require("goda_filer").cancel())')
-	end
-	if buf == host.current_buf() then
-		return f()
-	end
-	local win = host.fn.bufwinid(buf)
-	if win == -1 then
-		return host.buf_call(buf, f)
-	end
-	host.win_call(win, f)
+  local f = actions[name]
+  if not f then
+    error(('goda-filer: no action %q (%s)'):format(tostring(name), table.concat(M._action_names, ', ')), 2)
+  end
+  buf = bufnr(buf)
+  if not is_filer(buf) then
+    return
+  end
+  if host_gone() then
+    return warn((restarted:gsub('^goda%-filer: ', '')))
+  end
+  if saving then
+    return warn('a save is being done: wait for it, or cancel it (require("goda_filer").cancel())')
+  end
+  if buf == host.current_buf() then
+    return f()
+  end
+  local win = host.fn.bufwinid(buf)
+  if win == -1 then
+    return host.buf_call(buf, f)
+  end
+  host.win_call(win, f)
 end
 
 -- The problems of buf as the last check found them, for a test (the
 -- language server shows them).
 function M._problems(buf)
-	return util.deepcopy(problems[buf] or {})
+  return util.deepcopy(problems[buf] or {})
 end
 
 -- What saving does to each line of buf, for a test: line -> state.
 function M._states(buf)
-	recolor()
-	local st, out = bufs[buf], {}
-	for i, l in ipairs(lines_of(buf)) do
-		out[i] = st.states and st.states[l] or (view.parse(l).id and '' or 'new')
-	end
-	return out
+  recolor()
+  local st, out = bufs[buf], {}
+  for i, l in ipairs(lines_of(buf)) do
+    out[i] = st.states and st.states[l] or (view.parse(l).id and '' or 'new')
+  end
+  return out
 end
 
 return M

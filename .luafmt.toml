@@ -1,5 +1,6 @@
 # emmylua_ls / luafmt (emmylua_formatter) 用フォーマット設定。
-# 旧 Lua 開発環境から好みの設定のみ移植 (未掲載はデフォルト維持)。
+# gw31415/dotfiles の .luafmt.toml と同じ設定で、インデントだけ空白 2 つ
+# (このリポジトリの Lua の書き方)。
 [output]
 quote_style = "Single"
 # NOTE: "Omit" は luafmt 0.25.1 で複数引数の2つ目以降を欠落させる不具合あり
@@ -7,8 +8,8 @@ quote_style = "Single"
 single_arg_call_parens = "Preserve"
 
 [indent]
-kind = "Tab"
-width = 4
+kind = "Space"
+width = 2
 
 [layout]
 max_line_width = 120

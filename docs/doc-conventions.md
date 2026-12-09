@@ -147,8 +147,11 @@ scripts/format.sh --check   # change nothing; fail if anything would change
   |g:goda#workspace| (goda.vim's help) are expected.
 - Lua: EmmyLua's formatter, the `luafmt` command of the emmylua_formatter
   crate (EmmyLuaLs/emmylua-analyzer-rust, the same project as emmylua_ls),
-  0.25.1, with `.luafmt.toml` (from
-  gw31415/dotfiles). `.luafmtignore` lists the files it breaks: it moves
+  0.25.1, with `.luafmt.toml`: the settings of gw31415/dotfiles (single
+  quotes, 120 columns), but indented with two spaces, as this repository's
+  Lua is. emmylua_ls takes the indent from the editor (Neovim's
+  'expandtab' and 'shiftwidth'), which `.editorconfig` sets to the same two
+  spaces. `.luafmtignore` lists the files it breaks: it moves
   the comma before a `--[[@as T]]` cast and writes `{ ... }[]` in
   `---@field` types as `{ ... } []` (host/meta.lua, nvim.lua, vim.lua), and
   test/run.lua does not settle (round 6 flips). Format those by hand.
