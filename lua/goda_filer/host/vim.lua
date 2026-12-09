@@ -217,9 +217,16 @@ local function buf_call(buf, f)
   local split = pcall(cmd, 'noautocmd keepalt keepjumps botright 1split')
   equalalways(ea)
   if not split then
+    local unloaded = vfn.bufloaded(buf) == 0
     local popup = vfn.popup_create(buf, vim.dict({ hidden = 1 }))
+    local tick = vfn.getbufvar(buf, 'changedtick')
     local r = pack(pcall(in_win, popup, f))
     vfn.popup_close(popup)
+    -- Unloaded again, as by the split below.
+    if unloaded and vfn.bufloaded(buf) == 1 and vfn.getbufvar(buf, 'changedtick') == tick
+        and vfn.getbufvar(buf, '&modified') == 0 and #fn.win_findbuf(buf) == 0 then
+      pcall(cmd, 'noautocmd bunload ' .. buf)
+    end
     if not r[1] then
       error(r[2], 0)
     end
@@ -232,7 +239,12 @@ local function buf_call(buf, f)
   local r = pack(pcall(function()
     -- (silent!: entering a buffer whose file is gone says E211, though it
     -- is entered)
-    cmd('noautocmd silent! keepalt keepjumps buffer! ' .. buf)
+    -- (the question of a swap file left, E325, not asked: unseen, it would
+    -- wait for a key)
+    local shm = vfn.eval('&shortmess')
+    cmd('noautocmd set shortmess+=A')
+    pcall(cmd, 'noautocmd silent! keepalt keepjumps buffer! ' .. buf)
+    cmd('noautocmd let &shortmess = ' .. vfn.string(shm))
     if current_buf() ~= buf then
       error('goda-filer: cannot show the buffer ' .. buf, 0)
     end
