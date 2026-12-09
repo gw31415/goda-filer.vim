@@ -1,6 +1,6 @@
 -- The highlight groups of the built-in Git plugins of the Go side (the
 -- marker plugins/git, and the backends plugins/gitstatus and
--- plugins/gitlog), as defaults to link. :help goda-filer-highlights
+-- plugins/gitlog), as defaults to link. :help goda-filer-git-highlights
 return {
 	highlights = {
 		GodaFilerGitModified = 'DiagnosticWarn',

@@ -195,6 +195,12 @@ local function start(state, root, hold, cb)
 		function (code)
 			if not done then
 				local msg = util.trim(table.concat(errs))
+				if msg:find('--transport', 1, true) then
+					-- The binary started as the filer: its main has no
+					-- mount.Run.
+					msg = 'the binary of goda-filer does not mount: add plugins/mount to'
+						.. ' the configuration (:help goda-filer-mount-setup)'
+				end
 				finish(msg ~= '' and msg or ('the mount ended (%d)'):format(code))
 			end
 		end
