@@ -21,7 +21,7 @@
     - Git log の編集 (rebase)
     - ステージング領域の編集
     - 特定の rev 時点のファイル閲覧
-- 各バックエンドの Fuse/NFS によるマウントと `gx` によるオープン
+- 各バックエンドの Fuse/NFS によるマウント（`gx` で開く設定例は `:help goda-filer-mount`）
 
 ## 動作要件
 
