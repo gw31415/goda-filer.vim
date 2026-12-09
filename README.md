@@ -83,7 +83,7 @@ let g:goda_filer_confirm = v:false     " 保存の前に聞かない（取り消
 ## もっと知りたいとき
 
 - `:help goda-filer`: 関数・`<Plug>`・オプション・イベント・ハイライトの一覧（英語）
-- [詳しい説明](docs/details.md): undo の細かい動き、キーの変え方、ドメインとバックエンドの選び方
+- [詳しい説明](docs/behavior.md): undo の細かい動き、キーの変え方、ドメインとバックエンドの選び方
 - [プラグイン](docs/plugins.md): アイコンやバックエンドを足す API、しくみ、テスト
 - [マウントして開く](docs/mount.md): リモートやアーカイブの項目を OS のアプリで開く
 - [Git の変更の一覧](docs/gitstatus.md)・[Git の履歴](docs/gitlog.md): 組み込みの Git のバックエンド

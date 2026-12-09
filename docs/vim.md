@@ -1,0 +1,50 @@
+# goda-filer in Vim
+
+For AI agents. Vim 9.2+ with `+lua` (tested with LuaJIT and Lua 5.4) is
+supported through an adapter. The Lua side reaches the editor only through
+`require('goda_filer.host')`: an interface of its own
+(`lua/goda_filer/host/meta.lua`), in the words of neither editor, with an
+adapter for each (`host/nvim.lua`, `host/vim.lua`; `host/init.lua` picks
+one). Where both editors have a way to say something, the one Vim script
+and Ex commands share is taken: buffers and windows by number (0 the
+current), lines from 1 with both ends included, columns as byte offsets
+from 0. `go test ./test` checks every adapter field against each editor's
+Lua API (`TestLuaNvimAdapter`, `TestLuaVimAdapter`) and that nothing else
+names the global `vim` (`TestLuaEditorBoundary`).
+
+In Vim, `plugin/goda_filer.vim` and `autoload/goda_filer.vim` route the
+`luaeval()` calls through `autoload/goda_filer/internal/host.vim`.
+`'encoding'` must be `utf-8`.
+
+## Differences from Neovim (user-visible)
+
+- No language client: the problems of a filer buffer are shown after their
+  lines, as with `g:goda_filer_lsp` false, with no completion and no hover.
+- The hidden IDs are hidden by the syntax only: with `'syntax'` off they
+  show.
+- `ZZ` in a filer buffer saves, and the window stays.
+- The window that asks before a save (and the one that reports a failure)
+  is a popup whose long lines wrap. Its keys are the one-key maps of its
+  buffer (ftplugin `goda_filer_confirm`), plus `j`, `k`, `CTRL-E`,
+  `CTRL-Y`, `CTRL-D`, `CTRL-U`, `CTRL-F`, `CTRL-B`, `G` to scroll. Any
+  other key is eaten (no `:`); `CTRL-C` closes it, which is "no". The one
+  that reports a failure of a background save takes Normal-mode keys only.
+  Without `:filetype plugin on` its buffer has no maps: only `CTRL-C`.
+- Without LuaJIT (its ffi), whether a mount is alive is told by its
+  process id, not its lock.
+- A global variable holds a Funcref only under a capitalized name (E704):
+  set `g:Goda_filer_bufname` or `g:Goda_filer_confirm` instead of
+  `g:goda_filer_bufname` / `g:goda_filer_confirm`, or set those from Lua:
+  `require('goda_filer.host').g.goda_filer_bufname = function(t) ... end`.
+- The data of the User events reaches only callbacks added with
+  `require('goda_filer.host').autocmd()`.
+- Lua examples in the help use Neovim's API. In Vim, write them with
+  `require('goda_filer.host')`, which both editors have: `buf_name(buf)` for
+  `nvim_buf_get_name()`, `autocmd()` for `nvim_create_autocmd()` (a group
+  by name, from `augroup()`), `get_lines(buf, first, last)` with lines from
+  1, and `vim.bo`, `vim.g` and the rest as `bo`, `g`, … (see
+  `host/meta.lua`).
+- The configuration module is looked for in `~/.vim/goda-filer` instead
+  of `stdpath('config')`.
+- The binary is built in `$XDG_CACHE_HOME/vim/goda-filer/`, else
+  `~/.cache/vim/goda-filer/`.

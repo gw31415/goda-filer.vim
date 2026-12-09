@@ -1,130 +1,204 @@
-# goda-filer.vim のプラグイン
+# goda-filer: plugins
 
-core はファイラの編集・計画・実行と描画だけを持ち、ローカルのファイル・rclone・ゴミ箱・Git の状態・アイコンは、どれもプラグインが受け持つ。組み込みのものも外のものも同じ API を使う。
+For AI agents. The core holds only editing, planning and applying a save,
+and drawing. Local files, rclone, the trash, Git status and icons are all
+plugins; built-in and external plugins use the same API.
 
-プラグインは能力でできている。能力は、core がプラグインに任せる仕事の種類。
+A plugin is made of capabilities: kinds of work the core hands to plugins.
 
-| 側 | 能力 | 聞き方 | 既定で入るもの |
+| side | capability | how the core asks | built in |
 |---|---|---|---|
-| Go | バックエンド（root を開く） | spec のドメインで選ぶ | local・rclone・gitstatus・gitlog・gittree・gitdiff・mounts（`:help goda-filer-spec`） |
-| Go | ゴミ箱（削除をゴミ箱へ） | 並べた順に聞き、最初に引き受けたもの。どれも引き受けなければ完全に削除 | trash |
-| Go | 印（項目の印） | 並べた全部。同じ項目は先に並べたもの。バックエンド自身の印（`backend.SelfMarker`）が先 | git |
-| Lua | `icon`（項目のアイコン） | `order` の小さい順に聞き、最初に返したもの。どれも返さなければ ▸・▾ と空白 | （無し。下の例） |
+| Go | backend (opens a root) | chosen by the spec's domain | local, rclone, gitstatus, gitlog, gittree, gitdiff, mounts |
+| Go | trash (deletes go to a trash) | asked in list order; the first that accepts. None: permanent delete | trash |
+| Go | marker (marks on entries) | all of them; for one entry the earlier one wins; a backend's own marks (`backend.SelfMarker`) come first | git |
+| Lua | `icon` | by `order` ascending; the first that returns one. None: ▸ / ▾ and a space | none (example below) |
 
-## Go のプラグイン
+## Go plugins
 
-Go のプラグインは値を作る関数を持つだけで、自分では入らない。設定のモジュールの `main.go` が、`godafiler.Options` に役割ごとに並べる。
+A Go plugin only has functions that make values; it does not register
+itself. The configuration module's `main.go` lists them by role in
+`godafiler.Options`:
 
 ```go
 func main() {
 	opts := godafiler.Options{
 		Backends: map[string]backend.Opener{
-			"local":     local.Opener(),     // spec の local:/home/me
-			"rclone":    rclonefs.Opener(),  // spec の rclone:drive:photos
-			"gitstatus": gitstatus.Opener(), // spec の gitstatus:~/src/proj
+			"local":     local.Opener(),     // spec local:/home/me
+			"rclone":    rclonefs.Opener(),  // spec rclone:drive:photos
+			"gitstatus": gitstatus.Opener(), // spec gitstatus:~/src/proj
 		},
 		Trashes: []plugins.Trash{trash.New()},
 		Markers: []plugins.Marker{git.New()},
 	}
-	// gitlog:・gittree:・gitdiff: の3つのドメイン
+	// three domains: gitlog:, gittree:, gitdiff:
 	maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff"}.Openers())
-	mount.Run(opts.Backends, opts.Trashes...) // マウント役として起動されたときは、ここで戻らない
+	mount.Run(opts.Backends, opts.Trashes...) // started as the mount process: does not return
 	host.Main(godafiler.Plugin(opts))
 }
 ```
 
-- `Backends`: バックエンドをドメインの名前ごとに書く。spec の `ドメイン:` より後ろがそのバックエンドに渡る。名前は英小文字で始まり、英小文字・数字・`-`・`_` だけを使う。名前が正しくなければ、どの spec を開いてもそのことがエラーで出る。
-- `Trashes`: ゴミ箱を並べる。名前は要らない。
-- `Markers`: 印を並べる。名前は要らない。コマンドを走らせるなど時間のかかる印は `plugins.Late(m)` で包む。一覧はその印を少し（50ms）しか待たず、間に合わなければ前に付けた印のまま出して、印は答えが来てから付け足す（`git.New()` がそう。忙しいマシンで git を待って開くのが遅くならないように）。
+- `Backends`: backends by domain name. The part of the spec after
+  `domain:` goes to the backend. Names start with a lowercase letter and
+  use lowercase letters, digits, `-`, `_` only. An invalid name makes every
+  spec open with an error saying so.
+- `Trashes`: trashes, in order. No names.
+- `Markers`: markers, in order. No names. Slow markers (running a command)
+  are wrapped in `plugins.Late(m)`: the listing waits only 50 ms for them;
+  if late, it shows the previous marks and adds the new ones when they
+  arrive (`git.New()` is such a marker, so a busy machine does not slow
+  opening).
 
-| 関数 | 場所 | 何をするか |
+| function | package | what it does |
 |---|---|---|
-| `local.Opener()` | `plugins/local` | ローカルのファイル（絶対パス・`~`・`~/…`） |
-| `rclonefs.Opener()` | `plugins/rclonefs` | rclone のリモート（`remote:path`・`:backend,opt=val:path`）。開けるリモートの種類は `main.go` が import する rclone のバックエンド |
-| `trash.New()` | `plugins/trash` | ローカルのファイルの削除をゴミ箱へ（macOS は `~/.Trash`、ほかは freedesktop.org のゴミ箱） |
-| `git.New()` | `plugins/git` | ローカルの Git の作業ツリーで、名前の後ろに状態（M・A・?・! など）を出す。git を待たない印（`plugins.Late`） |
-| `gitstatus.Opener()` | `plugins/gitstatus` | Git の変更の一覧を開く。行の文字は状態の2文字（`M.`・`.M`・`??` など）で、書き換えるとステージする・外す・変更を捨てる（[詳しい説明](gitstatus.md)） |
-| `gitlog.Domains{…}.Openers()` | `plugins/gitlog` | Git の履歴を開く。コミットの一覧（編集すると履歴の書き換え）、コミットのツリー全体、コミットで変わったファイルだけの3つのドメイン（[詳しい説明](gitlog.md)） |
-| `mount.Run(backends, trashes...)` | `plugins/mount` | バックエンドではなく、`host.Main` の前で呼ぶ（マウント役として起動されたときは戻らない）。バイナリをマウント役にもし、ローカルのパスの無い項目を OS のアプリで開けるようにする（[詳しい説明](mount.md)） |
-| `mount.ListOpener()` | `plugins/mount` | マウントの一覧を開く。行を消して保存するとそのマウントを外し、行に入るとマウントした元の spec を開く（[詳しい説明](mount.md#マウントの一覧)） |
+| `local.Opener()` | `plugins/local` | local files (absolute path, `~`, `~/…`) |
+| `rclonefs.Opener()` | `plugins/rclonefs` | rclone remotes (`remote:path`, `:backend,opt=val:path`); the kinds of remote are the rclone backends `main.go` imports |
+| `trash.New()` | `plugins/trash` | deletes of local files go to the trash (macOS `~/.Trash`, else the freedesktop.org trash) |
+| `git.New()` | `plugins/git` | in a local Git work tree, shows the status (M, A, ?, ! …) after the name; does not wait for git (`plugins.Late`) |
+| `gitstatus.Opener()` | `plugins/gitstatus` | the Git change list; the line text is the two status letters (`M.`, `.M`, `??` …); editing them stages, unstages, discards (`gitstatus.md`) |
+| `gitlog.Domains{…}.Openers()` | `plugins/gitlog` | Git history: the commit list (editing rewrites history), a commit's whole tree, only the files a commit changed (`gitlog.md`) |
+| `mount.Run(backends, trashes...)` | `plugins/mount` | not a backend; called before `host.Main` (does not return when started as the mount process). Makes the binary a mount server so entries without a local path open in OS applications (`mount.md`) |
+| `mount.ListOpener()` | `plugins/mount` | the mount list; delete a line and save to unmount; entering a line opens the mounted spec (`mount.md`) |
 
-バックエンドを書くときは `backend.Opener` を実装する。`OpenRoot(ctx, path)` はドメインより後ろのパスを受け取り、`backend.Root{B, Key, Dir}` を返す。`Key` は spec のうち `Dir` より前の部分（local なら `/`、rclone なら `gdrive:`）で、バッファの名前は `ドメイン:` + `Key` + `Dir` になる。開けないパスにはエラーを返す。
+To write a backend, implement `backend.Opener`. `OpenRoot(ctx, path)`
+receives the path after the domain and returns `backend.Root{B, Key, Dir}`.
+`Key` is the part of the spec before `Dir` (local `/`, rclone `gdrive:`);
+the buffer name is `domain:` + `Key` + `Dir`. Return an error for a path
+that cannot be opened.
 
-`backend.Backend` は読むための4つのメソッド（`Info`・`Stat`・`List`・`Open`）だけで、ほかは `backend.As[T](b)` で見つける任意の能力。`As` は b 自身に無ければ、b が包むバックエンド（`backend.Wrapper` の `Unwrap()`）を順に見る。だから項目やパスを変えないラッパー（ログを取る、数える）は、`Unwrap` を書けば能力を一つも転送しなくてよい（自分の能力のインターフェースも同じく見つかる）。パスや項目を変えるラッパー（サブディレクトリの見え方、絞り込んだ一覧）は、残す能力を自分で実装し、ほかは `backend.Hider` の `Hides(c)` で隠す（`ReadOnly` は `backend.Changing` を隠す）。能力を使うときも型アサーションでなく `As` で取る。core は形式ごとの特別扱いを持たず、どのバックエンドもこの能力だけで扱う。読むだけのバックエンドは4つだけを書けばよい。
+`backend.Backend` has only four read methods (`Info`, `Stat`, `List`,
+`Open`); everything else is an optional capability found with
+`backend.As[T](b)`. If b lacks it, `As` looks through the backends b wraps
+(`Unwrap()` of `backend.Wrapper`) in turn. So a wrapper that changes no
+entries or paths (logging, counting) only writes `Unwrap` and forwards no
+capability (its own capability interfaces are found the same way). A
+wrapper that changes paths or entries (a subdirectory view, a filtered
+list) implements the capabilities it keeps and hides the others with
+`Hides(c)` of `backend.Hider` (`ReadOnly` hides `backend.Changing`). Use
+`As`, never a type assertion, when taking a capability. The core has no
+special case per format; every backend is handled by these capabilities
+only. A read-only backend writes only the four methods.
 
-| 能力 | 何をするか |
+| capability | what it does |
 |---|---|
-| `Writer` | `Put`・`Mkdir`・`Remove`。これ（か `Editor`）が無いバックエンドは読み取り専用。`backend.Writable(b)` で取り出し、`backend.ReadOnly(b)` で書けるバックエンドを読み取り専用にして渡せる（`As` で変更の能力が見えなくなり、ほかの能力は残る） |
-| `Mover`・`Copier`・`Purger`・`Localizer` | 移動・コピー・中身ごとの削除・ローカルのパス。無ければ `Writer` で代える（コピーは `Open` と `Put`） |
-| `Linker`・`Symlinker` | シンボリックリンクの先を読む・作る |
-| `Editor` | バッファの保存を自分で行う（下） |
-| `SelfMarker` | 自分の項目の印（`backend.Mark`）。プラグインの印より先 |
-| `Guide` | 項目に書けるラベルと説明。組み込みの言語サーバーの補完とホバーになる（[詳しい説明](details.md#組み込みの言語サーバー)） |
-| `Neighbor` | 項目や root が、ほかのバックエンドの root（spec）につながる。`Enter(p)` はその項目に入ったとき代わりに開く spec と `ok`（`(goda-filer-open)`。既定は `<CR>`）、`Parent()` は root の親の spec・そこでの項目の名前・`ok`（`(goda-filer-parent)` で移り、カーソルをその項目に置く） |
+| `Writer` | `Put`, `Mkdir`, `Remove`. Without it (or `Editor`) the backend is read-only. `backend.Writable(b)` takes it out; `backend.ReadOnly(b)` makes a writable backend read-only (changing capabilities hidden from `As`, others kept) |
+| `Mover`, `Copier`, `Purger`, `Localizer` | move, copy, recursive delete, local path. Without them the core falls back to `Writer` (copy is `Open` + `Put`) |
+| `Linker`, `Symlinker` | read and create symlink targets |
+| `Editor` | the backend saves the buffer itself (below) |
+| `SelfMarker` | marks of its own entries (`backend.Mark`), before the plugins' marks |
+| `Guide` | the labels an entry can take and their meaning; the built-in language server's completion and hover (`behavior.md`) |
+| `Neighbor` | entries or the root lead to another backend's root (spec). `Enter(p)` returns the spec to open instead when entering that entry and `ok` (`(goda-filer-open)`, `<CR>` by default); `Parent()` returns the spec of the root's parent, the entry's name there and `ok` (`(goda-filer-parent)` goes there with the cursor on that entry) |
 
-`Info` はバックエンドの性質を言う。`ReadOnly`（書けない）、`Cheap`（変更を手で戻すのが安い。ローカルのファイル。保存の計画の `simple` に効き、確認するかどうかを利用者の `g:goda_filer_confirm` の関数が決めるのに使う）、`Labeled`、`Ordered`（`List` の順のまま出す。ほかはディレクトリを先に名前順に並べる。`backend.Sort`）。`Entry.ReadOnly` は、書けるバックエンドの中の書けないファイル。
+`Info` states the backend's nature: `ReadOnly` (cannot write), `Cheap`
+(changes are cheap to undo by hand, as local files; feeds `simple` of the
+save plan, which a user's `g:goda_filer_confirm` function uses), `Labeled`,
+`Ordered` (show in `List` order; others are sorted directories first, by
+name, `backend.Sort`). `Entry.ReadOnly` is a read-only file inside a
+writable backend.
 
-### ラベルと Editor
+### Labels and Editor
 
-行の文字は項目のラベルで、ふつうはラベルが名前になる（書き換えると名前の変更）。`Info.Labeled` のバックエンドでは、項目は名前とは別のラベル（`Entry.Label`。状態の2文字、コミットのメッセージ）を持ち、行の文字はそのラベルになる。名前は行の後ろに飾りの文字で出る。ラベルは複数行でもよく、行には1行目が出て、行を書き換えると1行目が変わる。全体は Lua の `label(buf, lnum)` で読み、`set_label(buf, lnum, text)` で書く（編集の UI は利用者が作る。[Git の履歴](gitlog.md#履歴の書き換え)に例）。
+A line's text is the entry's label; usually the label is the name
+(rewriting renames). In an `Info.Labeled` backend the entry has a label
+other than its name (`Entry.Label`: two status letters, a commit message)
+and the line shows the label; the name is shown after the line as virtual
+text. A label can have several lines: the line shows the first, and
+rewriting the line changes the first line. The whole label is read with
+Lua `label(buf, lnum)` and written with `set_label(buf, lnum, text)` (the
+editing UI is the user's; see `gitlog.md`).
 
-`Labeled` のバッファを保存できるのは、バックエンドが `backend.Editor` のときだけ（無ければ読むだけ）。`Editor` は、core が行ごとに `Put`・`Move`・`Remove` にする代わりに、バッファの行全体（`backend.Edit`: 各行の元のパス・今の位置 `At`・親の行・ラベル全体と元のラベル、行の無くなった項目、ゴミ箱）を一度に受け取る。
+A `Labeled` buffer can be saved only if the backend is a `backend.Editor`
+(otherwise read-only). Instead of the core turning each line into `Put`,
+`Move`, `Remove`, an `Editor` receives the whole buffer at once
+(`backend.Edit`: each line's original path, its position `At`, its parent
+line, the whole label and the original label, the entries whose lines are
+gone, the trash).
 
-- `Check(ctx, e, quick)`: 保存で何が起きるか（`Change`: 行・説明・取り消せるか。確認の窓に出る）と、止める理由・警告（`Problem`: 行・説明・`Warning`。診断に出る。警告は保存を止めず、確認の窓にも出る）。`quick` は編集している間（変更のたびに呼ばれる）で、時間のかかることは省いてよい。何も変えない。
-- `Apply(ctx, e)`: 保存する。
+- `Check(ctx, e, quick)`: what the save will do (`Change`: line,
+  description, undoable; shown in the confirmation window) and reasons to
+  stop or warnings (`Problem`: line, description, `Warning`; shown as
+  diagnostics; warnings do not stop the save and are also shown in the
+  confirmation window). `quick` means while editing (called on every
+  change); slow work may be skipped. Changes nothing.
+- `Apply(ctx, e)`: saves.
 
-行を動かす・足す・消すことが何を意味するかはバックエンドが決める。`gitstatus`（ステージ・変更を捨てる）と `gitlog`（並べ替え・reword・fixup・変更の移動）がその例。core はラベルの中身を見ない。
+What moving, adding or deleting lines means is the backend's choice.
+`gitstatus` (stage, discard) and `gitlog` (reorder, reword, fixup, move
+changes) are examples. The core never looks into labels.
 
-### 印
+### Marks
 
-印（`backend.Mark`）は項目の飾り。`Text`・`Group`（行の後ろの文字）、`Prefix`・`PrefixGroup`（行の文字の前。コミットの日付）、`Spans`（行の文字のバイトの範囲とハイライト）、`NameGroup`（`Labeled` のバッファで後ろに出る名前の色）、`Kind`（項目の種類。`"commit"` など。Lua のアイコンのプラグインが `e.kind` で受け取り、アイコンを選ぶ）。
+A mark (`backend.Mark`) decorates an entry: `Text`, `Group` (text after the
+line); `Prefix`, `PrefixGroup` (before the line text; a commit's date);
+`Spans` (byte ranges of the line text with highlights); `NameGroup` (the
+color of the name shown after the line in a `Labeled` buffer); `Kind`
+(the kind of entry, e.g. `"commit"`; Lua icon plugins receive it as
+`e.kind` to choose an icon).
 
-使うハイライトのグループは、Lua の側のプラグインの `highlights` に既定のリンクとして書く（`lua/goda_filer/plugins/git.lua` が `GodaFilerGit*` をそうしている）。
+Highlight groups a plugin's marks use are declared as default links in the
+`highlights` of its Lua plugin (`lua/goda_filer/plugins/git.lua` does this
+for `GodaFilerGit*`).
 
-## Lua のプラグイン
+## Lua plugins
 
-`'runtimepath'` のどこかにある `lua/goda_filer/plugins/{名前}.lua` がプラグインで、能力の表を返す。プラグインのリポジトリに置いても、自分の設定（`~/.config/nvim/lua/goda_filer/plugins/`）に置いてもよい。core は使うときに探し、`'runtimepath'` が変わればもう一度探す。`setup()` も、起動時に呼ぶものも無い。
+A plugin is `lua/goda_filer/plugins/{name}.lua` anywhere on
+`'runtimepath'`, returning a table of capabilities. It may live in a plugin
+repository or in the user's config (`~/.config/nvim/lua/goda_filer/plugins/`).
+The core looks for plugins when it needs them and again when
+`'runtimepath'` changes (a lazily loaded plugin). No `setup()`, nothing to
+call at startup. Of two files with one name, the first on `'runtimepath'`
+wins. An error from a capability is told once.
+
+- `order`: a number, lower asked first (default 0; then by name).
+- `icon`: `function(entry) -> text, highlight group`; entry is `{name,
+  dir, open, type, kind, link, exec, label, root}`; nil or `''` leaves it to
+  the next plugin.
+- `highlights`: `{group = group to link to}`, defined as defaults
+  (`:highlight default link`), again after `:colorscheme`.
 
 ```lua
 -- lua/goda_filer/plugins/mini_icons.lua
 return {
   order = 0,
-  -- e: {name, dir, open, type, kind, link, exec, label, root}。アイコンの文字列とハイライトを返す（nil なら次のプラグインへ）
   icon = function(e)
     if e.kind == 'commit' then
       return '', 'MiniIconsOrange'
     end
     return require('mini.icons').get(e.dir and 'directory' or 'file', e.name)
   end,
-  -- このプラグインが使うハイライト（既定のリンク）
   highlights = {},
 }
 ```
 
-バッファごとにすること（キー、プレビューなど）は能力にしない。`FileType goda_filer` の autocmd か ftplugin で、公開の関数を使う（一覧と引数は `:help goda-filer-functions`）。
+What a plugin does per buffer (keys, previews) is not a capability: use a
+`FileType goda_filer` autocmd or an ftplugin with the public functions
+(`:help goda-filer-functions`): `open`, `open_file`, `resolve`, `info`,
+`entry`, `entries`, `label`, `set_label`, `run`, `saving`, `cancel`, and
+the events `User GodaFilerRead` and `User GodaFilerSaved`. From Vim script,
+`goda_filer#open()` and `goda_filer#open_file()` call the same.
 
-- `open(spec, opts)`・`open_file(spec, opts)`: 開く。`opts.buf` で自分の `BufReadCmd` のバッファに読む
-- `resolve(spec)`: spec を正規化し、ディレクトリか、ローカルのパスがあるかを返す
-- `info([buf])`: バッファが見せているもの（`spec`・`domain`・`key`・`path`・`read_only`・`labeled` など）
-- `entry([buf, lnum])`・`entries([buf])`: 行の項目（`spec`・`domain`・`key`・`path`・`name`・`type`・`local_path`・`label` など）。保存前の新しい行は無い
-- `label(buf, lnum)`・`set_label(buf, lnum, text)`: 複数行のラベル全体
-- `run(action, buf)`: `<Plug>(goda-filer-…)` の動作
-- `saving()`・`cancel()`: 裏で進んでいる保存
-- イベント: `User GodaFilerRead`・`User GodaFilerSaved`（`:help goda-filer-events`）
+## Architecture
 
-Vim からは `goda_filer#open()` と `goda_filer#open_file()` で同じものを呼べる。
+- Go (`backend`): the minimal API common to backends, and optional
+  capabilities such as move and copy.
+- Go (`plugins`) and Lua (`lua/goda_filer/plugin.lua`): the plugin API.
+- Go (`internal/filer`, not importable from outside the module): plans
+  operations from the difference between the buffer lines and the last
+  view, and applies them in an order that never overwrites.
+- Go (`internal/lsp`): the built-in language server.
+- Go (`godafiler`): `Options`, `Plugin(opts)`; the entry of the
+  configuration module.
+- Lua: drawing and editing, the save flow, each buffer's baseline (the
+  disk as read, shown with the current open/closed state).
+- Lua (`lua/goda_filer/host/`): the only way the Lua side reaches the
+  editor; `meta.lua` is the interface, `nvim.lua` and `vim.lua` adapters
+  (`vim.md`).
 
-## しくみ
-
-- Go 側（`backend`）: バックエンドに共通の最小の API と、移動・コピーなどの任意の機能。
-- Go 側（`plugins`）・Lua 側（`lua/goda_filer/plugin.lua`）: プラグインの API。
-- Go 側（`internal/filer`。モジュールの外からは使えない）: バッファの行と前回の表示の差から操作を計画し、上書きしない順で実行する。
-- Lua 側: 表示と編集、保存の流れ、バッファごとの基準（読んだディスクを今の開き方で見たもの）。
-
-## テスト
+## Tests
 
 ```sh
 go test ./...
 ```
 
-`nvim` が PATH にあれば、`test/` で実際に Neovim を立ち上げて動かすテストも走る。
+With `nvim` on `PATH`, `test/` also starts a real Neovim and drives it.
+`go test ./test` also checks that each host adapter has every field with
+its type, and that nothing else in `lua/goda_filer` names the global `vim`.

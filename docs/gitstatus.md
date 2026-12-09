@@ -1,10 +1,16 @@
-# gitstatus: Git の変更の一覧を開くバックエンド
+# gitstatus: the backend of a Git change list
 
-組み込みのプラグイン `plugins/gitstatus` は、Git の作業ツリーの変更を `git status` のように一覧にするバックエンド。ファイラで普通のディレクトリと同じように開く。行の文字は各ファイルの状態の2文字で、それを書き換えて保存すると、ステージする・外す・変更を捨てるといった Git の操作になる。行は動かない。
+For AI agents. The built-in plugin `plugins/gitstatus` is a backend that
+lists the changes of a Git work tree like `git status`. It opens in the
+filer like any directory. Each line's text is the file's two status
+letters; rewriting them and saving runs Git operations: stage, unstage,
+discard. Lines never move.
 
-## 入れ方
+## Setup
 
-設定のモジュールの `main.go` で、ドメインとして並べる。状態の文字の色はバックエンドが自分で付ける（`backend.SelfMarker`。`git.New()` の印より先なので、同じ状態が二重に出ない）。
+List it as a domain in the configuration module's `main.go`. The backend
+colors its own letters (`backend.SelfMarker`, ahead of `git.New()`'s marks,
+so a status never shows twice).
 
 ```go
 Backends: map[string]backend.Opener{
@@ -15,11 +21,16 @@ Trashes: []plugins.Trash{trash.New()},
 Markers: []plugins.Marker{git.New()},
 ```
 
-開くのは `goda_filer#open('gitstatus:' .. getcwd())` のように、作業ツリーの中のディレクトリを絶対パス（か `~/…`）で渡す。どのディレクトリから開いても、作業ツリー全体の一覧になる。バッファの名前は `gitstatus:/path/to/repo:` と、その下の `gitstatus:/path/to/repo:sub` など。
+Open with a directory inside the work tree as an absolute path (or `~/…`):
+`goda_filer#open('gitstatus:' .. getcwd())`. From any directory it lists
+the whole work tree. Buffer names: `gitstatus:/path/to/repo:` and below it
+`gitstatus:/path/to/repo:sub`.
 
-## 見え方
+## Appearance
 
-変更のあるファイルだけの木で、1つのファイルが1行。ディレクトリはほかのバッファと同じく最初は閉じて出る。最初から全部開くには、設定で `User GodaFilerRead` のときに `expand_all` を走らせる（[詳しい説明](details.md#開き方とキー)の例）。`zR` でも全部開く。
+A tree of the changed files only, one file a line. Directories start
+closed as in other buffers. To open all at first, run `expand_all` from
+`User GodaFilerRead` (example in `behavior.md`); `zR` opens all too.
 
 ```
 sub/        2
@@ -30,36 +41,70 @@ M. a.txt
 ?? new.txt
 ```
 
-行の文字は `git status --short` の2文字で、空きを `.` にしたもの。1文字目がインデックス、2文字目が作業ツリー。ファイルの名前は行の後ろに飾りの文字で出るだけで、編集できない（バックエンドが `Info.Labeled` の `backend.Editor`。[プラグイン](plugins.md#ラベルと-editor)）。ディレクトリの行に文字は無く、後ろに中のファイルの数が出る。無視されたファイルは出ない。
+The text is the two letters of `git status --short` with blanks as `.`:
+first the index, second the work tree. The file name is only virtual text
+after the line and cannot be edited (the backend is an `Info.Labeled`
+`backend.Editor`; see `plugins.md`). Directory lines have no letters; the
+count of files inside follows them. Ignored files are not shown.
 
-ファイルを開くと（`entry()` の `local_path`）、作業ツリーのファイルそのものが開く。作業ツリーで消えたファイルはローカルのパスが無いので、インデックスの（インデックスでも消えていれば HEAD の）中身を読む（書き戻しはできない）。差分を見るのは、`entry()` を使う自分のマップで作る。
+Opening a file (`local_path` of `entry()`) opens the work tree file
+itself. A file deleted in the work tree has no local path, so the index
+contents (HEAD's, if gone from the index too) are read, without write-back.
+Diffs are left to the user's own maps using `entry()`.
 
-## 文字の補完と意味
+## Completion and meaning of letters
 
-`gitstatus` は `backend.Guide` なので、組み込みの言語サーバーで、行の2文字を LSP の補完で選べ、ホバーで意味が出る（[詳しい説明](details.md#組み込みの言語サーバー)）。
+`gitstatus` is a `backend.Guide`, so the built-in language server offers
+the two letters through LSP completion and their meaning on hover
+(`behavior.md`).
 
-- 補完: そのファイルを今の状態から変えられる文字だけを、何が起きるかと一緒に出す（`.M` なら `M.` ステージする、`..` 作業ツリーの変更を捨てる (取り消せない)、`.M` 今のまま）。選ぶと2文字全体が置き換わる。保存するまでは何も起きない。
-- ホバー: カーソルの行の、今書いてある2文字の意味（`M.` ステージ済み: 変更、作業ツリー: なし。`??` 未追跡。`UU` 衝突: 両方で変更 など）。
+- Completion: only letters the file can change to from its current state,
+  with what each does (for `.M`: `M.` stage, `..` discard the work tree
+  change (cannot be undone), `.M` as it is). A candidate replaces both
+  letters. Nothing happens until the save.
+- Hover: the meaning of the letters on the cursor line (`M.` staged:
+  modified, work tree: none; `??` untracked; `UU` conflict: both
+  modified, …).
 
-## 保存で何が起きるか
+## What a save does
 
-| 編集 | Git の操作 | 取り消せるか |
+| edit | Git operation | undoable |
 |---|---|---|
-| 1文字目を `.` から文字にする（`.M` → `M.`、`??` → `A.`、`.D` → `D.`） | `git add -A`（ステージする） | できる |
-| 1文字目を文字から `.` にする（`M.` → `.M`、`A.` → `..`）。新しく足したファイルは `??` にしてもよい（`A.` → `??`） | `git restore --staged`（ステージを外す。最初のコミットの前は `git rm --cached`）。新しく足したファイルは未追跡に戻る | できる |
-| 一部だけステージしたファイルの2文字目を `.` にする（`MM` → `M.`、`AM` → `A.`） | `git add -A`（残りもステージする） | できる |
-| 1文字目が `.` のファイルの2文字目を `.` にする（`.M` → `..`） | `git restore --worktree`（作業ツリーの変更を捨てる） | できない |
-| 両方を `.` にする（`MM` → `..`） | ステージを外してから変更を捨てる | できない |
-| 衝突の1文字目を文字にする（`UU` → `M.`） | `git add`（解決済みにする。先にファイルで直す） | できる |
-| 行を消す | HEAD に戻す（`git restore --source=HEAD --staged --worktree`）。HEAD に無いファイル（新しく足したもの）は消える。未追跡のファイルは消す（ゴミ箱が引き受ければゴミ箱へ） | できない |
-| ディレクトリの行を消す | 中のファイルを全部 HEAD に戻す。中の新しいファイルと未追跡のファイルは完全に消す | できない |
+| first letter from `.` to a letter (`.M` → `M.`, `??` → `A.`, `.D` → `D.`) | `git add -A` (stage) | yes |
+| first letter from a letter to `.` (`M.` → `.M`, `A.` → `..`); a newly added file may also become `??` (`A.` → `??`) | `git restore --staged` (unstage; before the first commit `git rm --cached`); a newly added file goes back to untracked | yes |
+| second letter to `.` in a partly staged file (`MM` → `M.`, `AM` → `A.`) | `git add -A` (stage the rest) | yes |
+| second letter to `.` where the first is `.` (`.M` → `..`) | `git restore --worktree` (discard the work tree change) | no |
+| both to `.` (`MM` → `..`) | unstage, then discard | no |
+| first letter of a conflict to a letter (`UU` → `M.`) | `git add` (mark resolved; fix the file first) | yes |
+| delete the line | back to HEAD (`git restore --source=HEAD --staged --worktree`); a file not in HEAD (newly added) is removed; an untracked file is deleted (to the trash if a trash accepts) | no |
+| delete a directory line | every file inside back to HEAD; new and untracked files inside deleted permanently | no |
 
-ステージすると作業ツリーの文字は `.` になり、ステージを外すと作業ツリーに文字が出る（`M.` → `.M`）。どちらも、その文字をそのまま書いてよい。
+Staging turns the work tree letter into `.`, unstaging brings a work tree
+letter (`M.` → `.M`). Either may be written as is.
 
-`MM` → `M.` は、残りをステージしても作業ツリーの変更を捨てても同じ文字になる。取り消せるステージの方にしてあるので、一部だけステージしたファイルの作業ツリーの変更だけを捨てる書き方は無い（ステージを外して `.M` にすると、両方の変更が作業ツリーに出る）。
+`MM` → `M.` gives the same letters whether the rest is staged or the work
+tree change discarded. It is defined as the undoable one (stage), so there
+is no way to discard only the work tree change of a partly staged file
+(unstaging to `.M` puts both changes in the work tree).
 
-ほかの書き換え（別の文字にする、1文字だけにする、未追跡を `..` にする、作業ツリーにも変更のある新しいファイルを `..` にするなど）や、行を足す・複製する・別の場所へ移す編集、ディレクトリの行に文字を書く編集は、保存の前に診断で止まり、何も変わらない。
+Other rewrites (other letters, a single letter, untracked to `..`, a new
+file with work tree changes to `..`, …), adding, duplicating or moving
+lines, and writing letters on a directory line are stopped by a diagnostic
+before the save; nothing changes.
 
-取り消せない操作（変更を捨てる、行を消す）があると、いつも確認の窓を通る。ステージする・外すだけなら、ほかの保存と同じく `g:goda_filer_confirm` に従う（バックエンドは `Cheap` なので、計画の `simple` が真になる）。確認の窓には、ファイルごとに `stage a.txt` のように何をするかが出る。
+An operation that cannot be undone (discard, delete a line) always goes
+through the confirmation window. Staging and unstaging only follow
+`g:goda_filer_confirm` like other saves (the backend is `Cheap`, so the
+plan is `simple`). The confirmation window lists per file what happens,
+e.g. `stage a.txt`.
 
-`git status` の結果は 0.5 秒だけ使い回し、変更のたびに読み直す。
+The result of `git status` is reused for 0.5 s and read again on every
+change.
+
+## Design notes
+
+The author wanted the Git status as a backend to look at changes, not as
+sign column marks, and chose to make it feel natural as a file operation
+rather than to copy GinStatus. Lines must not jump to another group when
+staged; that is why the status is the editable label and the name is
+decoration.

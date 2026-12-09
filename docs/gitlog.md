@@ -1,16 +1,25 @@
-# gitlog: Git の履歴を開くバックエンド
+# gitlog: backends of the Git history
 
-組み込みのプラグイン `plugins/gitlog` は、Git の履歴をファイラで扱う3つのバックエンド。ツリーと変更だけの一覧は読むだけで、行を書き換えても保存できない。コミットの一覧は、行を入れ替えたり書き換えたりして保存すると、履歴を書き換える（[履歴の書き換え](#履歴の書き換え)）。
+For AI agents. The built-in plugin `plugins/gitlog` gives three backends
+for Git history. The tree and the change list are read-only: rewriting
+their lines cannot be saved. The commit list rewrites history when lines
+are reordered or rewritten and saved (see "Rewriting history").
 
-| ドメイン（例） | 開くもの | spec |
+| domain (example) | opens | spec |
 |---|---|---|
-| `gitlog` | HEAD のコミットの一覧（新しい順） | `gitlog:/path/to/repo` |
-| `gittree` | あるコミットのツリー全体 | `gittree:/path/to/repo:main` |
-| `gitdiff` | あるコミットで変わったファイルだけ | `gitdiff:/path/to/repo:a1b2c3d` |
+| `gitlog` | the commits of HEAD (newest first) | `gitlog:/path/to/repo` |
+| `gittree` | the whole tree of a commit | `gittree:/path/to/repo:main` |
+| `gitdiff` | only the files a commit changed | `gitdiff:/path/to/repo:a1b2c3d` |
 
-## 入れ方
+## Setup
 
-設定のモジュールの `main.go` で、`gitlog.Domains` に3つのドメインの名前を書き、`Openers()` を並べる（同梱の `config/main.go` はそうしてある）。コミットの行からツリーへ、ツリーと変更だけの一覧の親から一覧へ移るのに、この名前を使う。変わったファイルの文字やコミットのブランチ・タグの名前は、バックエンドが自分で付ける（`backend.SelfMarker`）。コミットの行の印は種類 `commit`（`Mark.Kind`）を持つので、Lua のアイコンのプラグインが `e.kind == 'commit'` でアイコンを選べる。
+In `main.go`, write the three domain names in `gitlog.Domains` and add its
+`Openers()` (the bundled `config/main.go` does). The names are used to go
+from a commit line to its tree, and from the parent of a tree or change
+list back to the list. The backend colors the changed files' letters and
+the branch/tag names itself (`backend.SelfMarker`). Commit lines carry the
+mark kind `commit` (`Mark.Kind`), so a Lua icon plugin can pick an icon
+with `e.kind == 'commit'`.
 
 ```go
 opts := godafiler.Options{
@@ -21,13 +30,24 @@ maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes:
 host.Main(godafiler.Plugin(opts))
 ```
 
-一覧に出すコミットは新しい方から 1000 個（`gitlog.DefaultMax`）。`Domains.Max` で変えられ、負の数なら全部。
+The list shows the newest 1000 commits (`gitlog.DefaultMax`); `Domains.Max`
+changes it, a negative number lists all.
 
-開くのは `goda_filer#open('gitlog:' .. getcwd())` のように、作業ツリーの中のディレクトリを絶対パス（か `~/…`）で渡す。`gittree`・`gitdiff` は `リポジトリ:リビジョン` で、リビジョンはコミットを指すものなら何でもよい（`main`・`v1.0`・`HEAD~2`）。開いたときのコミットに決まり、バッファの名前は短いハッシュになる（`gittree:/path/to/repo:a1b2c3d:`、その下は `gittree:/path/to/repo:a1b2c3d:sub`）。リポジトリのパスに `:` は書けない。
+Open with a directory inside the work tree as an absolute path (or `~/…`):
+`goda_filer#open('gitlog:' .. getcwd())`. `gittree` and `gitdiff` take
+`repository:revision`, any revision naming a commit (`main`, `v1.0`,
+`HEAD~2`). It is fixed to the commit when opened, and the buffer name uses
+the short hash (`gittree:/path/to/repo:a1b2c3d:`, below it
+`gittree:/path/to/repo:a1b2c3d:sub`). A repository path cannot contain
+`:`.
 
-## 見え方
+## Appearance
 
-コミットの一覧は、1つのコミットが1行。行の文字はメッセージの1行目（件名）で、日付はその前に、短いハッシュは後ろに飾りで出る（ブランチやタグがあれば、その後ろに）。並びは `git log` の順のまま。コミットはディレクトリで、最初は閉じている。開く（`(goda-filer-expand)`）と、その下にそのコミットで変わったファイルが木で出る（`gitdiff` と同じもの）。
+One commit a line. The text is the first line of the message (subject);
+the date is before it and the short hash after it as decoration (then
+branches and tags if any). The order is `git log`'s. Commits are
+directories, closed at first. Opening one (`(goda-filer-expand)`) shows
+the files that commit changed as a tree below it (same as `gitdiff`).
 
 ```
 2026-12-07 Add the log      a1b2c3d/ (HEAD -> main)
@@ -37,7 +57,13 @@ host.Main(godafiler.Plugin(opts))
 2026-12-06 Fix the indent   9f8e7d6/
 ```
 
-コミットの行を開く（`(goda-filer-open)`。既定は `<CR>`）と、そのコミットのツリー全体（`gittree`）を開く。ツリーとそのコミットで変わったファイルだけの一覧は、同じコミットの2つの見え方で、spec はドメインだけが違う（`gittree:/repo:a1b2c3d:sub` と `gitdiff:/repo:a1b2c3d:sub`）。どちらをどう行き来するかはプラグインが決めず、自分の設定でドメインを書き換えて `goda_filer#open()` する。どちらも `(goda-filer-parent)` でルートより上に行くとコミットの一覧に戻り、カーソルはそのコミットに来る。
+Entering a commit line (`(goda-filer-open)`, `<CR>` by default) opens the
+commit's whole tree (`gittree`). The tree and the change list are two views
+of one commit whose specs differ only in the domain
+(`gittree:/repo:a1b2c3d:sub` and `gitdiff:/repo:a1b2c3d:sub`). How to switch
+between them is the user's: rewrite the domain and `goda_filer#open()`.
+From either, `(goda-filer-parent)` above the root goes back to the commit
+list with the cursor on that commit.
 
 ```
 old/
@@ -49,64 +75,113 @@ a.txt       M
 new.txt     A
 ```
 
-コミットの一覧では、日付（`GodaFilerGitDate`、既定は `Number`）、件名の頭の `nvim:`・`feat(ui):`・`Revert` など（`GodaFilerGitScope`、`Type`）、ハッシュ（`GodaFilerGitHash`、`Identifier`）、ブランチ・タグ（`GodaFilerGitRefs`、`Special`）に色が付き、アイコンはファイルのものではなくコミットの（Nerd Fonts の nf-oct-git_commit、`GodaFilerGitCommit`）になる。
+Highlights in the commit list: date (`GodaFilerGitDate`, default
+`Number`), a subject prefix such as `nvim:`, `feat(ui):`, `Revert`
+(`GodaFilerGitScope`, `Type`), hash (`GodaFilerGitHash`, `Identifier`),
+branches and tags (`GodaFilerGitRefs`, `Special`). The old Japanese doc
+said commit lines get a commit icon (`GodaFilerGitCommit`, nf-oct-git_commit);
+no such group or icon exists in the code (checked 2026-12-09): commits
+only carry `Kind = "commit"` for icon plugins.
 
-変わったファイルには、名前の後ろに `git diff --name-status`（最初の親と比べる。最初のコミットは全部 `A`）の文字が出る。名前を変えたものは元の名前も出る。そのコミットで消えたファイルもツリーに出る。
+Changed files show the letter of `git diff --name-status` after the name
+(against the first parent; everything is `A` in the first commit).
+Renamed files show the old name too. Files deleted by the commit are shown
+in the tree.
 
-ファイルを開くと、そのコミットの中身を読む（消えたファイルは親の中身）。ローカルのパスは無いので、`open_file()` が読む（書き戻しはできない）。filetype はツリーの中のパスで決まる（`Makefile` なども）ので、Treesitter などの色はふつうのファイルと同じに付く。コミットの一覧のホバー（組み込みの言語サーバー）には、そのコミットの `git show`（作者・日付・メッセージ・変わったファイル）が出る。
+Opening a file reads the commit's contents (a deleted file: the parent's).
+There is no local path, so `open_file()` reads it (no write-back). The
+filetype is detected from the path inside the tree (`Makefile` too), so
+Treesitter and the like color it as an ordinary file. Hover in the commit
+list (built-in language server) shows the commit's `git show` (author,
+date, message, changed files).
 
-`git log` は 0.5 秒だけ使い回す。コミットの中身は変わらないので覚えておく。
+`git log` is reused for 0.5 s. Commit contents never change, so they are
+cached.
 
-## 履歴の書き換え
+## Rewriting history
 
-コミットの一覧（`gitlog`）は編集できる。行を動かし・書き換え・消して `:w` すると、HEAD の履歴をそのとおりに書き換える（`git rebase -i` で行うこと）。保存の前に必ず確認の窓が出る。
+The commit list (`gitlog`) is editable. Move, rewrite or delete lines and
+`:w`: HEAD's history is rewritten accordingly (what `git rebase -i` does).
+The confirmation window always comes first.
 
-| 編集 | 意味 |
+| edit | meaning |
 |---|---|
-| コミットの行を入れ替える（閉じたコミットで `dd` して `p`） | 並べ替え |
-| 行（メッセージの1行目）を書き換える | reword（1行目だけを置き換え、残りはそのまま） |
-| メッセージ全体を `set_label()` で書き換える（下の例） | reword（複数行の件名・本文も） |
-| コミットの行を、開いた別のコミットのすぐ下に置く | fixup（そのコミットに入れる。置いた側のメッセージは消える） |
-| ファイル（かディレクトリ）の行を、別のコミットの下の同じパスに置く | その変更をそのコミットへ移す |
-| コミットの行を消す | そのコミットを落とす |
-| ファイル（かディレクトリ）の行を消す | そのコミットからその変更を落とす |
+| swap commit lines (`dd` a closed commit, `p`) | reorder |
+| rewrite a line (the message's first line) | reword (only the first line replaced, the rest kept) |
+| rewrite the whole message with `set_label()` (example below) | reword (multi-line subject and body too) |
+| put a commit line right below another, open, commit | fixup (into that commit; the put commit's message is dropped) |
+| put a file (or directory) line below another commit at the same path | move that change into that commit |
+| delete a commit line | drop the commit |
+| delete a file (or directory) line | drop that change from the commit |
 
-ファイルの行は、パスを変えずに置く。移した先のコミットにそのディレクトリが無ければ、ディレクトリの行ごと移すか、`sub/` のような新しいディレクトリの行を書いてその下に置く。閉じたコミットや閉じたディレクトリの行は、見えていない中身ごと動く。開いたコミットの行だけを `dd` すると、中のファイルの行は上のコミットの下に残る（そのまま保存すると、コミットが空になるので止まる）。
+File lines are put without changing their path. If the target commit has
+no such directory, move the directory line with it, or write a new
+directory line such as `sub/` and put it below. Lines of closed commits and
+closed directories move with their hidden contents. `dd` of only the line
+of an open commit leaves its file lines under the commit above (saving
+that as is stops, because the commit would be empty).
 
-次のものは保存の前に診断で止まり、何も変わらない。
+These are stopped by a diagnostic before the save, and nothing changes:
 
-- 1行目を空にする、fixup するコミットのメッセージの書き換え
-- 行の複製、新しいコミットの行、ファイルの行の書き換え・追加、パスの変わる置き方、一番上にファイルを置く
-- 変更が1つも残らないコミット（行を消して落とすか、別のコミットの下に置いて fixup にする）
-- 書き換えるコミットの中のマージ
-- push 済みのコミット（リモートのブランチ `refs/remotes` にもう入っているもの）の書き換え。ただし `Domains.Pushed` が `gitlog.PushedRefuse` のときだけ（確認の窓は出ない）
-- rebase・merge・cherry-pick・revert・bisect の途中
-- コンフリクト: 新しいコミットは、変えたうち一番古いものから順に、保存の前にメモリの中で作る（`git merge-tree`。Git 2.40 以降が要る）。どこかで変更が当たらなければ、そのコミットの行に、どのコミットのどのファイルかが出る
+- an empty first line, rewriting the message of a commit being fixed up
+- duplicated lines, new commit lines, rewriting or adding file lines,
+  placements that change a path, a file at the top level
+- a commit left with no change (drop it, or put it below another to fix it
+  up)
+- merges among the rewritten commits
+- rewriting pushed commits (already in a remote branch, `refs/remotes`),
+  only when `Domains.Pushed` is `gitlog.PushedRefuse` (no confirmation
+  window then)
+- in the middle of rebase, merge, cherry-pick, revert, bisect
+- conflicts: new commits are built in memory before the save, from the
+  oldest changed one (`git merge-tree`, needs Git 2.40+). If a change does
+  not apply, the commit line shows which commit and which file
 
-push 済みのコミットの書き換えは、`gitlog.PushedRefuse` でなければ、設定によらず確認の窓に `warning: … is pushed already` と force push が要ることを出す。`Domains.Pushed` が切り替えるのは、編集している間の診断（組み込みの言語サーバー）。
+Rewriting pushed commits, unless `gitlog.PushedRefuse`, always shows
+`warning: … is pushed already` and that a force push is needed in the
+confirmation window, whatever the settings. `Domains.Pushed` switches the
+diagnostics while editing (built-in language server).
 
-| `Domains.Pushed` | 編集中の診断 | 保存 |
+| `Domains.Pushed` | diagnostic while editing | save |
 |---|---|---|
-| `gitlog.PushedWarn`（既定） | 警告 | 確認の窓に警告を出す |
-| `gitlog.PushedAllow` | 出さない | 確認の窓に警告を出す |
-| `gitlog.PushedRefuse` | エラー | 止める（確認の窓は出ない） |
+| `gitlog.PushedWarn` (default) | warning | warns in the confirmation window |
+| `gitlog.PushedAllow` | none | warns in the confirmation window |
+| `gitlog.PushedRefuse` | error | refused (no confirmation window) |
 
 ```go
 gl := gitlog.Domains{Log: "gitlog", Tree: "gittree", Changes: "gitdiff", Pushed: gitlog.PushedRefuse}
 ```
 
-ほかの拒否（コンフリクトなど）は、保存するときに見つかる。
+Other refusals (conflicts and the like) are found at the save.
 
-保存すると、HEAD（のブランチ）を新しいコミットに移し、`ORIG_HEAD` に元の HEAD を置く。戻すには `git reset --keep ORIG_HEAD`（reflog にも残る）。新しい HEAD のツリーが元と同じとき（並べ替え・reword・fixup・変更の移動）は、作業ツリーとインデックスに触れないので、コミットしていない変更はそのまま残る。違うとき（何かを落とした）は `git reset --keep` で作業ツリーを変え、変わるファイルに手元の変更があれば止まる。コミットのメッセージは、作り直したコミットでもバイトのまま残る（本文・字下げ・`#` で始まる行・`Signed-off-by:` などの trailer・エンコーディング）。行を書き換えると、メッセージの1行目だけが書いた1行になる。
+The save moves HEAD (its branch) to the new commit and leaves the old HEAD
+in `ORIG_HEAD`. Undo with `git reset --keep ORIG_HEAD` (also in the
+reflog). When the new HEAD's tree equals the old one (reorder, reword,
+fixup, moving changes), the work tree and index are not touched and
+uncommitted changes stay. Otherwise (something dropped) `git reset --keep`
+changes the work tree and stops if a changed file has local changes.
+Messages of rebuilt commits are kept byte for byte (body, indent, lines
+starting with `#`, trailers such as `Signed-off-by:`, encoding). Rewriting
+a line replaces only the first line of the message.
 
-一覧はメッセージの1行目だけを出す。メッセージ全体（複数行の件名や本文）を編集する仕組みはプラグインに無く、ファイラの Lua の2つの関数（どの `Labeled` のバックエンドにも使える）で自分で作る。
+The list shows only first lines. Editing a whole message (multi-line
+subject, body) is not built in; build it with two Lua functions of the
+filer (usable with any `Labeled` backend):
 
-- `require('goda_filer').label(buf, lnum)`: その行のコミットのメッセージ全体（`set_label` で書いてまだ保存していなければ、その文。行の1行目を書き換えていれば、それも入る）
-- `require('goda_filer').set_label(buf, lnum, text)`: メッセージ全体を `text` にする。一覧の行がその1行目になり（取り消せる変更）、ファイラのバッファが変更ありになる（本文だけを変えて行が同じでも）
+- `require('goda_filer').label(buf, lnum)`: the whole message of that line's
+  commit (the text set with `set_label` and not saved yet, if any; a
+  rewritten first line is included)
+- `require('goda_filer').set_label(buf, lnum, text)`: set the whole message
+  to `text`. The list line becomes its first line (an undoable change) and
+  the filer buffer becomes modified (even if only the body changed)
 
-履歴はファイラの `:w` で、ほかの編集と一緒に確認の窓を通して書き換わる。メッセージは書いたとおりに残る（最後に改行が無ければ足す）。1行目の無い `text` は保存の前に診断で止まる。
+History is rewritten by the filer's `:w`, through the confirmation window
+together with other edits. The message is kept as written (a final newline
+is added if missing). A `text` without a first line is stopped by a
+diagnostic.
 
-たとえば、カーソルの行のメッセージを上に分けたバッファで編集し、`:w` で一覧に戻す。
+Example: edit the cursor line's message in a split buffer and `:w` back
+into the list.
 
 ```lua
 vim.keymap.set('n', 'cm', function()
@@ -122,7 +197,7 @@ vim.keymap.set('n', 'cm', function()
   vim.api.nvim_buf_set_lines(mb, 0, -1, false, vim.split(vim.trim(whole), '\n'))
   vim.bo[mb].filetype, vim.bo[mb].modified = 'gitcommit', false
   vim.api.nvim_create_autocmd('BufWriteCmd', { buffer = mb, callback = function()
-    -- 一覧の行が動いていても、同じコミットの行に書く
+    -- write to the same commit's line even if the list lines moved
     for _, x in ipairs(filer.entries(buf)) do
       if x.id == e.id then
         local text = table.concat(vim.api.nvim_buf_get_lines(mb, 0, -1, false), '\n') .. '\n'
@@ -136,4 +211,5 @@ vim.keymap.set('n', 'cm', function()
 end, { buffer = true })
 ```
 
-作者と作者の日付は元のコミットのまま、コミッターは今になる（`git rebase` と同じ）。署名は消える。
+Author and author date stay as in the original commit; the committer
+becomes now (as `git rebase`). Signatures are removed.

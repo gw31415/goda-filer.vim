@@ -1,3 +1,4 @@
 /goda-filer
 *.test
 doc/tags
+doc/tags-*

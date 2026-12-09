@@ -1,0 +1,117 @@
+# Documentation conventions of goda-filer
+
+For AI agents editing the documentation. The repository has three kinds of
+documents, with different readers. Keep each in its lane.
+
+| file | reader | language | content |
+|---|---|---|---|
+| `README.md` / `README.ja.md` | new users | English / Japanese | pitch, demo GIF, features, requirements, install, quick start, minimal config, pointer to `:help` |
+| `doc/goda-filer.txt` / `doc/goda-filer.jax` | users | English / Japanese | every publicly exposed spec, in Vim help syntax |
+| `docs/*.md` | AI agents | English only | design principles, rationale, internals, details the help leaves out |
+
+The Japanese versions are written first and checked by the author; the
+English ones are translations of them. When a public behavior changes,
+update both help files and, if it is mentioned, both READMEs. Plain names
+are English (`README.md`, `goda-filer.txt`); Japanese uses `.ja.md` and
+`.jax`.
+
+## Basis
+
+Structures were chosen from what popular repositories actually do
+(analysis on 2026-12-09, shallow clones), not from memory:
+
+- Main set (README and doc): stevearc/oil.nvim, nvim-telescope/telescope.nvim,
+  folke/lazy.nvim, echasnovski/mini.nvim (mini.files), junegunn/fzf.vim,
+  tpope/vim-fugitive, lambdalisue/vim-fern, nvim-tree/nvim-tree.lua,
+  stevearc/conform.nvim, Shougo/ddu.vim, vim-skk/skkeleton,
+  lambdalisue/vim-gin.
+- Japanese help (`.jax`): thinca/vim-quickrun, osyo-manga/vim-anzu,
+  vim-skk/eskk.vim, thinca/vim-ref, monaqa/dial.nvim, machakann/vim-sandwich,
+  machakann/vim-highlightedyank, machakann/vim-swap, osyo-manga/vim-over,
+  previm/previm, lambdalisue/vim-kensaku, delphinus/skkeleton_indicator.nvim,
+  vim-skk/skkeleton, vim-jp/vimdoc-ja.
+- Multi-language READMEs: monaqa/dial.nvim, previm/previm,
+  yuki-yano/zeno.zsh, yetone/avante.nvim, LazyVim/LazyVim, sharkdp/bat.
+- Official rules: `:help help-writing` and `:help help-translated` in
+  vim/vim and neovim/neovim `runtime/doc/helphelp.txt`.
+
+## README
+
+Observed: H1 plus a one-line tagline (12/12); demo GIF right after it,
+before install (8/12); Requirements (9/12); Installation with one or two
+managers (11/12; lazy.nvim in 5, vim-plug in 5, native packages in 4);
+Quick start with the smallest working config plus one keymap (6/12); a
+short config example plus a pointer to `:help` (full option dumps only in
+3/12 long READMEs); pointer to the help (10/12). Short READMEs that hand
+details to `:help` are 29–137 lines (skkeleton, lazy, gin, ddu, fugitive).
+
+Rules here:
+
+- Order: title and tagline, language switch line, GIF, Features (flat
+  bullets, one line each), Requirements, Installation (lazy.nvim and one
+  generic line for others), Quick start, Configuration (a few lines),
+  Documentation (`:help goda-filer`), License.
+- Language switch: the same reciprocal line at the top of both files,
+  `English | [日本語](README.ja.md)` / `[English](README.md) | 日本語`
+  (zeno.zsh, bat, avante style; current language unlinked).
+- Keep it under ~120 lines. Everything exhaustive goes to the help.
+
+## Help files (`doc/`)
+
+Official syntax (helphelp.txt):
+
+- Line 1: `*goda-filer.txt*<Tab>{short description}` (listed in
+  `local-additions`).
+- `*tag*` defines, `|tag|` links, `'option'` options, `` `cmd` `` code.
+- h1: a line of 78 `=`, then a heading line with right-aligned tags. h2:
+  the same with `-`. h3: UPPERCASE line. h4: a line ending in ` ~`.
+- Code blocks: ` >` (optionally `>vim`, `>lua`) at the end of the line
+  before, `<` in column 1 after; indent the block (Neovim requires it).
+- Last line, after a blank line: `vim:tw=78:ts=8:noet:ft=help:norl:`.
+- tw 78, Tabs with ts=8.
+
+Observed structure (hand-written Vim script / denops docs: fern, gin, ddu,
+skkeleton, fugitive; counts over all 12): CONTENTS (7) → INTRODUCTION (8)
+→ REQUIREMENTS (5) → USAGE (5) → INTERFACE umbrella (4) with
+COMMANDS (6), FUNCTIONS (10), KEY MAPPINGS (7), OPTIONS/VARIABLES (11),
+AUTOCMDS/EVENTS (7), HIGHLIGHTS (5) → optional EXAMPLES → FAQ (2) →
+COMPATIBILITY (ddu, skkeleton; dated breaking changes). Section tags
+`*{plugin}-{section}*` (11/12). Entry tags: `*goda_filer#fn()*` for Vim
+functions, `*goda_filer.fn()*` for Lua, `*g:goda_filer_x*` for variables,
+`*<Plug>(goda-filer-x)*` for maps, `*hl-GodaFilerX*` for highlights (oil,
+fern), bare `*GodaFilerRead*` for User autocmds (fern, gin). Entry layout:
+tag right-aligned on its own line, signature at column 1, description
+indented with a Tab (fugitive, fern, ddu, gin); options add `Default:`
+(ddu, fern, gin, mini). Author and License lines under the header (6/12).
+
+Sections used here, in order: CONTENTS, INTRODUCTION, REQUIREMENTS,
+INSTALL, USAGE (specs, editing and saving, undo, buffer names), INTERFACE
+(FUNCTIONS, KEY MAPPINGS, VARIABLES, AUTOCMDS, HIGHLIGHTS), then the
+built-in parts specific to this plugin (LANGUAGE SERVER, CONFIGURATION
+MODULE, LUA PLUGINS, BACKENDS, MOUNT), VIM, FAQ (EXAMPLES as needed),
+COMPATIBILITY. There are no commands, so no COMMANDS section (say so in
+INTERFACE).
+
+## Japanese help (`.jax`)
+
+- `doc/goda-filer.jax` beside `doc/goda-filer.txt` (14/14 repos; same
+  basename in 10/10 pairs). `:helptags` writes `tags-ja`; users pick it
+  with `'helplang'` or `:help goda-filer@ja`.
+- First line keeps the tag `*goda-filer.txt*` and translates the
+  description (12/14; vimdoc-ja does the same). The non-ASCII first line
+  makes Vim read the file as utf-8; no encoding line is needed.
+- Tags are never translated: the same English tag set in both files
+  (95–100% overlap in every pair). The official rule: "Do not translate
+  the tags".
+- Section headings stay English UPPERCASE (6/10 pairs) so both files line
+  up; the prose is Japanese.
+- Modeline identical to the English one (9/10 pairs).
+- `doc/tags` and `doc/tags-ja` are generated; `.gitignore` has `doc/tags`
+  (add `doc/tags-*`).
+
+## `docs/`
+
+English, for AI agents. Index in `docs/README.md`. Put here what the help
+does not need: why a design was chosen, rejected alternatives, internals,
+test notes, stale-claim warnings. Do not duplicate the help's reference;
+link to `:help` tags instead.

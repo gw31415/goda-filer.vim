@@ -1,88 +1,126 @@
-# マウントして OS のアプリで開く
+# mount: open entries in OS applications
 
-ローカルのパスの無い項目（rclone のリモート・アーカイブ・ssh・コミットのファイル）は、そのままでは OS のアプリで開けない（`gx` は `local_path` のあるものだけを開く）。
-`mount` のプラグインは spec をローカルのディレクトリにマウントして、そのパスを返す。コアの一部ではなく、使うかどうかは設定の `main.go` で選ぶ。
+For AI agents. An entry with no local path (an rclone remote, an archive,
+ssh, a file of a commit) cannot be opened by an OS application as is (`gx`
+opens only entries with `local_path`). The `mount` plugin mounts a spec on
+a local directory and returns the path. It is not part of the core; the
+configuration's `main.go` chooses whether to use it.
 
-どこを root にマウントするか、いつ外すかはプラグインが決めない。関数を呼ぶたびに、呼ぶ側（自分の設定）が決める。キーも割り当てない。
+Where to mount the root and when to unmount are never decided by the
+plugin: the caller (the user's config) says so on every call. No keys are
+mapped.
 
-## 入れ方
+## Setup
 
-設定の `main.go` で、`host.Main` の前に `mount.Run` を呼ぶ（同梱の `config/main.go` はそうしてある）。同じバイナリが、マウントのときはマウント役のプロセスになる。ゴミ箱を渡すと、マウントの中で消したものもファイラと同じゴミ箱へ行く。
+Call `mount.Run` before `host.Main` in `main.go` (the bundled
+`config/main.go` does). The same binary becomes the mount process when
+started for a mount. Pass the trashes, and deletes inside the mount go to
+the same trash as the filer's.
 
 ```go
 opts := godafiler.Options{ /* … */ }
-mount.Run(opts.Backends, opts.Trashes...) // マウント役として起動されたときは、ここで戻らない
+mount.Run(opts.Backends, opts.Trashes...) // started as the mount process: does not return
 host.Main(godafiler.Plugin(opts))
 ```
 
-マウントには rclone の VFS を使う。VFS と OS の間には自前の層を挟み、項目ごとの権限（読み取り専用）を出す。Linux は FUSE（`fusermount3` か `fusermount` と `/dev/fuse` が要る）、macOS は localhost の NFS サーバーを OS の NFS クライアントでマウントする（sudo も macFUSE も要らない）。
+Mounts use rclone's VFS, with a layer of our own between the VFS and the
+OS to expose per-entry permissions (read-only). Linux: FUSE (needs
+`fusermount3` or `fusermount` and `/dev/fuse`). macOS: a localhost NFS
+server mounted by the OS NFS client (no sudo, no macFUSE).
 
-## 関数
+## Functions
 
 ```lua
 local m = require('goda_filer.mount')
-m.open(target, { root = spec, keep = keep })        -- マウントして vim.ui.open で開く
-m.path(target, { root = spec, keep = keep }, function(path, err) end)  -- 開かずにパスだけ
-m.unmount(spec)                                      -- spec のマウントを外す
-m.unmount_all()                                      -- 全部のマウントを外す
-m.list()                                             -- {root, dir, pid, busy, last_used, holds} の一覧
+m.open(target, { root = spec, keep = keep })        -- mount, then vim.ui.open
+m.path(target, { root = spec, keep = keep }, function(path, err) end)  -- the path only
+m.unmount(spec)                                      -- unmount spec
+m.unmount_all()                                      -- unmount everything
+m.list()                                             -- {root, dir, pid, busy, last_used, holds}
 ```
 
-- `target`: `require('goda_filer').entry()` の項目か spec。`local_path` のある項目は、マウントせずにそのパス。
-- `root`（省けない）: マウントする spec。`target` そのものか、その上の spec（ファイラの root は `require('goda_filer').info().spec`）。ファイルを root にすると、そのファイルだけが見えるディレクトリになる（マウントの中で作ったファイルは見える。アプリが一時ファイルを作って置き換える保存のため）。
-- `keep`（省けない）: いつ外すか。
-  - `'nvim'`: この Neovim が終わったら外す。
-  - `'10m'`・`'30s'`・`'2h'`（数なら秒）: 使われなくなってその時間で外す。「使われている」は、マウントの中で読み書きしているファイルが開いているか、書いたものがまだ送られていないこと。stat や一覧は数えない。開いただけでまだ読んでいないファイルも数えない。
-    macOS（NFS）には開く・閉じるが無いので、最後にファイルを読み書きした時からその時間で外す。OS が読んだものを手元に持っているあいだはマウントまで読みに来ないので、開いたままのファイルがあっても外れることがある。
-  - `'unmount'`: `unmount()` まで外さない（Neovim を閉じても残る）。
+- `target`: an entry of `require('goda_filer').entry()` or a spec. An
+  entry with `local_path` is that path, with no mount.
+- `root` (required): the spec to mount: `target` itself or a spec above it
+  (the filer's root: `require('goda_filer').info().spec`). A file as root
+  becomes a directory showing only that file (files created inside the
+  mount are visible, for applications that save by writing a temporary
+  file and replacing).
+- `keep` (required): when to unmount.
+  - `'nvim'`: when this Neovim exits.
+  - `'10m'`, `'30s'`, `'2h'` (a number: seconds): after that long unused.
+    "Used" means a file inside is open for reading or writing, or written
+    data is not sent yet. stat and listing do not count; a file opened and
+    not read yet does not count.
+    macOS (NFS) has no open/close, so the time runs from the last read or
+    write. While the OS caches what it read it does not ask the mount, so
+    it may unmount with a file still open.
+  - `'unmount'`: until `unmount()` (survives Neovim).
 
-同じ root をもう一度マウントすると、同じマウントを使い、`keep` を足す。マウントは全部の `keep` が終わるまで残る（いちばん長いもの）。
+Mounting the same root again reuses the mount and adds the `keep`. A mount
+lasts until every `keep` ends (the longest wins).
 
-マウントは Neovim から切り離したプロセスで、`$TMPDIR/goda-filer-<uid>/mnt/` の下に root ごとのディレクトリを持つ（`goda-filer-<uid>` が自分のもので 0700 でなければマウントも一覧もしない）。外したらマウント先のディレクトリも消す（後からアプリが保存しても、ローカルのディレクトリに黙って書かれずにエラーになる）。前に落ちたプロセスが残したマウントは、次に同じ root をマウントするときに外す。
+A mount is a process detached from Neovim, with a directory per root under
+`$TMPDIR/goda-filer-<uid>/mnt/` (`goda-filer-<uid>` must be the user's own
+and 0700, else no mount or list). Unmounting removes the mount point (an
+application saving later gets an error instead of silently writing to a
+local directory). A mount left by a crashed process is unmounted when the
+same root is mounted next.
 
-## ファイラの決まりとの違い
+## Differences from the filer's rules
 
-マウントの中の編集も、ファイラで止まるものは止める。
+What the filer refuses is refused inside the mount too.
 
-| 何か | マウントでは |
+| what | in a mount |
 |---|---|
-| 書けないバックエンド（`Info.ReadOnly`。`gittree:`・`gitdiff:`・アーカイブ） | 読み取り専用でマウントする。書く・作る・消す・名前を変えるはその場でエラー |
-| ラベルのバックエンド（`Info.Labeled`。`gitstatus:`・`gitlog:`）と `backend.Editor` | ファイラは Editor の Check を通してしか保存しないので、読み取り専用でマウントする |
-| 書けないファイル（`Entry.ReadOnly`） | 権限 0444 で見せ、書き込みはその場でエラー（Linux は書き込みで開くところで、macOS は書くところで）。消す・名前を変えるは、親が書けるならファイラと同じくできる |
-| 書けないディレクトリ（`Entry.ReadOnly`） | 権限 0555 で見せ、中に作る・消す・名前を変える・外へ動かすはその場でエラー。中のファイルの書き換えはそのファイルが書けるかによる |
-| それでも保存できなかったもの | 状態のディレクトリの `failed` に書き、マウントの一覧に赤く出る |
-| 削除 | ファイラと同じゴミ箱へ（`mount.Run` に渡したもの）。引き受けるものが無ければ完全に削除 |
+| read-only backend (`Info.ReadOnly`: `gittree:`, `gitdiff:`, archives) | mounted read-only; write, create, delete, rename fail at once |
+| labeled backends (`Info.Labeled`: `gitstatus:`, `gitlog:`) and `backend.Editor` | the filer saves those only through the Editor's Check, so they are mounted read-only |
+| read-only file (`Entry.ReadOnly`) | shown with mode 0444; writing fails at once (Linux at open for writing, macOS at the write). Delete and rename work if the parent is writable, as in the filer |
+| read-only directory (`Entry.ReadOnly`) | shown with mode 0555; create, delete, rename, move out fail at once. Writing files inside depends on each file |
+| what still could not be saved | written to `failed` in the state directory; shown red in the mount list |
+| delete | to the same trash as the filer (given to `mount.Run`); none accepting: permanent |
 
-ファイラと違うところ:
+Unlike the filer:
 
-- 確認の窓は出ない（OS のアプリの操作なので）。
-- ファイラは既にあるファイルを上書きしないが、マウントでは上書きする（アプリの保存のため）。
+- No confirmation window (these are OS application operations).
+- The filer never overwrites an existing file; a mount does (for
+  applications saving).
 
-## マウントの一覧
+## The mount list
 
-`mount.ListOpener()` は、マウントの一覧（どの Neovim がマウントしたものも）をファイラのバッファとして開くバックエンド。`main.go` でドメインの名前を付けて足す（同梱の `config/main.go` は `mounts`）。
+`mount.ListOpener()` is a backend that opens the list of mounts (of every
+Neovim) as a filer buffer. Give it a domain in `main.go` (the bundled one
+uses `mounts`).
 
 ```go
 Backends: map[string]backend.Opener{
 	"local":  local.Opener(),
-	"mounts": mount.ListOpener(), // mounts: でマウントの一覧
+	"mounts": mount.ListOpener(), // mounts: lists the mounts
 },
 ```
 
-- 行の文字はマウントの root の spec。後ろにいつ外すか（`nvim <pid>`・`10m0s`・`unmount`）と、使われていれば `in use` が出る。
-- 行を開く（`<CR>`、`(goda-filer-open)`）と、マウントした元の spec を開く（マウント先のディレクトリではない）。
-- 行を消して `:w` すると、そのマウントを外す（開いているファイルがあっても）。確認の窓が出る。
-- 行を足す・書き換える・動かすことはできない（マウントは Lua の関数でする）。
-- 一覧はひとりでには読み直さない。`<Plug>(goda-filer-refresh)` か `:edit` で読み直す。
+- The line text is the mounted root's spec, followed by when it unmounts
+  (`nvim <pid>`, `10m0s`, `unmount`) and `in use` when used.
+- Opening a line (`<CR>`, `(goda-filer-open)`) opens the mounted spec (not
+  the mount point).
+- Delete a line and `:w`: that mount is unmounted (even with open files).
+  The confirmation window comes first.
+- Lines cannot be added, rewritten or moved (mounting is done with the Lua
+  functions).
+- The list is not re-read by itself: `<Plug>(goda-filer-refresh)` or
+  `:edit`.
 
-## イベント
+## Events
 
-- `User GodaFilerMount`（`data`: `{root, dir}`）: マウントを使えるようになったとき（使い回したときも）。
-- `User GodaFilerUnmount`（`data`: `{root}`）: この Neovim が使ったマウントが外れたとき（どのタイミングで外れたものでも）。
+- `User GodaFilerMount` (`data`: `{root, dir}`): a mount became usable
+  (also when reused).
+- `User GodaFilerUnmount` (`data`: `{root}`): a mount this Neovim used was
+  unmounted (however it happened).
 
-## 例
+## Example
 
-`gx` を、HTML は root ごと（相対パスの画像なども見えるように）、ほかは項目だけをマウントして開くものにする。Neovim と一緒に外す。
+`gx` that mounts the whole root for HTML (so relative images show) and the
+entry alone otherwise; unmount with Neovim.
 
 ```lua
 vim.keymap.set('n', 'gx', function()
@@ -92,3 +130,9 @@ vim.keymap.set('n', 'gx', function()
   require('goda_filer.mount').open(e, { root = root, keep = 'nvim' })
 end, { buffer = true })
 ```
+
+## Design notes
+
+A change to the core that breaks compatibility with the mount is rejected
+(author's rule). The mount reuses the backends, the trash and the
+read-only rules of the filer, so the same edit means the same thing in both.
