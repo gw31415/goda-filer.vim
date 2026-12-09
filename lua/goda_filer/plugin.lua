@@ -24,6 +24,8 @@
 -- What a plugin does for each buffer (maps, a preview) needs no
 -- capability: a FileType goda_filer autocmd or an ftplugin, with the
 -- public functions of require('goda_filer') (:help goda-filer-functions).
+local host = require('goda_filer.host')
+
 local M = {}
 
 local cache = { rtp = nil, list = {} }
@@ -31,21 +33,26 @@ local failed = {}
 
 -- The plugins, in order: {name, order, ...capabilities}.
 function M.list()
-  local rtp = vim.o.runtimepath
+  local rtp = host.o.runtimepath
   if cache.rtp == rtp then
     return cache.list
   end
   local list, seen = {}, {}
-  for _, file in ipairs(vim.api.nvim_get_runtime_file('lua/goda_filer/plugins/*.lua', true)) do
-    local name = vim.fn.fnamemodify(file, ':t:r')
+  for _, file in ipairs(host.get_runtime_file('lua/goda_filer/plugins/*.lua', true)) do
+    local name = host.fn.fnamemodify(file, ':t:r')
     if not seen[name] then
       seen[name] = true
       local ok, p = pcall(require, 'goda_filer.plugins.' .. name)
       if ok and type(p) == 'table' then
-        list[#list + 1] = vim.tbl_extend('force', p, { name = name, order = tonumber(p.order) or 0 })
+        local q = {}
+        for k, v in pairs(p) do
+          q[k] = v
+        end
+        q.name, q.order = name, tonumber(p.order) or 0
+        list[#list + 1] = q
       elseif not failed[name] then
         failed[name] = true
-        vim.notify('goda-filer: the plugin ' .. name .. ' did not load: ' .. tostring(p), vim.log.levels.WARN)
+        host.notify('goda-filer: the plugin ' .. name .. ' did not load: ' .. tostring(p), host.levels.WARN)
       end
     end
   end

@@ -11,31 +11,32 @@
 -- A mount is a process of its own, apart from Neovim, with a state
 -- directory in the temporary directory (one for each root). Its holds are
 -- files there: it unmounts itself when every hold is released.
-local uv = vim.uv
+local host = require('goda_filer.host')
+local util = require('goda_filer.util')
 
 local M = {}
 
 local function notify(msg, level)
-  vim.notify('goda-filer-mount: ' .. msg, level or vim.log.levels.INFO)
+  host.notify('goda-filer-mount: ' .. msg, level or host.levels.INFO)
 end
 
 -- The same as mount.Base() of the Go side (os.TempDir(): $TMPDIR, else
 -- /tmp). Not a directory that someone else made there (internal/userdir).
 local function base()
-  local tmp = vim.env.TMPDIR
+  local tmp = os.getenv('TMPDIR')
   if tmp == nil or tmp == '' then
     tmp = '/tmp'
   end
-  local dir = vim.fs.joinpath(tmp, 'goda-filer-' .. uv.getuid())
-  local st = uv.fs_lstat(dir)
-  if st and (st.type ~= 'directory' or st.uid ~= uv.getuid() or bit.band(st.mode, 63) ~= 0) then
+  local dir = util.joinpath(tmp, 'goda-filer-' .. host.getuid())
+  local st = host.fs_lstat(dir)
+  if st and (st.type ~= 'directory' or st.uid ~= host.getuid() or bit.band(st.mode, 63) ~= 0) then
     error(dir .. ' is not only yours (it must be yours, with mode 0700)', 0)
   end
-  return vim.fs.joinpath(dir, 'mnt')
+  return util.joinpath(dir, 'mnt')
 end
 
 local function state_of(root)
-  return vim.fs.joinpath(base(), vim.fn.sha256(root):sub(1, 16))
+  return util.joinpath(base(), host.fn.sha256(root):sub(1, 16))
 end
 
 local function read(p)
@@ -49,7 +50,7 @@ local function read(p)
 end
 
 local function exists(p)
-  return uv.fs_stat(p) ~= nil
+  return host.fs_stat(p) ~= nil
 end
 
 -- flock(2), through the FFI of LuaJIT (nil in a Neovim built without it).
@@ -67,9 +68,9 @@ local pid_of
 local function serving(state)
   if not has_ffi then
     local pid = pid_of(state)
-    return pid ~= nil and (uv.kill(pid, 0) == 0)
+    return pid ~= nil and (host.kill(pid, 0) == 0)
   end
-  local fd = uv.fs_open(vim.fs.joinpath(state, 'lock'), 'r', 0)
+  local fd = host.fs_open(util.joinpath(state, 'lock'), 'r', 0)
   if not fd then
     return false
   end
@@ -77,12 +78,12 @@ local function serving(state)
   if free then
     ffi.C.flock(fd, LOCK_UN)
   end
-  uv.fs_close(fd)
+  host.fs_close(fd)
   return not free
 end
 
 pid_of = function(state)
-  return tonumber(vim.trim(read(vim.fs.joinpath(state, 'pid')) or ''))
+  return tonumber(util.trim(read(util.joinpath(state, 'pid')) or ''))
 end
 
 -- The hold of keep: 'nvim' (until this Neovim ends), a time ('30s', '10m',
@@ -90,7 +91,7 @@ end
 -- long), or 'unmount' (until unmount()).
 local function hold_of(keep)
   if keep == 'nvim' then
-    return 'nvim-' .. vim.fn.getpid()
+    return 'nvim-' .. host.fn.getpid()
   elseif keep == 'unmount' then
     return 'unmount'
   elseif type(keep) == 'number' and keep > 0 and keep == math.floor(keep) then
@@ -102,7 +103,7 @@ local function hold_of(keep)
       return 'idle-' .. n * ({ s = 1, m = 60, h = 3600 })[unit]
     end
   end
-  error(("keep is 'nvim', a time ('10m', '30s', '2h', or seconds) or 'unmount', not %s"):format(vim.inspect(keep)), 0)
+  error(("keep is 'nvim', a time ('10m', '30s', '2h', or seconds) or 'unmount', not %s"):format(host.inspect(keep)), 0)
 end
 
 -- The keep of a hold, as list() gives it: {keep = 'nvim', pid},
@@ -135,10 +136,10 @@ local function relative(root, target)
     return ''
   end
   local last = root:sub(-1)
-  if (last == '/' or last == ':') and vim.startswith(target, root) then
+  if (last == '/' or last == ':') and util.startswith(target, root) then
     return target:sub(#root + 1)
   end
-  if vim.startswith(target, root .. '/') then
+  if util.startswith(target, root .. '/') then
     return target:sub(#root + 2)
   end
   return nil
@@ -146,24 +147,20 @@ end
 
 -- The mounts this Neovim used, state -> root: for GodaFilerUnmount.
 local known = {}
-local watcher
+local watching = false
 
 local function watch()
-  if watcher then
+  if watching then
     return
   end
-  watcher = uv.new_fs_event()
-  if not watcher then
-    return
-  end
-  watcher:start(base(), {}, vim.schedule_wrap(function()
+  watching = host.watch_dir(base(), function()
     for state, root in pairs(known) do
       if not exists(state) then
         known[state] = nil
-        vim.api.nvim_exec_autocmds('User', { pattern = 'GodaFilerUnmount', modeline = false, data = { root = root } })
+        host.exec_autocmds('User', { pattern = 'GodaFilerUnmount', modeline = false, data = { root = root } })
       end
     end
-  end))
+  end) or false
 end
 
 local function mounted(state, root)
@@ -171,22 +168,22 @@ local function mounted(state, root)
     known[state] = root
     watch()
   end
-  vim.api.nvim_exec_autocmds('User', {
+  host.exec_autocmds('User', {
     pattern = 'GodaFilerMount',
     modeline = false,
-    data = { root = root, dir = vim.fs.joinpath(state, 'm') },
+    data = { root = root, dir = util.joinpath(state, 'm') },
   })
 end
 
 -- touch makes p, or sets its time to now.
 local function touch(p)
-  local fd = uv.fs_open(p, 'a', 384) -- 0600
+  local fd = host.fs_open(p, 'a', 384) -- 0600
   if not fd then
     return false
   end
-  uv.fs_close(fd)
+  host.fs_close(fd)
   local now = os.time()
-  uv.fs_utime(p, now, now)
+  host.fs_utime(p, now, now)
   return true
 end
 
@@ -194,70 +191,53 @@ end
 local function start(state, root, hold, cb)
   if
     serving(state)
-    and exists(vim.fs.joinpath(state, 'ready'))
-    and not exists(vim.fs.joinpath(state, 'closing'))
-    and touch(vim.fs.joinpath(state, 'holds', hold))
+    and exists(util.joinpath(state, 'ready'))
+    and not exists(util.joinpath(state, 'closing'))
+    and touch(util.joinpath(state, 'holds', hold))
   then
     return cb(nil)
   end
-  local ok, bin = pcall(vim.fn['goda_filer#binary'])
-  if not ok or vim.fn.executable(bin) ~= 1 then
+  local ok, bin = pcall(host.fn['goda_filer#binary'])
+  if not ok or host.fn.executable(bin) ~= 1 then
     return cb('the binary of goda-filer is not built (call goda_filer#build())')
   end
-  local out, err = uv.new_pipe(), uv.new_pipe()
   local errs, done = {}, false
-  local handle
+  local proc
   local function finish(e)
     if done then
       return
     end
     done = true
-    out:read_stop()
-    err:read_stop()
-    out:close()
-    err:close()
-    if handle and not handle:is_closing() then
-      -- The mount lives on without Neovim.
-      handle:unref()
-    end
-    vim.schedule(function() cb(e) end)
+    proc.stop_reading()
+    -- The mount lives on without Neovim.
+    proc.unref()
+    host.schedule(function() cb(e) end)
   end
-  handle = uv.spawn(bin, {
-    args = { 'goda-filer-mount', state, root, hold },
-    stdio = { nil, out, err },
-    detached = true,
-  }, function(code)
-    handle:close()
+  local got = ''
+  proc = host.spawn_detached(bin, { 'goda-filer-mount', state, root, hold }, function(data)
+    got = got .. data
+    if got:find('ready\n', 1, true) then
+      finish(nil)
+    end
+  end, function(data)
+    table.insert(errs, data)
+  end, function(code)
     if not done then
-      local msg = vim.trim(table.concat(errs))
+      local msg = util.trim(table.concat(errs))
       finish(msg ~= '' and msg or ('the mount ended (%d)'):format(code))
     end
   end)
-  if not handle then
-    out:close()
-    err:close()
+  if not proc then
     return cb('cannot start ' .. bin)
   end
-  local got = ''
-  out:read_start(function(_, data)
-    if data then
-      got = got .. data
-      if got:find('ready\n', 1, true) then
-        finish(nil)
-      end
-    end
-  end)
-  err:read_start(function(_, data)
-    if data then
-      table.insert(errs, data)
-    end
-  end)
 end
 
 local function check(target, opts)
-  vim.validate('opts', opts, 'table')
+  if type(opts) ~= 'table' then
+    error('opts: expected table, got ' .. type(opts), 0)
+  end
   if type(target) == 'table' then
-    target = vim.deepcopy(target)
+    target = util.deepcopy(target)
   elseif type(target) ~= 'string' then
     error('target is an entry (require("goda_filer").entry()) or a spec', 0)
   end
@@ -314,11 +294,11 @@ function M.path(target, opts, cb)
       return cb(nil, err)
     end
     mounted(state, root)
-    local top = read(vim.fs.joinpath(state, 'top')) or ''
-    local p = vim.fs.joinpath(state, 'm')
+    local top = read(util.joinpath(state, 'top')) or ''
+    local p = util.joinpath(state, 'm')
     for _, part in ipairs({ top, rel }) do
       if part ~= '' then
-        p = vim.fs.joinpath(p, part)
+        p = util.joinpath(p, part)
       end
     end
     cb(p)
@@ -330,11 +310,11 @@ end
 function M.open(target, opts)
   M.path(target, opts, function(p, err)
     if not p then
-      return notify(tostring(err), vim.log.levels.ERROR)
+      return notify(tostring(err), host.levels.ERROR)
     end
-    local _, e = vim.ui.open(p)
+    local _, e = host.open_external(p)
     if e then
-      notify(e, vim.log.levels.ERROR)
+      notify(e, host.levels.ERROR)
     end
   end)
 end
@@ -346,14 +326,14 @@ end
 -- {keep = 'unmount'}).
 function M.list()
   local out = {}
-  for name, kind in vim.fs.dir(base()) do
-    local state = vim.fs.joinpath(base(), name)
+  for name, kind in host.dir(base()) do
+    local state = util.joinpath(base(), name)
     local pid = kind == 'directory' and pid_of(state)
-    if pid and serving(state) and exists(vim.fs.joinpath(state, 'ready')) then
-      local busy, last = (read(vim.fs.joinpath(state, 'status')) or ''):match('^busy (%d) (%d+)')
+    if pid and serving(state) and exists(util.joinpath(state, 'ready')) then
+      local busy, last = (read(util.joinpath(state, 'status')) or ''):match('^busy (%d) (%d+)')
       local holds = {}
       local names = {}
-      for h in vim.fs.dir(vim.fs.joinpath(state, 'holds')) do
+      for h in host.dir(util.joinpath(state, 'holds')) do
         table.insert(names, h)
       end
       table.sort(names)
@@ -361,8 +341,8 @@ function M.list()
         table.insert(holds, keep_of(h))
       end
       table.insert(out, {
-        root = vim.trim(read(vim.fs.joinpath(state, 'root')) or ''),
-        dir = vim.fs.joinpath(state, 'm'),
+        root = util.trim(read(util.joinpath(state, 'root')) or ''),
+        dir = util.joinpath(state, 'm'),
         pid = pid,
         busy = busy == '1',
         last_used = tonumber(last),
@@ -376,7 +356,7 @@ end
 local function stop(state)
   local pid = pid_of(state)
   if pid and serving(state) then
-    uv.kill(pid, 'sigterm')
+    host.kill(pid, 'sigterm')
   end
 end
 
@@ -387,19 +367,19 @@ function M.unmount(root)
   end
   local ok, r = pcall(resolve, root)
   if not ok then
-    return notify(tostring(r), vim.log.levels.ERROR)
+    return notify(tostring(r), host.levels.ERROR)
   end
   local sok, state = pcall(state_of, r)
   if not sok then
-    return notify(tostring(state), vim.log.levels.ERROR)
+    return notify(tostring(state), host.levels.ERROR)
   end
   stop(state)
 end
 
 -- unmount_all(): unmount every mount, of every Neovim, open files or not.
 function M.unmount_all()
-  for name in vim.fs.dir(base()) do
-    stop(vim.fs.joinpath(base(), name))
+  for name in host.dir(base()) do
+    stop(util.joinpath(base(), name))
   end
 end
 

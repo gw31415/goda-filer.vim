@@ -16,6 +16,8 @@
 --
 -- The icons, the trash and the Git status are not options but plugins
 -- (lua/goda_filer/plugin.lua, and the Go package plugins).
+local host = require('goda_filer.host')
+
 local M = {}
 
 local defaults = {
@@ -27,7 +29,7 @@ local defaults = {
 -- The value of the option name, as it was set: nil when it is not set and
 -- has no default.
 function M.raw(name)
-  local v = vim.g['goda_filer_' .. name]
+  local v = host.g['goda_filer_' .. name]
   if v == nil then
     return defaults[name]
   end

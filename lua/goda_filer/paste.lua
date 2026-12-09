@@ -14,6 +14,7 @@
 -- one as deep as an earlier line goes beside it, whatever the spaces and
 -- tabs.
 local view = require('goda_filer.view')
+local util = require('goda_filer.util')
 
 local M = {}
 
@@ -55,7 +56,7 @@ function M.inserted(old, new, hint)
 end
 
 local function blank(l)
-  return l == nil or vim.trim(l) == ''
+  return l == nil or util.trim(l) == ''
 end
 
 -- The lines new[s .. s+k-1], put into old at s, with the indent of where

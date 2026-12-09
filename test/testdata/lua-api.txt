@@ -1,0 +1,69 @@
+goda_filer module
+goda_filer._action_names field
+goda_filer._applied(id, res, err)
+goda_filer._both(name, ...)
+goda_filer._bufs field
+goda_filer._file_read(name, cmdarg)
+goda_filer._files field
+goda_filer._host_gone()
+goda_filer._indent(lnum)
+goda_filer._local_to_backend(ops)
+goda_filer._marks(updates)
+goda_filer._problems(buf)
+goda_filer._progress(id, done, total, op)
+goda_filer._quietly(f, ...)
+goda_filer._read(buf)
+goda_filer._rehost()
+goda_filer._rename_buffers(ops)
+goda_filer._rename_files(ops)
+goda_filer._restore()
+goda_filer._scheme field
+goda_filer._spec_of_name(name)
+goda_filer._states(buf)
+goda_filer._write(buf, name, l1, l2, append)
+goda_filer.cancel()
+goda_filer.config module
+goda_filer.config.get(name)
+goda_filer.config.raw(name)
+goda_filer.confirm module
+goda_filer.confirm.answer(yes)
+goda_filer.confirm.ask(plan, cb)
+goda_filer.confirm.report(res)
+goda_filer.entries(buf)
+goda_filer.entry(buf, lnum)
+goda_filer.history module
+goda_filer.history.rebuild(buf, change, holds)
+goda_filer.info(buf)
+goda_filer.label(buf, lnum)
+goda_filer.mount module
+goda_filer.mount.list()
+goda_filer.mount.open(target, opts)
+goda_filer.mount.path(target, opts, cb)
+goda_filer.mount.unmount(root)
+goda_filer.mount.unmount_all()
+goda_filer.open(spec, opts)
+goda_filer.open_file(spec, opts)
+goda_filer.paste module
+goda_filer.paste.inserted(old, new, hint)
+goda_filer.paste.reindent(old, new, s, k, cursor, isdir)
+goda_filer.plugin module
+goda_filer.plugin.list()
+goda_filer.plugin.with(cap)
+goda_filer.plugins.git module
+goda_filer.plugins.git.highlights field
+goda_filer.resolve(spec)
+goda_filer.run(name, buf)
+goda_filer.saving()
+goda_filer.set_label(buf, lnum, text)
+goda_filer.view module
+goda_filer.view.cursor_to_name(buf, name, meta)
+goda_filer.view.decorate(buf, st)
+goda_filer.view.decorate_later(buf, st)
+goda_filer.view.empty_text(hidden)
+goda_filer.view.highlights()
+goda_filer.view.parse(line)
+goda_filer.view.replace(buf, texts)
+goda_filer.view.reset(buf, texts)
+goda_filer.view.texts(lines, st)
+goda_filer.view.unrecorded(buf, f)
+goda_filer.view.window_options(win)

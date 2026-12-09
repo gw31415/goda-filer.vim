@@ -1,13 +1,13 @@
 -- The window that asks before a plan is applied, and the report of a plan
 -- that failed.
+local host = require('goda_filer.host')
+
 local M = {}
 
-local ns = vim.api.nvim_create_namespace('goda_filer_confirm')
+local ns = host.create_namespace('goda_filer_confirm')
 
 local function hl()
-  local set = function(name, link)
-    vim.api.nvim_set_hl(0, name, { default = true, link = link })
-  end
+  local set = host.hl_default_link
   set('GodaFilerOpCreate', 'DiagnosticOk')
   set('GodaFilerOpMove', 'DiagnosticWarn')
   set('GodaFilerOpCopy', 'DiagnosticInfo')
@@ -18,7 +18,7 @@ local function hl()
   set('GodaFilerOpNotRun', 'Comment')
 end
 hl()
-vim.api.nvim_create_autocmd('ColorScheme', { callback = hl })
+host.create_autocmd('ColorScheme', { callback = hl })
 
 local labels = {
   create = { 'Create', 'GodaFilerOpCreate' },
@@ -89,12 +89,12 @@ local function lines_of(ops, with_status)
   ops = in_order(ops)
   local width = 0
   for _, op in ipairs(ops) do
-    width = math.max(width, vim.fn.strdisplaywidth(label_of(op)[1]))
+    width = math.max(width, host.fn.strdisplaywidth(label_of(op)[1]))
   end
   local lines, marks = {}, {}
   for i, op in ipairs(ops) do
     local label = label_of(op)
-    local text = label[1] .. string.rep(' ', width - vim.fn.strdisplaywidth(label[1]) + 2) .. describe(op)
+    local text = label[1] .. string.rep(' ', width - host.fn.strdisplaywidth(label[1]) + 2) .. describe(op)
     local group = label[2]
     if with_status then
       if op.status == 'failed' then
@@ -120,7 +120,7 @@ local current
 -- The keys mapped to plug in buf, for the footer ("y", "n").
 local function keys_of(buf, plug)
   local out = {}
-  for _, m in ipairs(vim.api.nvim_buf_get_keymap(buf, 'n')) do
+  for _, m in ipairs(host.buf_get_keymap(buf, 'n')) do
     if m.rhs == plug then
       table.insert(out, m.lhs)
     end
@@ -129,33 +129,27 @@ local function keys_of(buf, plug)
 end
 
 local function float(title, lines, marks, footer)
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  local buf = host.create_buf(false, true)
+  host.buf_set_lines(buf, 0, -1, false, lines)
   for i, m in ipairs(marks) do
-    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = m[1], hl_group = m[2] })
+    host.buf_set_extmark(buf, ns, i - 1, 0, { end_col = m[1], hl_group = m[2] })
   end
-  vim.bo[buf].modifiable = false
-  vim.bo[buf].bufhidden = 'wipe'
+  host.bo[buf].modifiable = false
+  host.bo[buf].bufhidden = 'wipe'
   local width = #title + 4
   for _, l in ipairs(lines) do
-    width = math.max(width, vim.fn.strdisplaywidth(l) + 2)
+    width = math.max(width, host.fn.strdisplaywidth(l) + 2)
   end
-  width = math.min(width, vim.o.columns - 4)
-  local height = math.min(#lines, vim.o.lines - 6)
-  local win = vim.api.nvim_open_win(buf, true, {
-    relative = 'editor', width = width, height = height,
-    row = math.floor((vim.o.lines - height) / 2) - 1, col = math.floor((vim.o.columns - width) / 2),
-    -- 'winborder' when it is set; a title needs a border.
-    border = (vim.o.winborder or '') == '' and 'rounded' or nil, style = 'minimal',
-    title = ' ' .. title .. ' ', title_pos = 'center',
-  })
-  vim.wo[win].wrap = false
+  width = math.min(width, host.o.columns - 4)
+  local height = math.min(#lines, host.o.lines - 6)
+  local win = host.dialog(buf, title, width, height)
+  host.wo[win].wrap = false
   -- In the window, so that a FileType autocommand's setlocal is in it; the
   -- footer names the keys the ftplugin maps.
-  vim.bo[buf].filetype = 'goda_filer_confirm'
+  host.bo[buf].filetype = 'goda_filer_confirm'
   local foot = footer and footer(buf)
-  if (foot or '') ~= '' and vim.api.nvim_win_is_valid(win) then
-    vim.api.nvim_win_set_config(win, { footer = ' ' .. foot .. ' ', footer_pos = 'center' })
+  if (foot or '') ~= '' and host.win_is_valid(win) then
+    host.dialog_footer(win, foot)
   end
   return buf, win
 end
@@ -185,15 +179,15 @@ function M.ask(plan, cb)
     if current == finish then
       current = nil
     end
-    if vim.api.nvim_win_is_valid(win) then
-      vim.api.nvim_win_close(win, true)
+    if host.win_is_valid(win) then
+      host.win_close(win, true)
     end
     cb(yes)
   end
   current = finish
-  vim.api.nvim_create_autocmd('WinLeave', {
+  host.create_autocmd('WinLeave', {
     buffer = buf, once = true,
-    callback = function() vim.schedule(function() finish(false) end) end,
+    callback = function() host.schedule(function() finish(false) end) end,
   })
 end
 
@@ -210,8 +204,8 @@ function M.report(res)
   end)
   current = function()
     current = nil
-    if vim.api.nvim_win_is_valid(win) then
-      vim.api.nvim_win_close(win, true)
+    if host.win_is_valid(win) then
+      host.win_close(win, true)
     end
   end
 end

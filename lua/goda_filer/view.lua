@@ -4,15 +4,15 @@
 local M = {}
 
 local plugin = require('goda_filer.plugin')
+local host = require('goda_filer.host')
+local util = require('goda_filer.util')
 
-local ns = vim.api.nvim_create_namespace('goda_filer')
+local ns = host.create_namespace('goda_filer')
 
 -- The highlight groups of the core, and those that the plugins give
 -- (the capability highlights: name -> group to link to), as defaults.
 local function hl()
-  local set = function(name, link)
-    vim.api.nvim_set_hl(0, name, { default = true, link = link })
-  end
+  local set = host.hl_default_link
   set('GodaFilerDirectory', 'Directory')
   set('GodaFilerIcon', 'Special')
   set('GodaFilerDirIcon', 'Directory')
@@ -36,13 +36,13 @@ local hl_rtp
 -- Define the highlight groups once, again after :colorscheme or when a
 -- plugin came ('runtimepath').
 function M.highlights()
-  if hl_rtp ~= vim.o.runtimepath then
-    hl_rtp = vim.o.runtimepath
+  if hl_rtp ~= host.o.runtimepath then
+    hl_rtp = host.o.runtimepath
     hl()
   end
 end
-vim.api.nvim_create_autocmd('ColorScheme', {
-  group = vim.api.nvim_create_augroup('goda_filer_highlights', {}),
+host.create_autocmd('ColorScheme', {
+  group = host.create_augroup('goda_filer_highlights', {}),
   callback = function()
     hl_rtp = nil
     M.highlights()
@@ -84,7 +84,7 @@ local function icon(plugins, e)
     if not ok then
       if not failed[p.name] then
         failed[p.name] = true
-        vim.notify('goda-filer: the icon of the plugin ' .. p.name .. ' failed: ' .. tostring(text), vim.log.levels.WARN)
+        host.notify('goda-filer: the icon of the plugin ' .. p.name .. ' failed: ' .. tostring(text), host.levels.WARN)
       end
     elseif type(text) == 'string' and text ~= '' then
       return text, type(group) == 'string' and group or 'GodaFilerIcon'
@@ -108,36 +108,36 @@ end
 -- icon, a text before the line's (prefix) and after it, and colours parts
 -- of the line (spans, as read).
 function M.decorate(buf, st)
-  if not vim.api.nvim_buf_is_valid(buf) then
+  if not host.buf_is_valid(buf) then
     return
   end
   M.highlights()
-  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  host.buf_clear_namespace(buf, ns, 0, -1)
   local icons = plugin.with('icon')
   local labeled = st.root and st.root.labeled
-  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local lines = host.buf_get_lines(buf, 0, -1, false)
   -- The root read empty, and nothing typed: say so on its one line.
   if #lines == 1 and lines[1] == '' and st.base and #st.base.lines == 0 then
-    pcall(vim.api.nvim_buf_set_extmark, buf, ns, 0, 0, {
+    pcall(host.buf_set_extmark, buf, ns, 0, 0, {
       virt_text = { { M.empty_text(st.root and st.root.hidden_count), 'GodaFilerEmpty' } },
       virt_text_pos = 'eol',
     })
   end
   for i, line in ipairs(lines) do
-    if vim.trim(line) ~= '' then
+    if util.trim(line) ~= '' then
       local p = M.parse(line)
       -- The ID, hidden here too (not only by syntax/goda_filer.vim): with
       -- no syntax (:syntax off, a syntax file that could not be read, a
       -- FileType that never came) it would show.
       if p.id then
         local from = #line:match('^[ \t]*')
-        pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, from, { end_col = p.col, conceal = '' })
+        pcall(host.buf_set_extmark, buf, ns, i - 1, from, { end_col = p.col, conceal = '' })
       end
       local meta = p.id and st.meta[p.id]
       local dir = p.dir or (meta and (meta.type == 'dir' or meta.linkdir))
       local next = lines[i + 1]
       -- Open: lines under it, or open and read empty (st.base.empty).
-      local open = dir and (next and vim.trim(next) ~= '' and M.parse(next).indent > p.indent
+      local open = dir and (next and util.trim(next) ~= '' and M.parse(next).indent > p.indent
         or p.id and st.base and st.base.empty and st.base.empty[p.id])
       local name = labeled and meta and meta.name or p.name
       local ic, ichl = icon(icons, {
@@ -168,7 +168,7 @@ function M.decorate(buf, st)
         table.insert(before, { meta.mark.prefix, (meta.mark.prefix_group or '') ~= '' and meta.mark.prefix_group or 'Comment' })
       end
       if #before > 0 then
-        pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, {
+        pcall(host.buf_set_extmark, buf, ns, i - 1, p.col, {
           virt_text = before,
           virt_text_pos = 'inline',
           priority = 100,
@@ -192,13 +192,13 @@ function M.decorate(buf, st)
         group = 'GodaFilerExecutable'
       end
       if group then
-        pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col, {
+        pcall(host.buf_set_extmark, buf, ns, i - 1, p.col, {
           end_col = #line, hl_group = group, priority = 90,
         })
       elseif meta and meta.mark and meta.mark.spans then
         -- Parts of the text the mark colours (as read).
         for _, s in ipairs(meta.mark.spans) do
-          pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, p.col + s.col, {
+          pcall(host.buf_set_extmark, buf, ns, i - 1, p.col + s.col, {
             end_col = math.min(p.col + s['end'], #line), hl_group = s.group, priority = 90,
           })
         end
@@ -210,7 +210,7 @@ function M.decorate(buf, st)
         table.insert(eol, { (#eol > 0 and ' ' or '') .. '→ ' .. meta.target, 'GodaFilerLinkTarget' })
       end
       if #eol > 0 then
-        pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, 0, {
+        pcall(host.buf_set_extmark, buf, ns, i - 1, 0, {
           virt_text = eol, virt_text_pos = 'eol', priority = 80,
         })
       end
@@ -218,7 +218,7 @@ function M.decorate(buf, st)
       -- being typed in it, even blank, is one): a line that says so.
       if p.id and st.base and st.base.empty and st.base.empty[p.id]
           and not (next and M.parse(next).indent > p.indent) then
-        pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, 0, {
+        pcall(host.buf_set_extmark, buf, ns, i - 1, 0, {
           virt_lines = { { { string.rep(' ', p.indent + 2) .. M.empty_text(meta and meta.hidden), 'GodaFilerEmpty' } } },
         })
       end
@@ -242,7 +242,7 @@ function M.decorate_later(buf, st)
     return
   end
   pending[buf] = true
-  vim.schedule(function()
+  host.schedule(function()
     pending[buf] = nil
     M.decorate(buf, st)
   end)
@@ -262,7 +262,7 @@ end
 -- common start and end (so that marks and the cursor stay where they are).
 -- Returns false when nothing changed.
 function M.replace(buf, texts)
-  local old = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local old = host.buf_get_lines(buf, 0, -1, false)
   local a = 0
   while a < #old and a < #texts and old[a + 1] == texts[a + 1] do
     a = a + 1
@@ -274,7 +274,7 @@ function M.replace(buf, texts)
   while b < #old - a and b < #texts - a and old[#old - b] == texts[#texts - b] do
     b = b + 1
   end
-  vim.api.nvim_buf_set_lines(buf, a, #old - b, false, vim.list_slice(texts, a + 1, #texts - b))
+  host.buf_set_lines(buf, a, #old - b, false, util.list_slice(texts, a + 1, #texts - b))
   return true
 end
 
@@ -282,13 +282,13 @@ end
 -- cannot leave a change out and keep the history: a change with
 -- 'undolevels' -1 drops it.
 function M.unrecorded(buf, f)
-  local modifiable = vim.bo[buf].modifiable
-  local ul = vim.bo[buf].undolevels
-  vim.bo[buf].modifiable = true
-  vim.bo[buf].undolevels = -1
+  local modifiable = host.bo[buf].modifiable
+  local ul = host.bo[buf].undolevels
+  host.bo[buf].modifiable = true
+  host.bo[buf].undolevels = -1
   f()
-  vim.bo[buf].undolevels = ul
-  vim.bo[buf].modifiable = modifiable
+  host.bo[buf].undolevels = ul
+  host.bo[buf].modifiable = modifiable
 end
 
 -- Set the lines of buf to texts read from the disk, and drop its undo
@@ -297,10 +297,10 @@ function M.reset(buf, texts)
   M.unrecorded(buf, function()
     if not M.replace(buf, texts) then
       -- No change: one that changes nothing, to drop the history.
-      vim.api.nvim_buf_set_lines(buf, 0, 1, false, vim.api.nvim_buf_get_lines(buf, 0, 1, false))
+      host.buf_set_lines(buf, 0, 1, false, host.buf_get_lines(buf, 0, 1, false))
     end
   end)
-  vim.bo[buf].modified = false
+  host.bo[buf].modified = false
 end
 
 -- The IDs ("/12 ") are hidden by conceal (syntax and extmarks), set as
@@ -309,20 +309,20 @@ end
 -- (ftplugin/goda_filer). Folds are off: the directories open and close
 -- as lines (zo, zc), and a fold of 'foldmethod' would hide them.
 function M.window_options(win)
-  vim.wo[win][0].conceallevel = 2
-  vim.wo[win][0].concealcursor = 'nvic'
-  vim.wo[win][0].foldenable = false
+  host.wo[win][0].conceallevel = 2
+  host.wo[win][0].concealcursor = 'nvic'
+  host.wo[win][0].foldenable = false
 end
 
 -- meta (st.meta, optional) gives the names of the lines whose text is a
 -- label.
 function M.cursor_to_name(buf, name, meta)
-  for i, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+  for i, line in ipairs(host.buf_get_lines(buf, 0, -1, false)) do
     local p = M.parse(line)
     local m = meta and p.id and meta[p.id]
     if (m and m.depth == 0 and m.name or p.name) == name then
-      for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-        vim.api.nvim_win_set_cursor(win, { i, 0 })
+      for _, win in ipairs(host.fn.win_findbuf(buf)) do
+        host.win_set_cursor(win, { i, 0 })
       end
       return
     end
