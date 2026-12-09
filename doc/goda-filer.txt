@@ -21,6 +21,7 @@ CONTENTS						*goda-filer-contents*
   Configuration module .................... |goda-filer-config|
   Lua plugins ............................. |goda-filer-plugins|
   Mount ................................... |goda-filer-mount|
+  Vim ..................................... |goda-filer-vim|
 
 ==============================================================================
 INTRODUCTION					*goda-filer-introduction*
@@ -36,7 +37,8 @@ remote of rclone (Google Drive, S3, SFTP, ...), and the backends of your own
 (|goda-filer-config|). One save may span backends: a line cut from a local
 directory and put in a remote one moves the file there.
 
-It needs Neovim 0.11 or later, Go 1.26 or later, and goda.vim
+It needs Neovim 0.11 or later, or Vim 9.1.0071 or later with |+lua|
+(|goda-filer-vim|), Go 1.26 or later, and goda.vim
 (https://github.com/Shougo/goda.vim), which builds and runs the Go side.
 It runs on Linux and macOS; Windows is not tested.
 
@@ -693,4 +695,32 @@ For example, |gx| that mounts the entry when it has no local path: >lua
 	  end
 	end, { buffer = true })
 <
+==============================================================================
+VIM						*goda-filer-vim*
+
+In Vim (9.1.0071 or later, with |+lua|; tested with LuaJIT) the Lua side
+reaches the editor through the adapter lua/goda_filer/host/vim.lua, which
+does what the API of Neovim does with what Vim has. 'encoding' must be
+"utf-8". What differs from Neovim:
+
+- No language client: the problems of a filer buffer are shown after their
+  lines, as with |g:goda_filer_lsp| false, with no completion and no hover.
+- The hidden IDs are hidden by the syntax only: with 'syntax' off they
+  show.
+- |ZZ| in a filer buffer saves, and the window stays.
+- The window that asks before a save is a |popup|: its keys are the maps of
+  its buffer (|ftplugin| goda_filer_confirm).
+- A global variable holds a |Funcref| only under a name with a capital
+  (|E704|): set g:Goda_filer_bufname or g:Goda_filer_confirm in place of
+  |g:goda_filer_bufname| and |g:goda_filer_confirm|, or set those from Lua:
+  require('goda_filer.host').g.goda_filer_bufname = function(t) ... end.
+- The data of the User events (|goda-filer-events|) reaches only the
+  callbacks added with require('goda_filer.host').create_autocmd().
+- The Lua examples of this help use the API of Neovim. In Vim,
+  require('goda_filer.host') has those functions under the same names
+  without "nvim_" (buf_get_name, create_autocmd, win_call, ...), and
+  vim.bo, vim.g and the rest as bo, g, ...
+- The configuration (|goda-filer-config|) is looked for in ~/.vim/goda-filer
+  in place of stdpath("config").
+
  vim:tw=78:ts=8:noet:ft=help:norl:

@@ -3,9 +3,9 @@ if exists('g:loaded_goda_filer')
   finish
 endif
 let g:loaded_goda_filer = 1
-if !has('nvim-0.11')
+if !has('nvim-0.11') && !(!has('nvim') && has('patch-9.1.0071') && has('lua'))
   echohl WarningMsg
-  echomsg 'goda-filer.vim: Neovim 0.11 or later is needed'
+  echomsg 'goda-filer.vim: Neovim 0.11 or later, or Vim 9.1.0071 or later with +lua, is needed'
   echohl None
   finish
 endif
@@ -15,24 +15,37 @@ endif
 " goda-filer://{spec}, from a map of your own:
 "   nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 
+" The calls of the Lua side (in Vim, made by
+" autoload/goda_filer/internal/host.vim).
+let s:read = "require('goda_filer')._read(_A)"
+let s:file_read = "require('goda_filer')._file_read(_A[1], _A[2])"
+let s:write_buf = "require('goda_filer')._write(_A[1], _A[2], 1, _A[3])"
+let s:write = "require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4])"
+let s:write_append = "require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4], true)"
+let s:restore = "require('goda_filer')._restore()"
+if !has('nvim')
+  call goda_filer#internal#host#for_vim(s:, ['read', 'file_read', 'write_buf', 'write', 'write_append', 'restore'])
+endif
+
 " The buffers named goda-filer://{spec}: the filer reads them (a directory
 " or a file of a backend with no local path), when :edit opens one and
 " when a session restores them (only then is lua/goda_filer loaded);
 " :read reads such a file, and :write, :saveas and :write >> write one.
+
 augroup goda_filer
   autocmd!
   autocmd BufReadCmd goda-filer://* ++nested
-        \ call luaeval("require('goda_filer')._read(_A)", str2nr(expand('<abuf>')))
+        \ call luaeval(s:read, str2nr(expand('<abuf>')))
   autocmd FileReadCmd goda-filer://* ++nested
-        \ call luaeval("require('goda_filer')._file_read(_A[1], _A[2])", [expand('<amatch>'), v:cmdarg])
+        \ call luaeval(s:file_read, [expand('<amatch>'), v:cmdarg])
   autocmd BufWriteCmd goda-filer://* ++nested
-        \ call luaeval("require('goda_filer')._write(_A[1], _A[2], 1, _A[3])",
+        \ call luaeval(s:write_buf,
         \ [str2nr(expand('<abuf>')), expand('<amatch>'), line('$')])
   autocmd FileWriteCmd goda-filer://* ++nested
-        \ call luaeval("require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4])",
+        \ call luaeval(s:write,
         \ [str2nr(expand('<abuf>')), expand('<amatch>'), line("'["), line("']")])
   autocmd FileAppendCmd goda-filer://* ++nested
-        \ call luaeval("require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4], true)",
+        \ call luaeval(s:write_append,
         \ [str2nr(expand('<abuf>')), expand('<amatch>'), line("'["), line("']")])
   " The name a buffer had before a :file or :saveas of this command, to
   " give it back when :saveas is refused (E13): cleared once the command
@@ -40,7 +53,7 @@ augroup goda_filer
   autocmd BufFilePre * call s:renamed(str2nr(expand('<abuf>')))
   autocmd SessionLoadPost * ++nested
         \ if !empty(filter(getwininfo(), {_, w -> bufname(w.bufnr) =~# '^goda-filer://'}))
-        \ | call luaeval("require('goda_filer')._restore()") | endif
+        \ | call luaeval(s:restore) | endif
 augroup END
 
 function s:renamed(buf) abort

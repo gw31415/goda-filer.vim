@@ -4,6 +4,13 @@
 let s:version = 6
 let s:goda = v:null
 let s:root = expand('<sfile>:p:h:h:h:h')
+" The calls of the Lua side (in Vim, made by host.vim).
+let s:marks = "require('goda_filer')._marks(_A)"
+let s:applied = "require('goda_filer')._applied(_A[1], _A[2], _A[3])"
+let s:progress = "require('goda_filer')._progress(_A[1], _A[2], _A[3], _A[4])"
+if !has('nvim')
+  call goda_filer#internal#host#for_vim(s:, ['marks', 'applied', 'progress'])
+endif
 
 function! s:goda() abort
   if s:goda is v:null
@@ -15,7 +22,7 @@ function! s:goda() abort
     " The configuration of the user when there is one, else that of this
     " plugin (local files and the rclone backends it imports).
     if !has_key(g:, 'goda_filer#config_dir')
-          \ && !isdirectory(stdpath('config') . '/goda-filer')
+          \ && !isdirectory((has('nvim') ? stdpath('config') : expand('~/.vim')) . '/goda-filer')
       let opts.dir = s:root . '/config'
     endif
     if !exists('*goda#configured#new')
@@ -49,16 +56,16 @@ endfunction
 
 " How far the plan being applied is (filer.Options.Progress).
 function! goda_filer#internal#goda#progress(plan, done, total, op) abort
-  call luaeval("require('goda_filer')._progress(_A[1], _A[2], _A[3], _A[4])", [a:plan, a:done, a:total, a:op])
+  call luaeval(s:progress, [a:plan, a:done, a:total, a:op])
 endfunction
 
 " The plan is applied: what it did, or an error.
 function! goda_filer#internal#goda#applied(plan, result, error) abort
-  call luaeval("require('goda_filer')._applied(_A[1], _A[2], _A[3])", [a:plan, a:result, a:error])
+  call luaeval(s:applied, [a:plan, a:result, a:error])
 endfunction
 
 " The marks that a late marker of the Go side gave after the listing
 " (filer.MarkUpdate: [{id, mark}]), sent with Host.Notify.
 function! goda_filer#internal#goda#marks(updates) abort
-  call luaeval("require('goda_filer')._marks(_A)", a:updates)
+  call luaeval(s:marks, a:updates)
 endfunction

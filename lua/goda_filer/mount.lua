@@ -29,7 +29,7 @@ local function base()
   end
   local dir = util.joinpath(tmp, 'goda-filer-' .. host.getuid())
   local st = host.fs_lstat(dir)
-  if st and (st.type ~= 'directory' or st.uid ~= host.getuid() or bit.band(st.mode, 63) ~= 0) then
+  if st and (st.type ~= 'directory' or st.uid ~= host.getuid() or st.mode % 64 ~= 0) then
     error(dir .. ' is not only yours (it must be yours, with mode 0700)', 0)
   end
   return util.joinpath(dir, 'mnt')

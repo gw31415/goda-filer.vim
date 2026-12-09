@@ -7,13 +7,20 @@ package test
 //   - TestLuaAPI: the modules of lua/goda_filer and their functions (names,
 //     parameters) are those of testdata/lua-api.txt. GODA_FILER_UPDATE=1
 //     writes it again.
-//   - TestLuaEditorBoundary: only the adapter of the editor
-//     (lua/goda_filer/host/nvim.lua) names the global vim: the rest of the
-//     Lua side reaches the editor through require('goda_filer.host'), with
-//     the fields goda_filer.Host has and the arguments they take.
+//   - TestLuaEditorBoundary: only the adapters of the editors
+//     (lua/goda_filer/host/nvim.lua, host/vim.lua) and host/init.lua, which
+//     picks one, name the global vim: the rest of the Lua side reaches the
+//     editor through require('goda_filer.host'), with the fields
+//     goda_filer.Host has and the arguments they take.
 //   - TestLuaNvimAdapter: the adapter of Neovim has every field of the
 //     interface goda_filer.Host (lua/goda_filer/host/meta.lua) with its type,
 //     checked against the Lua API of the Neovim found on $PATH.
+//   - TestLuaVimAdapter: so has the adapter of Vim, checked against the Lua
+//     interface of Vim (test/emmyrc/vim/vim.lua).
+//   - TestLuaHostPure: the functions of lua/goda_filer/host/lua.lua (the
+//     adapter of Vim has them) give what those of Neovim give.
+//   - TestLuaVimDiff: diff_indices of the adapter of Vim (diff() of Vim)
+//     gives the hunks that of Neovim gives.
 //   - TestLuaNvimAPI: every field of goda_filer.host.Api is, in the adapter
 //     of Neovim, the API function nvim_{field} itself, whose parameters and
 //     result (api_info()) are those the field declares. (EmmyLua does not
@@ -255,11 +262,11 @@ func TestLuaEditorBoundary(t *testing.T) {
 	member := func(before string) bool {
 		return strings.HasSuffix(before, "host.") || strings.HasSuffix(before, "util.")
 	}
-	found := emmyCheckIf(t, config, []string{"**/host/nvim.lua"},
+	found := emmyCheckIf(t, config, []string{"**/host/nvim.lua", "**/host/vim.lua", "**/host/init.lua"},
 		map[string]func(string) bool{"undefined-field": member},
 		"undefined-global", "undefined-field", "missing-parameter", "redundant-parameter")
 	if len(found) > 0 {
-		t.Fatalf("outside lua/goda_filer/host/nvim.lua, the Lua side names a global it does not define (the editor is require('goda_filer.host')), or calls the adapter with what it does not take:\n%s",
+		t.Fatalf("outside the adapters (lua/goda_filer/host/nvim.lua, vim.lua, init.lua), the Lua side names a global it does not define (the editor is require('goda_filer.host')), or calls the adapter with what it does not take:\n%s",
 			strings.Join(found, "\n"))
 	}
 }
@@ -284,7 +291,7 @@ func TestLuaNvimAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Only the adapter: the rest of the Lua side is checked without Neovim.
-	found := emmyCheck(t, config, []string{"goda_filer/*.lua", "goda_filer/plugins/**"})
+	found := emmyCheck(t, config, []string{"goda_filer/*.lua", "goda_filer/plugins/**", "**/host/vim.lua"})
 	var mine []string
 	for _, f := range found {
 		if strings.HasPrefix(f, filepath.Join("lua", "goda_filer", "host")) {
@@ -293,6 +300,29 @@ func TestLuaNvimAdapter(t *testing.T) {
 	}
 	if len(mine) > 0 {
 		t.Fatalf("the adapter of Neovim is not goda_filer.Host:\n%s", strings.Join(mine, "\n"))
+	}
+}
+
+func TestLuaVimAdapter(t *testing.T) {
+	tmpl, err := os.ReadFile(filepath.Join(root(t), "test", "emmyrc", "vim.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "emmyrc.json")
+	data := strings.ReplaceAll(string(tmpl), "$ROOT", filepath.ToSlash(root(t)))
+	if err := os.WriteFile(config, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The adapter of Vim and what it is made of.
+	found := emmyCheck(t, config, []string{"goda_filer/*.lua", "goda_filer/plugins/**", "**/host/nvim.lua"})
+	var mine []string
+	for _, f := range found {
+		if strings.HasPrefix(f, filepath.Join("lua", "goda_filer", "host")) {
+			mine = append(mine, f)
+		}
+	}
+	if len(mine) > 0 {
+		t.Fatalf("the adapter of Vim is not goda_filer.Host:\n%s", strings.Join(mine, "\n"))
 	}
 }
 
@@ -576,5 +606,143 @@ io.stdout:write(#bad == 0 and 'OK' or table.concat(bad, '\n', 1, math.min(#bad, 
 	b, err := cmd.CombinedOutput()
 	if err != nil || string(b) != "OK" {
 		t.Fatalf("goda_filer.util is not the Neovim functions: %v\n%s", err, b)
+	}
+}
+
+func TestLuaHostPure(t *testing.T) {
+	nvim, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("nvim is not installed")
+	}
+	readLua(t)
+	script := filepath.Join(t.TempDir(), "pure.lua")
+	err = os.WriteFile(script, []byte(`
+vim.opt.rtp:prepend(assert(os.getenv('GODA_FILER_ROOT')))
+local L = require('goda_filer.host.lua')
+math.randomseed(1)
+local parts = { '', '.', '..', '~', '$HOME', '$GODA_NONE', 'a', 'b.c', ' ', 'é', '/', '//' }
+local bad = {}
+local function same(name, x, a, b)
+  if a ~= b then
+    bad[#bad + 1] = name .. ' ' .. vim.inspect(x) .. ': ' .. vim.inspect(a) .. ' ~= ' .. vim.inspect(b)
+  end
+end
+local home = assert(vim.uv.os_homedir())
+for _ = 1, 3000 do
+  local p = {}
+  for i = 1, math.random(0, 6) do
+    p[i] = parts[math.random(#parts)]
+  end
+  local path = (math.random() < 0.5 and '/' or '') .. table.concat(p, math.random() < 0.8 and '/' or '//')
+  if path ~= '' then
+    same('normalize', path, L.normalize(path, home), vim.fs.normalize(path))
+  end
+  local bytes = {}
+  for i = 1, math.random(0, 12) do
+    bytes[i] = string.char(math.random(0, 255))
+  end
+  local s = table.concat(bytes)
+  local enc = vim.base64.encode(s)
+  same('base64_encode', s, L.base64_encode(s), enc)
+  same('base64_decode', enc, L.base64_decode(enc), s)
+end
+for _, s in ipairs({ 'not base64!', 'abc', '====' }) do
+  local ok1 = pcall(L.base64_decode, s)
+  local ok2 = pcall(vim.base64.decode, s)
+  same('base64_decode error', s, ok1, ok2)
+end
+io.stdout:write(#bad == 0 and 'OK' or table.concat(bad, '\n', 1, math.min(#bad, 20)))
+`), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(nvim, "--clean", "--headless", "-l", script)
+	cmd.Env = append(os.Environ(), "GODA_FILER_ROOT="+root(t))
+	b, err := cmd.CombinedOutput()
+	if err != nil || string(b) != "OK" {
+		t.Fatalf("goda_filer.host.lua is not the Neovim functions: %v\n%s", err, b)
+	}
+}
+
+// A Vim with +lua: $GODA_FILER_VIM, else vim on $PATH; "" when there is none.
+func luaVim() string {
+	vim := os.Getenv("GODA_FILER_VIM")
+	if vim == "" {
+		vim, _ = exec.LookPath("vim")
+	}
+	if vim == "" {
+		return ""
+	}
+	if out, err := exec.Command(vim, "--version").Output(); err != nil || !strings.Contains(string(out), "+lua") {
+		return ""
+	}
+	return vim
+}
+
+func TestLuaVimDiff(t *testing.T) {
+	nvim, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("nvim is not installed")
+	}
+	vim := luaVim()
+	if vim == "" {
+		t.Skip("no vim with +lua")
+	}
+	readLua(t)
+	dir := t.TempDir()
+	// The same pairs of texts in both editors: the hunks, one line each.
+	script := filepath.Join(dir, "diff.lua")
+	out := filepath.Join(dir, "out")
+	err = os.WriteFile(script, []byte(`
+local root, out = os.getenv('GODA_FILER_ROOT'), os.getenv('GODA_FILER_OUT')
+package.path = root .. '/lua/?.lua;' .. root .. '/lua/?/init.lua;' .. package.path
+local host = require('goda_filer.host')
+math.randomseed(1)
+local words = { 'a', 'b', 'c', 'd', '' }
+local function text()
+  local l = {}
+  for i = 1, math.random(0, 8) do
+    l[i] = words[math.random(#words)]
+  end
+  return #l == 0 and '' or table.concat(l, '\n') .. '\n'
+end
+local f = assert(io.open(out, 'w'))
+for _ = 1, 500 do
+  local a, b = text(), text()
+  local hunks = {}
+  for _, h in ipairs(host.diff_indices(a, b)) do
+    hunks[#hunks + 1] = table.concat(h, ',')
+  end
+  f:write(table.concat(hunks, ' '), '\n')
+end
+f:close()
+`), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(name string, cmd *exec.Cmd) string {
+		cmd.Env = append(os.Environ(), "GODA_FILER_ROOT="+root(t), "GODA_FILER_OUT="+out+"."+name)
+		cmd.Dir = dir
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, b)
+		}
+		b, err := os.ReadFile(out + "." + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	want := run("nvim", exec.Command(nvim, "--clean", "--headless", "-l", script))
+	t.Logf("pairs: %d, with a change: %d", strings.Count(want, "\n"), strings.Count(want, ",")/4)
+	got := run("vim", exec.Command(vim, "-N", "-u", "NONE", "-i", "NONE", "-n", "-es",
+		"-c", "set encoding=utf-8 rtp^="+root(t), "-c", "luafile "+script, "-c", "qa!"))
+	if got != want {
+		g, w := strings.Split(got, "\n"), strings.Split(want, "\n")
+		for i := range min(len(g), len(w)) {
+			if g[i] != w[i] {
+				t.Fatalf("pair %d: Vim %q, Neovim %q", i+1, g[i], w[i])
+			}
+		}
+		t.Fatalf("Vim gave %d pairs, Neovim %d", len(g), len(w))
 	}
 }

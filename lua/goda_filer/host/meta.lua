@@ -86,6 +86,9 @@
 
 ---@class goda_filer.host.Features
 --- What the plugin does with a feature of the editor.
+---@field has_lsp boolean # the editor has a client of language servers (lsp_attach and the rest do something)
+---@field from_vim fun(v: any): any # a value of Vim script (an argument of luaeval()) as a Lua value
+---@field to_vim fun(v: any): any # a Lua value as Vim script takes it (a result of luaeval())
 ---@field hl_default_link fun(name: string, link: string) # :highlight default link
 ---@field base64_encode fun(s: string): string
 ---@field base64_decode fun(s: string): string

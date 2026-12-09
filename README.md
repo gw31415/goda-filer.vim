@@ -3,8 +3,8 @@
 A Neovim file manager that edits directories as buffers: rename, create,
 delete, move and copy by editing lines and `:write`, for local files and any
 [rclone](https://rclone.org) remote alike, through backends written in Go
-(on [goda.vim](https://github.com/Shougo/goda.vim)). Neovim 0.11+, Go 1.26+,
-Linux and macOS. See `:help goda-filer`.
+(on [goda.vim](https://github.com/Shougo/goda.vim)). Neovim 0.11+ or Vim
+9.1+ with `+lua`, Go 1.26+, Linux and macOS. See `:help goda-filer`.
 
 ディレクトリをテキストのように編集する Neovim のファイラ。
 行を書き換えて `:w` すると、そのとおりにファイルが変わる。
@@ -12,7 +12,7 @@ Linux and macOS. See `:help goda-filer`.
 
 ## 入れ方
 
-Neovim 0.11 以降と Go 1.26 以降が要る。Linux と macOS で動かしている（Windows は試していない）。[goda.vim](https://github.com/Shougo/goda.vim) と一緒に入れる。
+Neovim 0.11 以降（または `+lua` 付きの Vim 9.1.0071 以降。違いは `:help goda-filer-vim`）と Go 1.26 以降が要る。Linux と macOS で動かしている（Windows は試していない）。[goda.vim](https://github.com/Shougo/goda.vim) と一緒に入れる。
 
 [lazy.nvim](https://github.com/folke/lazy.nvim) では次のように書く。
 

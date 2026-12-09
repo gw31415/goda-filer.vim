@@ -9,6 +9,7 @@
 -- undo numbers and the times are lost. An undo or redo puts the cursor on
 -- the first line that the step changed. What a closed view hides of a
 -- state is kept in a hold (init.lua opens it again).
+local unpack = unpack or table.unpack ---@diagnostic disable-line: deprecated
 local host = require('goda_filer.host')
 local util = require('goda_filer.util')
 

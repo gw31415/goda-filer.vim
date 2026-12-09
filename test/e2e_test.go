@@ -1,9 +1,10 @@
 // Package test runs test/run.lua in a headless Neovim with the binary of
-// test/goda:
+// test/goda, and in Vim through test/vim_shim.lua:
 //
 //	go test ./test
 //
-// It is skipped when nvim is not installed.
+// TestE2E is skipped when nvim is not installed, TestE2EVim when there is
+// no Vim with +lua ($GODA_FILER_VIM, else vim on $PATH).
 package test
 
 import (
@@ -21,6 +22,28 @@ func TestE2E(t *testing.T) {
 	if err != nil {
 		t.Skip("nvim is not installed")
 	}
+	script, err := filepath.Abs("run.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runE2E(t, nvim, "--headless", "--clean", "-l", script)
+}
+
+func TestE2EVim(t *testing.T) {
+	vim := luaVim()
+	if vim == "" {
+		t.Skip("no vim with +lua")
+	}
+	shim, err := filepath.Abs("vim_shim.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runE2E(t, vim, "-N", "-u", "NONE", "-i", "NONE", "-n", "--not-a-term", "-c", "luafile "+shim)
+}
+
+// Run test/run.lua with the editor and its arguments.
+func runE2E(t *testing.T, editor string, args ...string) {
+	t.Helper()
 	goda := goOutput(t, "list", "-m", "-f", "{{.Dir}}", "github.com/Shougo/goda.vim")
 	bin := filepath.Join(t.TempDir(), "goda-filer-test")
 	goOutput(t, "build", "-o", bin, "./goda")
@@ -28,13 +51,10 @@ func TestE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script, err := filepath.Abs("run.lua")
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, nvim, "--headless", "--clean", "-l", script)
+	cmd := exec.CommandContext(ctx, editor, args...)
+	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(),
 		"GODA_FILER_GODA="+goda,
 		"GODA_FILER_ROOT="+root,

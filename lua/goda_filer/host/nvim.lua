@@ -101,6 +101,10 @@ local features = {
     vim.on_key(f, key_ns)
   end,
 
+  has_lsp = true,
+  from_vim = function(v) return v end,
+  to_vim = function(v) return v end,
+
   dialog = function(buf, title, width, height)
     return api.nvim_open_win(buf, true, {
       relative = 'editor', width = width, height = height,

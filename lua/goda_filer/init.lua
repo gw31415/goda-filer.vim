@@ -15,6 +15,7 @@
 --
 -- The Go side (the plugin "filer" of goda.vim) lists, plans and applies;
 -- this side shows and edits.
+local unpack = unpack or table.unpack ---@diagnostic disable-line: deprecated
 local view = require('goda_filer.view')
 local confirm = require('goda_filer.confirm')
 local config = require('goda_filer.config')
@@ -580,7 +581,7 @@ local function recolor()
   problems = now
   -- Without the language server (g:goda_filer_lsp false), the problems go
   -- to vim.diagnostic directly.
-  if not config.get('lsp') then
+  if not (config.get('lsp') and host.has_lsp) then
     for buf in pairs(probs) do
       local ds = {}
       for _, p in ipairs(probs[buf]) do
@@ -656,7 +657,7 @@ local lsp_addr
 -- describes the labels. Set it up as any client (vim.diagnostic.config,
 -- LspAttach, where client.name tells it). Not with g:goda_filer_lsp false.
 local function attach_lsp(buf)
-  if not config.get('lsp') then
+  if not (config.get('lsp') and host.has_lsp) then
     return
   end
   if lsp_addr == nil then

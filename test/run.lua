@@ -106,8 +106,21 @@ local function save(cmd)
 end
 
 local function run(name, f)
+  -- In Vim (test/vim_shim.lua), what Vim does not have.
+  local skip = GODA_FILER_SKIP and GODA_FILER_SKIP[name]
+  if skip then
+    print('SKIP ' .. name .. ' (' .. skip .. ')')
+    return
+  end
+  local only = os.getenv('GODA_FILER_ONLY')
+  if only and not name:find(only, 1, true) then
+    return
+  end
+  if os.getenv('GODA_FILER_TRACE') then
+    print('RUN ' .. name)
+  end
   asked, reported = nil, nil
-  local ok, err = pcall(f)
+  local ok, err = xpcall(f, os.getenv('GODA_FILER_TRACE') and debug.traceback or tostring)
   if not ok then
     table.insert(failures, name .. ': ' .. tostring(err))
   end
@@ -388,7 +401,8 @@ run('an empty directory opens, says so, closes, and takes a line with o', functi
   act.expand()
   check('expand opens it', under(), { ['e/'] = '    (empty)' })
   -- o on it: a line in it. O on the line after it: beside it.
-  check('indentexpr', vim.bo[buf].indentexpr, "v:lua.require'goda_filer'._indent()")
+  check('indentexpr', vim.bo[buf].indentexpr, vim.fn.has('nvim') == 1 and "v:lua.require'goda_filer'._indent()"
+    or [[luaeval("require'goda_filer'._indent()")]])
   at('e/')
   sync(buf)
   vim.cmd('normal! onew')
@@ -1358,7 +1372,8 @@ run('the confirmation: a filetype and <Plug> maps', function()
   })
   local answer
   real_ask({ ops = { { kind = 'delete', src = 'local:/x' } } }, function(yes) answer = yes end)
-  local win = vim.api.nvim_get_current_win()
+  -- (In Vim: a popup, which is not the current window.)
+  local win = vim.fn.has('nvim') == 1 and vim.api.nvim_get_current_win() or vim.fn.popup_list()[1]
   check('setlocal in the window', vim.wo[win].cursorline, true)
   local foot = vim.api.nvim_win_get_config(win).footer
   check('footer', foot ~= nil and vim.inspect(foot):find('save') ~= nil, true)
@@ -2272,6 +2287,20 @@ run('round 15: the language server follows a buffer renamed by <CR> and by a sav
   for _, x in ipairs({ buf, top, e }) do
     pcall(vim.api.nvim_buf_delete, x, { force = true })
   end
+end)
+
+run('in Vim: a Funcref in g:Goda_filer_bufname (a global holds one only under a capital)', function()
+  if vim.fn.has('nvim') == 1 then
+    return
+  end
+  vim.cmd([[let g:Goda_filer_bufname = {t -> t.dir && t.spec =~# 'vimname$' ? 'vimname://x' : v:null}]])
+  local dir = tmp .. '/vimname'
+  write(dir, { 'a' })
+  local b = filer.open('local:' .. dir)
+  vim.cmd('unlet g:Goda_filer_bufname')
+  check('named by it', b and vim.api.nvim_buf_get_name(b), 'vimname://x')
+  vim.cmd('enew!')
+  pcall(vim.api.nvim_buf_delete, b, { force = true })
 end)
 
 if #failures > 0 then
