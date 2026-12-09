@@ -15,27 +15,66 @@ English | [日本語](README.ja.md)
 
 ```lua
 -- after/ftplugin/goda_filer.lua
-local function map(lhs, rhs, desc)
-  vim.keymap.set('n', lhs, rhs, { buffer = true, nowait = true, desc = desc })
+local filer = require('goda_filer')
+local buf = vim.api.nvim_get_current_buf()
+local function map(lhs, rhs)
+  vim.keymap.set('n', lhs, rhs, { buffer = true, nowait = true })
 end
 
-map('g.', '<Plug>(goda-filer-toggle-hidden)', 'goda-filer: hidden files')
--- local: <-> gitstatus:, gittree: <-> gitdiff:
-map('gs', function() require('filer_git').toggle() end, 'goda-filer: Git view')
+-- g. shows or hides hidden files.
+map('g.', '<Plug>(goda-filer-toggle-hidden)')
 
--- gitstatus: < stages, > unstages (operators; << and >> for one line)
-if require('filer_git').is_git(vim.api.nvim_get_current_buf()) then
-  local git = require('filer_git')
-  local function op(lhs, fn, desc)
-    vim.keymap.set({ 'n', 'x' }, lhs, fn, { buffer = true, expr = true, desc = desc })
-    vim.keymap.set('n', lhs .. lhs, function() return fn() .. '_' end, { buffer = true, expr = true, desc = desc })
+-- gs switches local: <-> gitstatus: and gittree: <-> gitdiff: by
+-- rewriting the domain of the spec.
+map('gs', function()
+  local info = filer.info()
+  local domain, rest = (info and info.spec or ''):match('^(%w+):(.*)$')
+  local other = { gittree = 'gitdiff', gitdiff = 'gittree', ['local'] = 'gitstatus' }
+  if other[domain] then
+    filer.open(other[domain] .. ':' .. rest)
+  elseif domain == 'gitstatus' then -- gitstatus:/top:sub/dir
+    local top, sub = rest:match('^([^:]*):?(.*)$')
+    filer.open('local:' .. (sub == '' and top or top .. '/' .. sub))
   end
-  op('<', git.stage, 'goda-filer: stage')
-  op('>', git.unstage, 'goda-filer: unstage')
+end)
+
+-- In gitstatus:, < stages and > unstages: operators (<<, >>, <ip, Visual
+-- <) that only rewrite the two status letters (XY). :w runs git.
+if (filer.info(buf) or {}).domain == 'gitstatus' then
+  local function stage(x, y)
+    if x == '?' and y == '?' then return 'A.' end
+    if x == 'U' or y == 'U' then return 'M.' end
+    if y ~= '.' then return (x ~= '.' and x or y) .. '.' end
+  end
+  local function unstage(x, y)
+    if x == '.' or x == '?' or x == 'U' or y == 'U' then return end
+    if x == 'A' and y ~= 'D' then return '??' end
+    if y == '.' and (x == 'M' or x == 'D' or x == 'T') then y = x end
+    return '.' .. y
+  end
+  local function operator(fn)
+    return function()
+      _G.GodaFilerLetters = function()
+        for lnum = vim.fn.line("'["), vim.fn.line("']") do
+          local e, label = filer.entry(buf, lnum), filer.label(buf, lnum)
+          local new = e and not e.dir and #label == 2 and fn(label:sub(1, 1), label:sub(2, 2))
+          if new then
+            filer.set_label(buf, lnum, new)
+          end
+        end
+      end
+      vim.o.operatorfunc = 'v:lua.GodaFilerLetters'
+      return 'g@'
+    end
+  end
+  for lhs, fn in pairs({ ['<'] = stage, ['>'] = unstage }) do
+    vim.keymap.set({ 'n', 'x' }, lhs, operator(fn), { buffer = true, expr = true })
+    vim.keymap.set('n', lhs .. lhs, function() return operator(fn)() .. '_' end, { buffer = true, expr = true })
+  end
 end
 ```
 
-`filer_git` (the `gs` toggle and the `<` / `>` operators) is in [demo/nvim/lua/filer_git.lua](demo/nvim/lua/filer_git.lua), with [demo/nvim/lua/operator.lua](demo/nvim/lua/operator.lua). The whole configuration of the video is in [demo/](demo/README.md).
+Paste it as is into `after/ftplugin/goda_filer.lua` of your Neovim config. In the video the Git change list opens with every directory open (`expand_all` on `User GodaFilerRead`, see `docs/behavior.md`). The whole configuration of the video is in [demo/](demo/README.md).
 
 </details>
 
