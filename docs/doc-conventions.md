@@ -86,9 +86,8 @@ Official syntax (helphelp.txt):
 Formatting:
 
 - Help: `vimdoc-language-server --reflow never format doc/goda-filer.jax`
-  (and the same for doc/goda-filer.txt, the English translation of the .jax;
-  keep the two in step, with the same tags)
-  (0.2.2). It right-aligns heading tags with spaces, but counts a CJK
+  (0.2.2), and the same for doc/goda-filer.txt, the English translation of
+  the .jax (keep the two in step, with the same tags). It right-aligns heading tags with spaces, but counts a CJK
   character as one column, so after it align the headings with Japanese text
   to column 78 by display width. Do not let it reflow the .jax: it joins
   Japanese lines with spaces. Check links with
