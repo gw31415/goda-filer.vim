@@ -1,6 +1,6 @@
 # rclonefs
 
-A built-in plugin of [goda-filer.vim](../../README.md). It opens [rclone](https://rclone.org) remotes in the filer so you can edit them.
+A built-in plugin of [goda-filer.vim](../../README.md). It opens [rclone](https://rclone.org) remotes in the filer so you can edit them, and archives (zip, squashfs) so you can read them.
 
 English | [日本語](README.ja.md)
 
@@ -15,6 +15,8 @@ English | [日本語](README.ja.md)
 
 ```vim
 edit goda-filer://rclone:gdrive:docs
+" Inside an archive (with rclone's archive backend imported)
+edit goda-filer://rclone::archive:/home/me/dl/x.zip
 ```
 
 ## Setup
@@ -27,6 +29,7 @@ import (
 
 	_ "github.com/rclone/rclone/backend/drive"
 	_ "github.com/rclone/rclone/backend/sftp"
+	_ "github.com/rclone/rclone/backend/archive" // zip, squashfs
 )
 
 Backends: map[string]backend.Opener{

@@ -1,4 +1,4 @@
-*goda-filer-rclonefs.txt*	Open rclone remotes in goda-filer
+*goda-filer-rclonefs.txt*	Open rclone remotes and archives in goda-filer
 
 Author:  gw31415
 License: Apache-2.0
@@ -16,7 +16,9 @@ INTRODUCTION                                             *goda-filer-rclonefs*
 plugins/rclonefs, a built-in plugin of goda-filer (|goda-filer.txt|), is a
 backend that opens rclone remotes (Google Drive, S3, SFTP and more) in the
 filer. You edit them the same way as local files, and one save can move or
-copy files between local and remote directories.
+copy files between local and remote directories. Through rclone's archive
+backend it also opens archives (zip, squashfs), local or on a remote, as
+directories to read.
 
 Remotes are read from the same config file as the rclone command
 ($RCLONE_CONFIG or the default place), so the remotes you made with
@@ -35,6 +37,7 @@ use. Remotes of a type that is not imported cannot be opened. >go
 
 		_ "github.com/rclone/rclone/backend/drive"
 		_ "github.com/rclone/rclone/backend/sftp"
+		_ "github.com/rclone/rclone/backend/archive" // zip, squashfs
 	)
 
 	Backends: map[string]backend.Opener{
@@ -59,6 +62,18 @@ A spec is "{domain}:" followed by an rclone path ("remote:path",
 The key of the spec (|goda-filer-spec|) is the name of the remote
 ("gdrive:"). A path written from "/" opens from "/" on the remote (for sftp,
 "remote:/srv" is "/srv" and "remote:srv" is srv under the home directory).
+
+Archives are opened with rclone's archive backend (imported as above). Wrap
+a directory in ":archive:" and the archives in it show as directories; give
+the archive itself to open its contents: >
+	rclone::archive:/home/me/dl		the zip files in ~/dl
+	rclone::archive:/home/me/dl/x.zip	inside x.zip
+	rclone::archive:gdrive:backup		archives on a remote too
+<
+rclone reads archives but does not write them: a save that changes the
+inside of one stops with an error from rclone. To make such buffers
+read-only from the start, wrap the opener in main.go with
+backend.ReadOnly() for specs starting with ":archive".
 
 Hidden files (|<Plug>(goda-filer-toggle-hidden)|) are names starting with
 ".".

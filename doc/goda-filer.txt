@@ -43,12 +43,12 @@ lines and |:write|, and the files change to match.
 	Copy		Yank it with |yy| and put it with |p|
 
 Directories are read through backends on the Go side. Local files, rclone
-remotes (Google Drive, S3, SFTP and more), Git changes and history, and
-backends you write yourself all work the same way. The default has only the
-local files and the trash; the others are built-in plugins that you add to
-the configuration module (|goda-filer-backends|). One save may span several
-backends: cut a line from a local directory, put it in a remote one, and the
-file moves there.
+remotes (Google Drive, S3, SFTP and more) and archives, Git changes and
+history, and backends you write yourself all work the same way. The default
+has only the local files and the trash; the others are built-in plugins that
+you add to the configuration module (|goda-filer-backends|). One save may
+span several backends: cut a line from a local directory, put it in a remote
+one, and the file moves there.
 
 There are no user commands, no global mappings and no `setup()`. The filer
 buffer maps only keys that already mean something in Vim (netrw's <CR> and
@@ -723,7 +723,7 @@ configuration module decides which ones go in and their domain names
 Add the others to the configuration module as the SETUP of each help says.
 
 	local		Local files (|goda-filer-local|)
-	rclonefs	rclone remotes (|goda-filer-rclonefs|)
+	rclonefs	rclone remotes and archives (|goda-filer-rclonefs|)
 	trash		Put deleted files in the trash (|goda-filer-trash|)
 	git		Git marks on local files (|goda-filer-git|)
 	gitstatus	Work tree changes (|goda-filer-gitstatus|)

@@ -1,6 +1,6 @@
 # rclonefs
 
-[goda-filer.vim](../../README.ja.md) の組み込みプラグイン。[rclone](https://rclone.org) のリモートをファイラで開いて編集します。
+[goda-filer.vim](../../README.ja.md) の組み込みプラグイン。[rclone](https://rclone.org) のリモートをファイラで開いて編集し、アーカイブ（zip・squashfs）を開いて読みます。
 
 [English](README.md) | 日本語
 
@@ -15,6 +15,8 @@
 
 ```vim
 edit goda-filer://rclone:gdrive:docs
+" アーカイブの中（rclone の archive バックエンドを import したとき）
+edit goda-filer://rclone::archive:/home/me/dl/x.zip
 ```
 
 ## 設定
@@ -27,6 +29,7 @@ import (
 
 	_ "github.com/rclone/rclone/backend/drive"
 	_ "github.com/rclone/rclone/backend/sftp"
+	_ "github.com/rclone/rclone/backend/archive" // zip・squashfs
 )
 
 Backends: map[string]backend.Opener{

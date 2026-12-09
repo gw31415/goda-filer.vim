@@ -86,7 +86,7 @@ Paste it as is into `after/ftplugin/goda_filer.lua` of your Neovim config. In th
 - Extensible backends
   - The local file system (the default configuration)
 - Built-in plugins (only trash is in the default; add the others in the [configuration](#configuring-the-goda-filer-plugins))
-  - [rclonefs](plugins/rclonefs/README.md): rclone remotes (Google Drive, S3, SFTP and more)
+  - [rclonefs](plugins/rclonefs/README.md): rclone remotes (Google Drive, S3, SFTP and more) and archives (zip, squashfs)
   - [trash](plugins/trash/README.md): deleted files go to the trash
   - [git](plugins/git/README.md): Git state next to file names
   - [gitstatus](plugins/gitstatus/README.md): edit the staging area

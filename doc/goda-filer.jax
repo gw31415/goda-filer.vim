@@ -43,12 +43,12 @@ goda-filer はディレクトリを 1 項目 1 行のバッファとして見せ
 	複製する	|yy| でヤンクし、|p| で貼る
 
 ディレクトリは Go の側のバックエンドを通して読む。ローカルのファイル、
-rclone のリモート（Google Drive・S3・SFTP など）、Git の変更や履歴、自分で
-書いたバックエンドを同じ操作で扱う。既定で入っているのはローカルのファイル
-とゴミ箱だけで、ほかは組み込みのプラグインを設定のモジュールに足して使う
-（|goda-filer-backends|）。1 回の保存が複数のバックエンドにまたがってもよい。
-ローカルのディレクトリから切り取った行をリモートのディレクトリに貼れば、ファ
-イルがそこへ移る。
+rclone のリモート（Google Drive・S3・SFTP など）とアーカイブ、Git の変更や
+履歴、自分で書いたバックエンドを同じ操作で扱う。既定で入っているのはローカ
+ルのファイルとゴミ箱だけで、ほかは組み込みのプラグインを設定のモジュールに
+足して使う（|goda-filer-backends|）。1 回の保存が複数のバックエンドにまたが
+ってもよい。ローカルのディレクトリから切り取った行をリモートのディレクトリに
+貼れば、ファイルがそこへ移る。
 
 ユーザーコマンドもグローバルなキーも定義しない。`setup()` も無い。ファイラの
 バッファには、Vim に元から意味のあるキー（netrw の <CR> と -、折りたたみの
@@ -689,7 +689,7 @@ BUILT-IN PLUGINS                                         *goda-filer-backends*
 ぞれのヘルプの SETUP のとおりに設定のモジュールに足す。
 
 	local		ローカルのファイル（|goda-filer-local|）
-	rclonefs	rclone のリモート（|goda-filer-rclonefs|）
+	rclonefs	rclone のリモートとアーカイブ（|goda-filer-rclonefs|）
 	trash		消したファイルをゴミ箱に入れる（|goda-filer-trash|）
 	git		ローカルのファイルの Git の印（|goda-filer-git|）
 	gitstatus	作業ツリーの変更（|goda-filer-gitstatus|）

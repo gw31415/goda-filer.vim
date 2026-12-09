@@ -1,4 +1,4 @@
-*goda-filer-rclonefs.txt*	goda-filer で rclone のリモートを開く
+*goda-filer-rclonefs.txt*	rclone のリモートとアーカイブを開く
 
 Author:  gw31415
 License: Apache-2.0
@@ -16,7 +16,9 @@ INTRODUCTION                                             *goda-filer-rclonefs*
 goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/rclonefs は、
 rclone のリモート（Google Drive・S3・SFTP など）をファイラで開くバックエンド。
 ローカルのファイルと同じ操作で編集でき、1 回の保存でローカルとリモートの間を移
-したり複製したりできる。
+したり複製したりできる。rclone の archive バックエンドを通して、アーカイブ
+（zip・squashfs）も、ローカルのものもリモートのものも、読むためのディレクト
+リとして開ける。
 
 リモートは rclone のコマンドと同じ設定ファイル（$RCLONE_CONFIG か既定の場所）
 から読むので、`rclone config` で作ったリモートがそのまま使える。操作は rclone
@@ -34,6 +36,7 @@ Backends に入れ、使う種類の rclone のバックエンドを import す�
 
 		_ "github.com/rclone/rclone/backend/drive"
 		_ "github.com/rclone/rclone/backend/sftp"
+		_ "github.com/rclone/rclone/backend/archive" // zip・squashfs
 	)
 
 	Backends: map[string]backend.Opener{
@@ -57,6 +60,17 @@ spec は "{domain}:" の後ろに rclone のパスを書く（"remote:path"、
 spec の key（|goda-filer-spec|）はリモートの名前（"gdrive:"）。パスを "/" か
 ら書くとリモートの "/" から開く（sftp の "remote:/srv" は "/srv"、
 "remote:srv" はホームの下の srv）。
+
+アーカイブは rclone の archive バックエンド（上のように import する）で開く。
+ディレクトリを ":archive:" で包むと中のアーカイブがディレクトリとして見
+え、アーカイブそのものを渡すとその中身を開く。 >
+	rclone::archive:/home/me/dl		~/dl の zip がディレクトリに
+	rclone::archive:/home/me/dl/x.zip	x.zip の中
+	rclone::archive:gdrive:backup		リモートのアーカイブも
+<
+rclone はアーカイブを読むが書かないので、中を変える保存は rclone のエラー
+で止まる。初めから読み取り専用のバッファにするには、main.go で ":archive"
+で始まる spec のときに opener を backend.ReadOnly() で包む。
 
 隠しファイル（|<Plug>(goda-filer-toggle-hidden)|）は "." で始まる名前。
 
