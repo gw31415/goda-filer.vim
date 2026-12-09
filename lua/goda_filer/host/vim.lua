@@ -237,9 +237,17 @@ local function buf_call(buf, f)
   end))
   local n = vfn.win_id2win(tmp)
   if n > 0 then
+    -- (not unloaded by the close, with 'nohidden': it was not hidden)
+    local bh = vfn.getbufvar(buf, '&bufhidden')
+    if bh == '' and vfn.bufexists(buf) == 1 then
+      vfn.setbufvar(buf, '&bufhidden', 'hide')
+    end
     equalalways(0)
     pcall(cmd, 'noautocmd ' .. n .. 'close!')
     equalalways(ea)
+    if bh == '' and vfn.bufexists(buf) == 1 then
+      vfn.setbufvar(buf, '&bufhidden', '')
+    end
   end
   if prev ~= 0 and prev ~= was and vfn.win_id2win(prev) > 0 then
     pcall(cmd, 'noautocmd call win_gotoid(' .. prev .. ')')
@@ -1054,8 +1062,10 @@ local features = {
     -- Come by itself: the keys of Normal mode only, and the maps of the
     -- other modes kept ('mapping' off stops them in every mode).
     local function mapping()
-      if vfn.win_gettype(win) == 'popup' then
-        local normal = vfn.mode() == 'n'
+      -- (not while a key of the popup runs in it: :normal is Normal mode)
+      if vfn.win_gettype(win) == 'popup' and vfn.win_getid() ~= win then
+        local m = vfn.mode(1)
+        local normal = m == 'n' or m == 'nt'
         vfn.popup_setoptions(win, vim.dict({ mapping = normal and 0 or 1 }))
         if normal then
           cmd('call feedkeys("\\<Ignore>", "n")')
@@ -1078,6 +1088,10 @@ local features = {
         schedule(on_close)
       end,
       filter = function(w, key)
+        -- (Insert mode for one command, CTRL-O: not Normal mode)
+        if not asked and vfn.mode(1):sub(1, 2) == 'ni' then
+          return false
+        end
         return vfn['goda_filer#internal#host#popup_key'](w, key)
       end,
     } }, 2)

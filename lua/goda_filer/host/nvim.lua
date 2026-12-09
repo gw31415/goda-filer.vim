@@ -205,12 +205,22 @@ local features = {
     -- (a long line is read by moving in it)
     vim.wo[win].wrap = false
     if later then
+      -- (Normal mode of a terminal too; looked at again in the main loop:
+      -- <CR> of a command line goes to Normal mode before the command runs)
       api.nvim_create_autocmd('ModeChanged', {
-        pattern = '*:n', once = true,
-        callback = function()
-          if api.nvim_win_is_valid(win) then
-            api.nvim_set_current_win(win)
-          end
+        pattern = { '*:n', '*:nt' },
+        callback = function(ev)
+          vim.schedule(function()
+            if not api.nvim_win_is_valid(win) then
+              pcall(api.nvim_del_autocmd, ev.id)
+              return
+            end
+            local m = api.nvim_get_mode().mode
+            if m == 'n' or m == 'nt' then
+              pcall(api.nvim_del_autocmd, ev.id)
+              api.nvim_set_current_win(win)
+            end
+          end)
         end,
       })
     end

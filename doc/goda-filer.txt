@@ -720,6 +720,7 @@ What differs from Neovim:
   CTRL-U, CTRL-F, CTRL-B and G, which scroll it. Any other key is eaten
   (no |:|); CTRL-C closes it, which is "no". The one that tells a failure
   of a save done in the background takes the keys of Normal mode only.
+  Without |:filetype-plugin-on| its buffer has no maps: only CTRL-C.
 - Without LuaJIT (its ffi), whether a mount lives (|goda-filer-mount|) is
   told by its process id, not by its lock.
 - A global variable holds a |Funcref| only under a name with a capital

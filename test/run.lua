@@ -2396,6 +2396,20 @@ run('round 17: 9000 lines set at once', function()
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
+run('round 20: opened with nohidden', function()
+  vim.o.hidden = false
+  local dir = tmp .. '/r20hidden'
+  write(dir, { 'a', 'b' })
+  vim.cmd('enew!')
+  local ok, e = pcall(vim.fn['goda_filer#open'], 'local:' .. dir)
+  check('goda_filer#open', ok or e, true)
+  local b = vim.api.nvim_get_current_buf()
+  check('its lines', shown(b), { 'a', 'b' })
+  vim.o.hidden = true
+  vim.cmd('enew!')
+  pcall(vim.api.nvim_buf_delete, b, { force = true })
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')
