@@ -191,14 +191,19 @@ local features = {
 
   has_lsp = true,
 
-  dialog = function(buf, title, width, height)
-    return api.nvim_open_win(buf, true, {
+  dialog = function(buf, title, width, height, on_close)
+    local win = api.nvim_open_win(buf, true, {
       relative = 'editor', width = width, height = height,
       row = math.floor((vim.o.lines - height) / 2) - 1, col = math.floor((vim.o.columns - width) / 2),
       -- 'winborder' when it is set; a title needs a border.
       border = (vim.o.winborder or '') == '' and 'rounded' or nil, style = 'minimal',
       title = ' ' .. title .. ' ', title_pos = 'center',
     })
+    api.nvim_create_autocmd('WinClosed', {
+      pattern = tostring(win), once = true,
+      callback = function() vim.schedule(on_close) end,
+    })
+    return win
   end,
   dialog_footer = function(win, text)
     api.nvim_win_set_config(win, { footer = ' ' .. text .. ' ', footer_pos = 'center' })

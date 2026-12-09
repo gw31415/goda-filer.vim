@@ -2267,7 +2267,8 @@ local function ask_first(plan)
       notify('g:goda_filer_confirm: ' .. errmsg(yes), host.levels.ERROR)
       return true
     end
-    return yes and true or false
+    -- (0 is false, as a Funcref of Vim script answers)
+    return yes ~= nil and yes ~= false and yes ~= 0
   end
   return c ~= false and c ~= 0
 end

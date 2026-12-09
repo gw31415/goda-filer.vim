@@ -1,5 +1,5 @@
 -- The adapter of Vim (lua/goda_filer/host/meta.lua), on the Lua interface
--- of Vim (:help lua, Vim 9.1.0071 or later with +lua): each field does
+-- of Vim (:help lua, Vim 9.2 or later with +lua): each field does
 -- what meta.lua says, with what Vim has.
 --
 -- The values of Vim script reach Lua as userdata (vim.list, vim.dict,
@@ -19,6 +19,23 @@
 --     read for goda_filer_bufname (:help goda-filer-vim).
 ---@type fun(t: table, i?: integer, j?: integer): ...
 local unpack = unpack or table.unpack ---@diagnostic disable-line: deprecated
+
+-- The values given, and their number n (table.pack of Lua 5.2; nil kept).
+---@return table
+local function pack(...)
+  return { n = select('#', ...), ... }
+end
+
+-- The items of t from i to j, in a new table (no unpack(): LuaJIT returns
+-- only some thousands of values).
+---@return table
+local function slice(t, i, j)
+  local out = {}
+  for k = i, j do
+    out[#out + 1] = t[k]
+  end
+  return out
+end
 local L = require('goda_filer.host.lua')
 
 local vfn = vim.fn
@@ -158,12 +175,7 @@ end
 local function in_win(win, f)
   local res
   local id = register(function()
-    res = { n = 0 }
-    local r = { pcall(f) }
-    res.n = #r
-    for i = 1, table.maxn(r) do
-      res[i] = r[i]
-    end
+    res = pack(pcall(f))
   end)
   local ok, e = pcall(vfn.win_execute, win, 'lua require("goda_filer.host.vim")._run(' .. id .. ')', '')
   calls[id] = nil
@@ -176,7 +188,7 @@ local function in_win(win, f)
   if not res[1] then
     error(res[2], 0)
   end
-  return unpack(res, 2, table.maxn(res))
+  return unpack(res, 2, res.n)
 end
 
 local function buf_call(buf, f)
@@ -192,18 +204,25 @@ local function buf_call(buf, f)
   -- the window of autocommands of Neovim (no autocommand for entering or
   -- leaving it; a popup refuses :edit, E994). With no room for one (E36):
   -- in a hidden popup.
+  -- The sizes of the windows are kept: 'equalalways' off for the split and
+  -- the close, and the sizes of before put back.
   local was = vfn.win_getid()
-  if not pcall(cmd, 'noautocmd keepalt keepjumps botright 1split') then
+  local sizes, count = vfn.winrestcmd(), vfn.winnr('$')
+  local ea = vfn.eval('&equalalways')
+  let('&equalalways', 0)
+  local split = pcall(cmd, 'noautocmd keepalt keepjumps botright 1split')
+  let('&equalalways', ea)
+  if not split then
     local popup = vfn.popup_create(buf, vim.dict({ hidden = 1 }))
-    local r = { pcall(in_win, popup, f) }
+    local r = pack(pcall(in_win, popup, f))
     vfn.popup_close(popup)
     if not r[1] then
       error(r[2], 0)
     end
-    return unpack(r, 2, table.maxn(r))
+    return unpack(r, 2, r.n)
   end
   local tmp = vfn.win_getid()
-  local r = { pcall(function()
+  local r = pack(pcall(function()
     -- (silent!: entering a buffer whose file is gone says E211, though it
     -- is entered)
     cmd('noautocmd silent! keepalt keepjumps buffer! ' .. buf)
@@ -211,18 +230,23 @@ local function buf_call(buf, f)
       error('goda-filer: cannot show the buffer ' .. buf, 0)
     end
     return f()
-  end) }
+  end))
   local n = vfn.win_id2win(tmp)
   if n > 0 then
+    let('&equalalways', 0)
     pcall(cmd, 'noautocmd ' .. n .. 'close!')
+    let('&equalalways', ea)
   end
   if vfn.win_id2win(was) > 0 then
     pcall(cmd, 'noautocmd call win_gotoid(' .. was .. ')')
   end
+  if vfn.winnr('$') == count then
+    pcall(cmd, sizes)
+  end
   if not r[1] then
     error(r[2], 0)
   end
-  return unpack(r, 2, table.maxn(r))
+  return unpack(r, 2, r.n)
 end
 
 local function win_call(win, f)
@@ -252,11 +276,41 @@ local function alike(a, b)
   return p + q
 end
 
--- Whether a line of now from s to e (from 1) is more like another line of
--- before in that range than the line it took the place of: lines moved
--- (up to 200 lines; a change of more is taken as changes in place).
+-- Whether the lines of now from s to e (from 1) are those of before in that
+-- range, each as many times.
+---@return boolean
+local function same_lines(before, now, s, e)
+  local count = {}
+  for i = s, e do
+    local l = before[i] or ''
+    count[l] = (count[l] or 0) + 1
+  end
+  for i = s, e do
+    local l = now[i] or ''
+    local c = count[l]
+    if not c or c == 0 then
+      return false
+    end
+    count[l] = c - 1
+  end
+  return true
+end
+
+-- Whether lines of now from s to e (from 1) were moved: the same lines in
+-- another order (:move, :sort), or a line more like another line of before
+-- in that range than the line it took the place of (lines moved and
+-- changed; this only up to 200 lines, a change of more is taken as changes
+-- in place).
 ---@return boolean
 local function moved(before, now, s, e)
+  if same_lines(before, now, s, e) then
+    for i = s, e do
+      if before[i] ~= now[i] then
+        return true
+      end
+    end
+    return false
+  end
   if e - s >= 200 then
     return false
   end
@@ -309,13 +363,13 @@ local function set_lines(buf, first, last, lines)
   -- in or taken out.
   local k = math.min(e - s, #lines) --[[@as integer]]
   if k > 0 then
-    local r = call('setbufline', { buf, s + 1, { unpack(lines, 1, k) } }, 3)
+    local r = call('setbufline', { buf, s + 1, slice(lines, 1, k) }, 3)
     if r ~= 0 then
       error('E21: Cannot make changes, \'modifiable\' is off', 0)
     end
   end
   if #lines > k then
-    local r = call('appendbufline', { buf, s + k, { unpack(lines, k + 1) } }, 3)
+    local r = call('appendbufline', { buf, s + k, slice(lines, k + 1, #lines) }, 3)
     if r ~= 0 then
       error('E21: Cannot make changes, \'modifiable\' is off', 0)
     end
@@ -381,17 +435,39 @@ local function close_win(win)
   cmd(nr .. 'close!')
 end
 
+-- The command modifiers (:help :command-modifiers), skipped as
+-- nvim_parse_cmd() does.
+local modifiers = {}
+for _, m in ipairs({ 'aboveleft', 'belowright', 'botright', 'browse', 'confirm', 'filter', 'hide', 'horizontal',
+  'keepalt', 'keepjumps', 'keepmarks', 'keeppatterns', 'leftabove', 'legacy', 'lockmarks', 'noautocmd', 'noswapfile',
+  'rightbelow', 'sandbox', 'silent', 'tab', 'topleft', 'unsilent', 'verbose', 'vertical', 'vim9cmd' }) do
+  modifiers[m] = true
+end
+
 local function command_name(line)
-  local rest = line:gsub('^[%s:]*', '')
-  -- A range.
-  rest = rest:gsub("^[%d%.%$%%,;'<>+%-]*", ''):gsub('^%s*', '')
-  local name, after = rest:match('^(%a+)(.*)$')
-  if not name then
-    error('Parsing command-line: not a command', 0)
-  end
-  local full = vfn.fullcommand(name)
-  if full == '' then
-    error('Parsing command-line: E492: Not an editor command: ' .. line, 0)
+  local rest = line
+  local full, after = '', '' ---@type string, string
+  while true do
+    rest = rest:gsub('^[%s:]*', '')
+    -- A range (or the count of :tab and :verbose).
+    rest = rest:gsub("^[%d%.%$%%,;'<>+%-]*", ''):gsub('^%s*', '')
+    local name, tail = rest:match('^(%a+)(.*)$')
+    if not name then
+      error('Parsing command-line: not a command', 0)
+    end
+    after = tail
+    full = vfn.fullcommand(name)
+    if full == '' then
+      error('Parsing command-line: E492: Not an editor command: ' .. line, 0)
+    end
+    if not modifiers[full] then
+      break
+    end
+    -- :silent! and :filter /pat/ take more before the command.
+    rest = after:gsub('^!', '')
+    if full == 'filter' then
+      rest = rest:gsub('^%s*(%p).-%1', '', 1)
+    end
   end
   local next = ''
   local bar = after:find('|', 1, true)
@@ -788,9 +864,7 @@ local editor = {
   list_wins = function()
     local out = {}
     for _, w in ipairs(fn.getwininfo()) do
-      if w.tabnr == vfn.tabpagenr() then
-        out[#out + 1] = w.winid
-      end
+      out[#out + 1] = w.winid
     end
     return out
   end,
@@ -968,11 +1042,17 @@ local features = {
   setlocal = function(win, name, value)
     win_call(win, function() let('&l:' .. name, opt_arg(value)) end)
   end,
-  dialog = function(buf, title, width, height)
-    local win = call('popup_create', { buf, {
+  dialog = function(buf, title, width, height, on_close)
+    local win
+    win = call('popup_create', { buf, {
       title = ' ' .. title .. ' ', border = {}, padding = { 0, 1, 0, 1 }, pos = 'center',
       minwidth = width, maxwidth = width, minheight = height, maxheight = height,
       mapping = 0, zindex = 200,
+      -- (closed by popup_close() or CTRL-C)
+      callback = function()
+        titles[win], dialogs[buf] = nil, nil
+        schedule(on_close)
+      end,
       filter = function(w, key)
         return vfn['goda_filer#internal#host#popup_key'](w, key)
       end,
@@ -1042,8 +1122,14 @@ if has_ffi then
   ]])
 end
 
+-- The output of the command args (each quoted: system() takes a list only
+-- after Vim 9.2), or nil when it fails.
 local function sh(args)
-  local out = fn.system(args)
+  local words = {}
+  for i, a in ipairs(args) do
+    words[i] = vfn.shellescape(a)
+  end
+  local out = fn.system(table.concat(words, ' '))
   return vfn.eval('v:shell_error') == 0 and out or nil
 end
 
@@ -1053,7 +1139,15 @@ local function stat(path, follow)
   if kind == '' then
     return nil
   end
-  local out = sh(vfn.has('mac') == 1 and { 'stat', '-f', '%u %p', path } or { 'stat', '-c', '%u %f', path })
+  local args = { 'stat' }
+  if follow then
+    args[#args + 1] = '-L'
+  end
+  for _, a in ipairs(vfn.has('mac') == 1 and { '-f', '%u %p' } or { '-c', '%u %f' }) do
+    args[#args + 1] = a
+  end
+  args[#args + 1] = path
+  local out = sh(args)
   local uid, mode = (out or ''):match('^(%d+) (%x+)')
   if vfn.has('mac') == 1 then
     mode = mode and tonumber(mode, 8)
@@ -1145,9 +1239,20 @@ local files = {
       unref = function() end,
     }
   end,
-  watch_dir = function(_, f)
-    -- No events of the file system in Vim: a look every 2 seconds.
+  watch_dir = function(dir, f)
+    -- No events of the file system in Vim: a look at the names in dir
+    -- every 2 seconds, f when they changed.
+    local function names()
+      local ok, list = pcall(fn.readdir, dir)
+      return ok and table.concat(list --[[@as string[] ]], '\n') or nil
+    end
+    local last = names()
     vfn.timer_start(2000, function()
+      local now = names()
+      if now == last then
+        return
+      end
+      last = now
       local ok, e = pcall(f)
       if not ok then
         notify(tostring(e), levels.ERROR)

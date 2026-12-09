@@ -128,7 +128,8 @@ local function keys_of(buf, plug)
   return table.concat(out, '/')
 end
 
-local function float(title, lines, marks, footer)
+-- on_close: the window closed (by the answer, or by the user).
+local function float(title, lines, marks, footer, on_close)
   local buf = host.new_buf(true)
   host.set_lines(buf, 1, nil, lines)
   for i, m in ipairs(marks) do
@@ -142,7 +143,7 @@ local function float(title, lines, marks, footer)
   end
   width = math.min(width, host.o.columns - 4)
   local height = math.min(#lines, host.o.lines - 6)
-  local win = host.dialog(buf, title, width, height)
+  local win = host.dialog(buf, title, width, height, on_close)
   host.wo[win].wrap = false
   -- In the window, so that a FileType autocommand's setlocal is in it; the
   -- footer names the keys the ftplugin maps.
@@ -156,22 +157,27 @@ end
 
 -- Answer the confirmation shown (<Plug>(goda-filer-confirm-yes) and
 -- <Plug>(goda-filer-confirm-no)).
+-- In the main loop: the key runs in the window that asks (in Vim a popup,
+-- where a save could not open the windows it needs, E994).
 function M.answer(yes)
-  if current then
-    current(yes)
-  end
+  host.schedule(function()
+    if current then
+      current(yes)
+    end
+  end)
 end
 
 -- Ask about plan; cb(true) to apply it.
 function M.ask(plan, cb)
   local lines, marks = lines_of(plan.ops, false)
   local n = #plan.ops
+  local finish
   local buf, win = float(n .. (n == 1 and ' change' or ' changes'), lines, marks, function(b)
     local y, no = keys_of(b, '<Plug>(goda-filer-confirm-yes)'), keys_of(b, '<Plug>(goda-filer-confirm-no)')
     return (y ~= '' and y .. ': save  ' or '') .. (no ~= '' and no .. ': cancel' or '')
-  end)
+  end, function() finish(false) end)
   local done = false
-  local function finish(yes)
+  function finish(yes)
     if done then
       return
     end
@@ -198,16 +204,22 @@ function M.report(res)
     table.insert(lines, 'Left behind: ' .. l)
     table.insert(marks, { 0, 'Normal' })
   end
+  local close
   local _, win = float('Stopped at a failure', lines, marks, function(b)
     local no = keys_of(b, '<Plug>(goda-filer-confirm-no)')
     return no ~= '' and no .. ': close' or ''
+  end, function()
+    if current == close then
+      current = nil
+    end
   end)
-  current = function()
+  function close()
     current = nil
     if host.win_valid(win) then
       host.close_win(win)
     end
   end
+  current = close
 end
 
 return M

@@ -1184,7 +1184,9 @@ run('the history of a Git repository: the log, a tree, its changes', function()
   local dir = tmp .. '/history'
   vim.fn.mkdir(dir, 'p')
   local function git(...)
-    local out = vim.fn.system(vim.list_extend({ 'git', '-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t' }, { ... }))
+    -- (a string: system() of Vim 9.2.0 takes no list)
+    local args = vim.list_extend({ 'git', '-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t' }, { ... })
+    local out = vim.fn.system(table.concat(vim.tbl_map(vim.fn.shellescape, args), ' '))
     assert(vim.v.shell_error == 0, out)
     return vim.trim(out)
   end
@@ -1251,7 +1253,9 @@ run('rewriting the history in the log', function()
   local dir = tmp .. '/rewrite'
   vim.fn.mkdir(dir, 'p')
   local function git(...)
-    local out = vim.fn.system(vim.list_extend({ 'git', '-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t' }, { ... }))
+    -- (a string: system() of Vim 9.2.0 takes no list)
+    local args = vim.list_extend({ 'git', '-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t' }, { ... })
+    local out = vim.fn.system(table.concat(vim.tbl_map(vim.fn.shellescape, args), ' '))
     assert(vim.v.shell_error == 0, out)
     return vim.trim(out)
   end
@@ -1378,6 +1382,7 @@ run('the confirmation: a filetype and <Plug> maps', function()
   local foot = vim.api.nvim_win_get_config(win).footer
   check('footer', foot ~= nil and vim.inspect(foot):find('save') ~= nil, true)
   real.answer(false)
+  vim.wait(200, function() return answer ~= nil end)
   vim.api.nvim_del_autocmd(au)
   check('answered no', answer, false)
 end)
@@ -2301,6 +2306,66 @@ run('in Vim: a Funcref in g:Goda_filer_bufname (a global holds one only under a 
   check('named by it', b and vim.api.nvim_buf_get_name(b), 'vimname://x')
   vim.cmd('enew!')
   pcall(vim.api.nvim_buf_delete, b, { force = true })
+end)
+
+run('round 17: the keys of the confirmation; closed with no answer', function()
+  local host = require('goda_filer.host')
+  local function feed(keys)
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), 'tx', false)
+  end
+  local plan = { ops = { { kind = 'delete', src = 'local:/x' } } }
+  local answer
+  real_ask(plan, function(yes) answer = yes end)
+  feed('y')
+  vim.wait(200, function() return answer ~= nil end)
+  check('y typed: yes', answer, true)
+  answer = nil
+  real_ask(plan, function(yes) answer = yes end)
+  feed('q')
+  vim.wait(200, function() return answer ~= nil end)
+  check('q typed: no', answer, false)
+  -- Closed by the user (CTRL-C on a popup of Vim, :close): no.
+  answer = nil
+  real_ask(plan, function(yes) answer = yes end)
+  local win = vim.fn.has('nvim') == 1 and vim.api.nvim_get_current_win() or vim.fn.popup_list()[1]
+  host.close_win(win)
+  vim.wait(200, function() return answer ~= nil end)
+  check('closed: no', answer, false)
+end)
+
+run('round 17: 250 lines moved by :move and :sort are no change', function()
+  local dir = tmp .. '/r17move'
+  local names = {}
+  for i = 1, 250 do
+    names[i] = ('f%03d.txt'):format(i)
+  end
+  write(dir, names)
+  local b = filer.open('local:' .. dir)
+  for _, c in ipairs({ '1m$', '20m230', 'sort!' }) do
+    vim.cmd(c)
+    changed(b)
+    asked = nil
+    save()
+    check(c .. ': nothing to save', asked and #asked.ops or 0, 0)
+    check(c .. ': files kept', vim.fn.readfile(dir .. '/f001.txt'), { 'content of f001.txt' })
+    vim.cmd('edit!')
+  end
+  vim.cmd('enew!')
+  pcall(vim.api.nvim_buf_delete, b, { force = true })
+end)
+
+run('round 17: 9000 lines set at once', function()
+  local host = require('goda_filer.host')
+  local buf = host.new_buf(true)
+  local lines = {}
+  for i = 1, 9000 do
+    lines[i] = 'l' .. i
+  end
+  host.set_lines(buf, 1, nil, lines)
+  check('9000 lines', #host.get_lines(buf, 1), 9000)
+  host.set_lines(buf, 2, 8999, { 'x' })
+  check('replaced', host.get_lines(buf, 1), { 'l1', 'x', 'l9000' })
+  vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
 if #failures > 0 then

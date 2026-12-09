@@ -2,6 +2,22 @@
 " Vim script. The Lua interface of Vim loses the message of an error of a
 " function or a command ("call_vim_function failed"): these catch it.
 
+" '' when this editor can run goda-filer, else why not: Neovim 0.11 or
+" later, or Vim 9.2 or later with +lua (the plugin checks it before it does
+" anything, and lua/goda_filer/host/init.lua the same versions).
+function! goda_filer#internal#host#unsupported() abort
+  if has('nvim')
+    return has('nvim-0.11') ? '' : 'Neovim 0.11 or later is needed'
+  endif
+  if !has('patch-9.2.0')
+    return 'Vim 9.2 or later is needed (this is ' . (v:version / 100) . '.' . (v:version % 100) . ')'
+  endif
+  if !has('lua')
+    return 'Vim with +lua is needed'
+  endif
+  return ''
+endfunction
+
 " The expressions of luaeval() in the variables names of the dict vars (s:
 " of a script) made for Vim: _A and the result converted between the values
 " of Vim script and those of Lua (from_vim(), to_vim()). Neovim takes them as
@@ -49,13 +65,27 @@ function! goda_filer#internal#host#is_bool(name) abort
 endfunction
 
 " A key typed in a popup (the window that asks before a save): a map of
-" its buffer runs in it, as it would in a window that is entered; any other
-" key is eaten.
+" its buffer runs in it, as it would in a window that is entered (a map of
+" one key: the keys come one by one), a key that scrolls scrolls, and any
+" other key is eaten. ('mapping' of the popup is off, so that the maps of
+" the user do not take its keys; it is on for the map, as :normal follows
+" it too.)
+let s:scroll = ["j", "k", "\<Down>", "\<Up>", "\<C-E>", "\<C-Y>", "\<C-D>",
+      \ "\<C-U>", "\<C-F>", "\<C-B>", "\<PageDown>", "\<PageUp>", "G"]
 function! goda_filer#internal#host#popup_key(win, key) abort
   let m = {}
   call win_execute(a:win, 'let m = maparg(keytrans(a:key), "n", 0, 1)')
   if get(m, 'buffer', 0)
-    call win_execute(a:win, 'normal ' . a:key)
+    call popup_setoptions(a:win, #{mapping: 1})
+    try
+      call win_execute(a:win, 'normal ' . a:key)
+    finally
+      if !empty(popup_getpos(a:win))
+        call popup_setoptions(a:win, #{mapping: 0})
+      endif
+    endtry
+  elseif index(s:scroll, a:key) >= 0
+    call win_execute(a:win, 'normal! ' . a:key)
   endif
   return 1
 endfunction

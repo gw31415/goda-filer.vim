@@ -3,9 +3,9 @@ if exists('g:loaded_goda_filer')
   finish
 endif
 let g:loaded_goda_filer = 1
-if !has('nvim-0.11') && !(!has('nvim') && has('patch-9.1.0071') && has('lua'))
+if goda_filer#internal#host#unsupported() !=# ''
   echohl WarningMsg
-  echomsg 'goda-filer.vim: Neovim 0.11 or later, or Vim 9.1.0071 or later with +lua, is needed'
+  echomsg 'goda-filer.vim: ' . goda_filer#internal#host#unsupported()
   echohl None
   finish
 endif

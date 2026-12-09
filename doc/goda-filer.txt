@@ -37,7 +37,7 @@ remote of rclone (Google Drive, S3, SFTP, ...), and the backends of your own
 (|goda-filer-config|). One save may span backends: a line cut from a local
 directory and put in a remote one moves the file there.
 
-It needs Neovim 0.11 or later, or Vim 9.1.0071 or later with |+lua|
+It needs Neovim 0.11 or later, or Vim 9.2 or later with |+lua|
 (|goda-filer-vim|), Go 1.26 or later, and goda.vim
 (https://github.com/Shougo/goda.vim), which builds and runs the Go side.
 It runs on Linux and macOS; Windows is not tested.
@@ -61,8 +61,11 @@ With lazy.nvim: >lua
 	  build = ':call goda_filer#build()',
 	}
 <
-The binary is built in stdpath('cache')/goda-filer/ from the configuration
-module (|goda-filer-config|); goda.vim rebuilds it when its sources change.
+The binary is built in stdpath('cache')/goda-filer/ (in Vim:
+$XDG_CACHE_HOME/vim/goda-filer/, else ~/.cache/vim/goda-filer/) from the
+configuration module (|goda-filer-config|); goda.vim rebuilds it when its
+sources change. An older editor is told so when the plugin loads, and the
+Lua side refuses to start in it.
 
 Lazy loading is fine: the functions load the plugin. With a plugin manager
 that loads goda.vim only through Vim script (rsplug), call
@@ -698,7 +701,7 @@ For example, |gx| that mounts the entry when it has no local path: >lua
 ==============================================================================
 VIM						*goda-filer-vim*
 
-In Vim (9.1.0071 or later, with |+lua|; tested with LuaJIT) the Lua side
+In Vim (9.2 or later, with |+lua|: tested with LuaJIT and Lua 5.4) the Lua side
 reaches the editor through require('goda_filer.host'): an interface of its
 own (lua/goda_filer/host/meta.lua), in the words of neither editor, with an
 adapter for each (host/nvim.lua, host/vim.lua). 'encoding' must be "utf-8".
@@ -709,8 +712,14 @@ What differs from Neovim:
 - The hidden IDs are hidden by the syntax only: with 'syntax' off they
   show.
 - |ZZ| in a filer buffer saves, and the window stays.
-- The window that asks before a save is a |popup|: its keys are the maps of
-  its buffer (|ftplugin| goda_filer_confirm).
+- The window that asks before a save is a |popup|: its keys are the maps
+  of one key of its buffer (|ftplugin| goda_filer_confirm), and j, k,
+  CTRL-E, CTRL-Y, CTRL-D, CTRL-U, CTRL-F, CTRL-B and G scroll it. Any
+  other key is eaten (no |:|); CTRL-C closes it, which is "no".
+- A function of |g:goda_filer_confirm| that returns 0 (as a Funcref of Vim
+  script answers false) does not ask.
+- Without LuaJIT (its ffi), whether a mount lives (|goda-filer-mount|) is
+  told by its process id, not by its lock.
 - A global variable holds a |Funcref| only under a name with a capital
   (|E704|): set g:Goda_filer_bufname or g:Goda_filer_confirm in place of
   |g:goda_filer_bufname| and |g:goda_filer_confirm|, or set those from Lua:

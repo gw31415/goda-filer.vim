@@ -4,7 +4,9 @@
 //	go test ./test
 //
 // TestE2E is skipped when nvim is not installed, TestE2EVim when there is
-// no Vim with +lua ($GODA_FILER_VIM, else vim on $PATH).
+// no Vim with +lua ($GODA_FILER_VIM, else vim on $PATH). The Vim must be
+// one that the plugin takes (9.2 or later); it is tried with LuaJIT and
+// with Lua 5.4.
 package test
 
 import (

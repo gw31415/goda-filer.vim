@@ -313,7 +313,7 @@ local shim = {
   uv = {
     hrtime = hrtime,
     fs_symlink = function(target, path)
-      return fn.system({ 'ln', '-s', target, path }) and fn.eval('v:shell_error') == 0
+      return fn.system('ln -s ' .. fn.shellescape(target) .. ' ' .. fn.shellescape(path)) and fn.eval('v:shell_error') == 0
     end,
     fs_access = function(path)
       return fn.filewritable(path) ~= 0 and fn.filereadable(path) ~= 0

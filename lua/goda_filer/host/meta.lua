@@ -47,7 +47,7 @@
 ---@field win_valid fun(win: integer): boolean
 ---@field close_win fun(win: integer) # :close!, or a popup closed
 ---@field win_call fun(win: integer, f: function): any # f() with win the current window
----@field list_wins fun(): integer[] # the windows of the current tab page
+---@field list_wins fun(): integer[] # the windows of every tab page
 ---@field cursor fun(win: integer): integer, integer # the line and the column of the cursor
 ---@field set_cursor fun(win: integer, lnum: integer, col: integer)
 ---@field mode fun(): string # mode() of Vim script
@@ -116,7 +116,7 @@
 ---@field watch_lines fun(buf: integer, on_change: fun(buf: integer, lnum: integer, inside: boolean, removed: integer, added: integer), on_detach: fun(buf: integer)): boolean # watch the changes of the lines of buf: inside, line lnum changed in itself and the removed lines below it replaced by added lines; else removed lines from lnum replaced by added lines. on_detach when the watch ends (the buffer unloaded). false when the editor cannot.
 ---@field on_typed fun(f: fun(typed: string)) # every key typed, when the editor tells them (else f is never called)
 ---@field setlocal fun(win: integer, name: string, value: any) # :setlocal in win: the option for the buffer it shows, not for the next one
----@field dialog fun(buf: integer, title: string, width: integer, height: integer): integer # show buf in a window over the others, centred, taking the keys: the window
+---@field dialog fun(buf: integer, title: string, width: integer, height: integer, on_close: fun()): integer # show buf in a window over the others, centred, taking the keys: the window. on_close (in the main loop) when the window is closed, in any way
 ---@field dialog_footer fun(win: integer, text: string) # a footer of that window
 ---@field filetype_match fun(path: string, buf: integer): string? # the filetype of a file of that path
 ---@field open_external fun(path: string): any, string? # open path with the application of the OS: an error as the second value
