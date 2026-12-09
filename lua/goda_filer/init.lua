@@ -930,6 +930,10 @@ local function unreadable(buf)
   host.bo[buf].modifiable = false
 end
 
+-- Set while a session is restored: the session file set the filetype, and
+-- so the syntax, of the buffer just before.
+local restoring = false
+
 -- Open spec in buf, with no undo history. Returns the buffer or nil.
 local function load(buf, spec, reason)
   local was = bufs[buf] ~= nil
@@ -956,7 +960,7 @@ local function load(buf, spec, reason)
   host.bo[buf].modifiable = true
   st.spec = spec
   st.root = page.root
-  setup_buffer(buf, not was)
+  setup_buffer(buf, not was and not restoring)
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
   st.holds = {}
@@ -2242,14 +2246,14 @@ local function finish_save(res, err)
     -- (why not, when another buffer is not saved: E37, E162)
     -- Looked at here: a :quit that fails waits for a key in Neovim. Not
     -- with 'confirm' (it asks) or 'autowriteall' (it writes): :quit does.
-    local last = false
-    if not (host.o.confirm or host.o.autowriteall) then
-      last = s.quit:match('^qa') ~= nil or only_window()
-    end
+    -- With 'autowriteall' a buffer with no name is not written: still told.
+    local confirm_on, autowrite = host.o.confirm, host.o.autowriteall
+    local last = not confirm_on and (s.quit:match('^qa') ~= nil or only_window())
     local other
     for _, b in ipairs(host.fn.getbufinfo({ bufmodified = 1 })) do
       local bt = host.bo[b.bufnr].buftype
-      if last and b.bufnr ~= host.current_buf() and (bt == '' or bt == 'acwrite') then
+      if last and b.bufnr ~= host.current_buf() and (bt == '' or bt == 'acwrite')
+          and (not autowrite or b.name == '') then
         other = b
         break
       end
@@ -3020,7 +3024,12 @@ function M._restore()
   for _, win in ipairs(host.list_wins()) do
     local buf = host.win_buf(win)
     if not is_filer(buf) and not files[buf] and M._spec_of_name(host.buf_name(buf)) then
-      host.win_call(win, function() M._read(buf) end)
+      restoring = true
+      local ok, e = pcall(host.win_call, win, function() M._read(buf) end)
+      restoring = false
+      if not ok then
+        error(e, 0)
+      end
     end
   end
 end
