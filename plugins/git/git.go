@@ -66,8 +66,17 @@ func gitDecorate(ctx context.Context, root, dir string, names []string) (map[str
 	if err != nil {
 		return nil, nil
 	}
-	rel, err := filepath.Rel(root, dir)
+	// git names the top by its real path: dir may be reached through a
+	// symbolic link (/tmp on macOS is /private/tmp).
+	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
+		return nil, nil
+	}
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
 		return nil, nil
 	}
 	prefix := ""
