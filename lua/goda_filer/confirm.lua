@@ -4,7 +4,7 @@ local host = require('goda_filer.host')
 
 local M = {}
 
-local ns = host.create_namespace('goda_filer_confirm')
+local ns = host.namespace('goda_filer_confirm')
 
 local function hl()
   local set = host.hl_default_link
@@ -18,7 +18,7 @@ local function hl()
   set('GodaFilerOpNotRun', 'Comment')
 end
 hl()
-host.create_autocmd('ColorScheme', { callback = hl })
+host.autocmd('ColorScheme', { callback = hl })
 
 local labels = {
   create = { 'Create', 'GodaFilerOpCreate' },
@@ -120,7 +120,7 @@ local current
 -- The keys mapped to plug in buf, for the footer ("y", "n").
 local function keys_of(buf, plug)
   local out = {}
-  for _, m in ipairs(host.buf_get_keymap(buf, 'n')) do
+  for _, m in ipairs(host.buf_maps(buf, 'n')) do
     if m.rhs == plug then
       table.insert(out, m.lhs)
     end
@@ -129,10 +129,10 @@ local function keys_of(buf, plug)
 end
 
 local function float(title, lines, marks, footer)
-  local buf = host.create_buf(false, true)
-  host.buf_set_lines(buf, 0, -1, false, lines)
+  local buf = host.new_buf(true)
+  host.set_lines(buf, 1, nil, lines)
   for i, m in ipairs(marks) do
-    host.buf_set_extmark(buf, ns, i - 1, 0, { end_col = m[1], hl_group = m[2] })
+    host.mark_highlight(buf, ns, i, 0, m[1], m[2], 4096)
   end
   host.bo[buf].modifiable = false
   host.bo[buf].bufhidden = 'wipe'
@@ -148,7 +148,7 @@ local function float(title, lines, marks, footer)
   -- footer names the keys the ftplugin maps.
   host.bo[buf].filetype = 'goda_filer_confirm'
   local foot = footer and footer(buf)
-  if (foot or '') ~= '' and host.win_is_valid(win) then
+  if (foot or '') ~= '' and host.win_valid(win) then
     host.dialog_footer(win, foot)
   end
   return buf, win
@@ -179,13 +179,13 @@ function M.ask(plan, cb)
     if current == finish then
       current = nil
     end
-    if host.win_is_valid(win) then
-      host.win_close(win, true)
+    if host.win_valid(win) then
+      host.close_win(win)
     end
     cb(yes)
   end
   current = finish
-  host.create_autocmd('WinLeave', {
+  host.autocmd('WinLeave', {
     buffer = buf, once = true,
     callback = function() host.schedule(function() finish(false) end) end,
   })
@@ -204,8 +204,8 @@ function M.report(res)
   end)
   current = function()
     current = nil
-    if host.win_is_valid(win) then
-      host.win_close(win, true)
+    if host.win_valid(win) then
+      host.close_win(win)
     end
   end
 end

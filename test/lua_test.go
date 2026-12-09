@@ -21,10 +21,6 @@ package test
 //     adapter of Vim has them) give what those of Neovim give.
 //   - TestLuaVimDiff: diff_indices of the adapter of Vim (diff() of Vim)
 //     gives the hunks that of Neovim gives.
-//   - TestLuaNvimAPI: every field of goda_filer.host.Api is, in the adapter
-//     of Neovim, the API function nvim_{field} itself, whose parameters and
-//     result (api_info()) are those the field declares. (EmmyLua does not
-//     compare the parameters of two function types.)
 
 import (
 	"encoding/json"
@@ -262,9 +258,15 @@ func TestLuaEditorBoundary(t *testing.T) {
 	member := func(before string) bool {
 		return strings.HasSuffix(before, "host.") || strings.HasSuffix(before, "util.")
 	}
+	// An argument of a call of the adapter (but host.fn, Vim script's
+	// functions, which take anything) of a type it does not take.
+	argument := func(before string) bool {
+		i := strings.LastIndex(before, "host.")
+		return i >= 0 && !strings.HasPrefix(before[i:], "host.fn")
+	}
 	found := emmyCheckIf(t, config, []string{"**/host/nvim.lua", "**/host/vim.lua", "**/host/init.lua"},
-		map[string]func(string) bool{"undefined-field": member},
-		"undefined-global", "undefined-field", "missing-parameter", "redundant-parameter")
+		map[string]func(string) bool{"undefined-field": member, "param-type-mismatch": argument},
+		"undefined-global", "undefined-field", "missing-parameter", "redundant-parameter", "param-type-mismatch")
 	if len(found) > 0 {
 		t.Fatalf("outside the adapters (lua/goda_filer/host/nvim.lua, vim.lua, init.lua), the Lua side names a global it does not define (the editor is require('goda_filer.host')), or calls the adapter with what it does not take:\n%s",
 			strings.Join(found, "\n"))
@@ -332,194 +334,6 @@ type docType struct {
 		Name string `json:"name"`
 		Typ  string `json:"typ"`
 	} `json:"members"`
-}
-
-// The declared types of the fields of the class name: field -> type.
-func classFields(t *testing.T, name string) map[string]string {
-	t.Helper()
-	doc := tool(t, "emmylua_doc_cli")
-	out := filepath.Join(t.TempDir(), "doc.json")
-	cmd := exec.Command(doc, "-f", "json", "-o", out, filepath.Join(root(t), "lua"))
-	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("emmylua_doc_cli: %v\n%s", err, b)
-	}
-	b, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var d struct {
-		Types []docType `json:"types"`
-	}
-	if err := json.Unmarshal(b, &d); err != nil {
-		t.Fatal(err)
-	}
-	for _, ty := range d.Types {
-		if ty.Name == name {
-			fields := map[string]string{}
-			for _, m := range ty.Members {
-				fields[m.Name] = m.Typ
-			}
-			return fields
-		}
-	}
-	t.Fatalf("no class %s", name)
-	return nil
-}
-
-// The parameters and the result of a type "fun(a: T, b: U) -> R": the types
-// of the parameters, and R ("" for none).
-func funType(typ string) ([]string, string, bool) {
-	if !strings.HasPrefix(typ, "fun(") {
-		return nil, "", false
-	}
-	depth, end := 0, -1
-	for i := 3; i < len(typ); i++ {
-		switch typ[i] {
-		case '(', '{', '[':
-			depth++
-		case ')', '}', ']':
-			depth--
-		}
-		if depth == 0 {
-			end = i
-			break
-		}
-	}
-	if end < 0 {
-		return nil, "", false
-	}
-	var params []string
-	inner := typ[4:end]
-	depth, start := 0, 0
-	for i := 0; i <= len(inner); i++ {
-		if i < len(inner) {
-			switch inner[i] {
-			case '(', '{', '[':
-				depth++
-			case ')', '}', ']':
-				depth--
-			}
-		}
-		if i == len(inner) || inner[i] == ',' && depth == 0 {
-			p := strings.TrimSpace(inner[start:i])
-			if p != "" {
-				if k := strings.Index(p, ":"); k >= 0 {
-					p = strings.TrimSpace(p[k+1:])
-				}
-				params = append(params, p)
-			}
-			start = i + 1
-		}
-	}
-	ret := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(typ[end+1:]), "->"))
-	return params, ret, true
-}
-
-// Whether the Lua type lua (as EmmyLua writes it) is what the API type api
-// (of api_info()) is in Lua.
-func apiTypeIs(api, lua string) bool {
-	lua = strings.TrimSuffix(lua, "?")
-	switch {
-	case api == "Integer" || api == "Buffer" || api == "Window" || api == "Tabpage":
-		return lua == "integer"
-	case api == "String":
-		return lua == "string"
-	case api == "Boolean":
-		return lua == "boolean"
-	case api == "LuaRef":
-		return lua == "function" || strings.HasPrefix(lua, "fun(")
-	case strings.HasPrefix(api, "ArrayOf(") || api == "Array":
-		return strings.HasSuffix(lua, "[]") || strings.HasPrefix(lua, "[") || lua == "table"
-	case strings.HasPrefix(api, "Dict") || api == "Dictionary":
-		return strings.HasPrefix(lua, "{") || lua == "table"
-	case api == "Object":
-		return true
-	}
-	return false
-}
-
-func TestLuaNvimAPI(t *testing.T) {
-	nvim, err := exec.LookPath("nvim")
-	if err != nil {
-		t.Skip("nvim is not installed")
-	}
-	fields := classFields(t, "goda_filer.host.Api")
-	var names []string
-	for n := range fields {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	// In Neovim: is the field the API function, and what api_info() says of
-	// it.
-	script := filepath.Join(t.TempDir(), "api.lua")
-	err = os.WriteFile(script, []byte(`
-vim.opt.rtp:prepend(assert(os.getenv('GODA_FILER_ROOT')))
-local host = require('goda_filer.host.nvim')
-local by = {}
-for _, f in ipairs(vim.fn.api_info().functions) do
-  by[f.name] = f
-end
-local out = {}
-for name in vim.gsplit(assert(os.getenv('GODA_FILER_FIELDS')), ',') do
-  local f = by['nvim_' .. name]
-  local params = {}
-  for i, p in ipairs(f and f.parameters or {}) do
-    params[i] = p[1]
-  end
-  out[name] = {
-    found = f ~= nil,
-    same = host[name] ~= nil and host[name] == vim.api['nvim_' .. name],
-    params = params,
-    result = f and f.return_type or '',
-  }
-end
-io.stdout:write(vim.json.encode(out))
-`), 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(nvim, "--clean", "--headless", "-l", script)
-	cmd.Env = append(os.Environ(), "GODA_FILER_ROOT="+root(t), "GODA_FILER_FIELDS="+strings.Join(names, ","))
-	b, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("nvim: %v\n%s", err, b)
-	}
-	var got map[string]struct {
-		Found  bool     `json:"found"`
-		Same   bool     `json:"same"`
-		Params []string `json:"params"`
-		Result string   `json:"result"`
-	}
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatalf("%v: %s", err, b)
-	}
-	var bad []string
-	for _, n := range names {
-		g := got[n]
-		params, ret, ok := funType(fields[n])
-		switch {
-		case !g.Found:
-			bad = append(bad, fmt.Sprintf("%s: no API function nvim_%s", n, n))
-		case !g.Same:
-			bad = append(bad, fmt.Sprintf("%s: not nvim_%s itself", n, n))
-		case !ok:
-			bad = append(bad, fmt.Sprintf("%s: %s is not a function type", n, fields[n]))
-		case len(params) != len(g.Params):
-			bad = append(bad, fmt.Sprintf("%s: %d parameters, nvim_%s has %d (%s)", n, len(params), n, len(g.Params), strings.Join(g.Params, ", ")))
-		default:
-			for i, p := range params {
-				if !apiTypeIs(g.Params[i], p) {
-					bad = append(bad, fmt.Sprintf("%s: parameter %d is %s, nvim_%s takes %s", n, i+1, p, n, g.Params[i]))
-				}
-			}
-			if (g.Result == "void") != (ret == "") || ret != "" && !apiTypeIs(g.Result, ret) {
-				bad = append(bad, fmt.Sprintf("%s: gives %q, nvim_%s gives %s", n, ret, n, g.Result))
-			}
-		}
-	}
-	if len(bad) > 0 {
-		t.Fatalf("goda_filer.host.Api is not the Neovim API:\n%s", strings.Join(bad, "\n"))
-	}
 }
 
 // TestLuaUtil: the functions of goda_filer.util give what the functions of

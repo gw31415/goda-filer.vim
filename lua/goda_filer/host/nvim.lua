@@ -1,8 +1,9 @@
--- The adapter of Neovim (lua/goda_filer/host/meta.lua): the fields of the
--- Neovim API are the API functions themselves, so that a call through it
--- costs what a call of the API does.
+-- The adapter of Neovim (lua/goda_filer/host/meta.lua): each field does
+-- what meta.lua says, with the API of Neovim (lines and rows from 0 there,
+-- from 1 in meta.lua).
 -- (libuv has no types in the runtime of Neovim.)
 local api, fn, uv = vim.api, vim.fn, vim.uv --[[@as table]]
+local L = require('goda_filer.host.lua')
 
 local diag_ns = api.nvim_create_namespace('goda_filer_diagnostics')
 local key_ns = api.nvim_create_namespace('goda_filer_zz')
@@ -11,6 +12,7 @@ local watchers = {}
 local diff = ((vim.text and vim.text.diff) or vim.diff) --[[@as fun(a: string, b: string, opts: table): integer[][] ]]
 
 local function noop() end
+local force = { force = true }
 
 local function lsp_clients(buf)
   return vim.lsp.get_clients({ bufnr = buf, name = 'goda-filer' })
@@ -18,43 +20,108 @@ end
 
 ---@type goda_filer.host.Api
 local editor = {
-  buf_get_lines = api.nvim_buf_get_lines,
-  buf_set_lines = api.nvim_buf_set_lines,
-  buf_line_count = api.nvim_buf_line_count,
-  buf_get_name = api.nvim_buf_get_name,
-  buf_set_name = api.nvim_buf_set_name,
-  buf_is_valid = api.nvim_buf_is_valid,
-  buf_is_loaded = api.nvim_buf_is_loaded,
-  buf_delete = api.nvim_buf_delete,
-  create_buf = api.nvim_create_buf,
+  get_lines = function(buf, first, last)
+    return api.nvim_buf_get_lines(buf, first - 1, last or -1, false)
+  end,
+  set_lines = function(buf, first, last, lines)
+    api.nvim_buf_set_lines(buf, first - 1, last or -1, false, lines)
+  end,
+  line_count = api.nvim_buf_line_count,
+  buf_name = api.nvim_buf_get_name,
+  set_buf_name = api.nvim_buf_set_name,
+  buf_valid = api.nvim_buf_is_valid,
+  buf_loaded = api.nvim_buf_is_loaded,
+  wipe_buf = function(buf)
+    api.nvim_buf_delete(buf, force)
+  end,
+  new_buf = function(scratch)
+    return api.nvim_create_buf(not scratch, scratch)
+  end,
   list_bufs = api.nvim_list_bufs,
   buf_call = api.nvim_buf_call,
-  buf_get_mark = api.nvim_buf_get_mark,
-  buf_get_keymap = api.nvim_buf_get_keymap,
-  get_current_buf = api.nvim_get_current_buf,
-  get_current_win = api.nvim_get_current_win,
-  get_current_line = api.nvim_get_current_line,
-  win_get_buf = api.nvim_win_get_buf,
-  win_is_valid = api.nvim_win_is_valid,
-  win_close = api.nvim_win_close,
+  mark = function(buf, name)
+    return api.nvim_buf_get_mark(buf, name)[1] or 0
+  end,
+  buf_maps = function(buf, mode)
+    local out = {}
+    for _, m in ipairs(api.nvim_buf_get_keymap(buf, mode)) do
+      out[#out + 1] = { lhs = m.lhs or '', rhs = m.rhs or '' }
+    end
+    return out
+  end,
+  current_buf = api.nvim_get_current_buf,
+  current_line = api.nvim_get_current_line,
+
+  current_win = api.nvim_get_current_win,
+  win_buf = api.nvim_win_get_buf,
+  win_valid = api.nvim_win_is_valid,
+  close_win = function(win)
+    api.nvim_win_close(win, true)
+  end,
   win_call = api.nvim_win_call,
   list_wins = api.nvim_list_wins,
-  win_get_cursor = api.nvim_win_get_cursor,
-  win_set_cursor = api.nvim_win_set_cursor,
-  get_mode = api.nvim_get_mode,
-  get_runtime_file = api.nvim_get_runtime_file,
-  echo = api.nvim_echo,
-  parse_cmd = api.nvim_parse_cmd,
+  cursor = function(win)
+    local pos = api.nvim_win_get_cursor(win)
+    return pos[1] --[[@as integer]], pos[2] --[[@as integer]]
+  end,
+  set_cursor = function(win, lnum, col)
+    api.nvim_win_set_cursor(win, { lnum, col })
+  end,
+  mode = function()
+    return api.nvim_get_mode().mode
+  end,
+  runtime_files = function(pattern)
+    return api.nvim_get_runtime_file(pattern, true)
+  end,
 
-  create_autocmd = api.nvim_create_autocmd,
-  create_augroup = api.nvim_create_augroup,
-  del_augroup_by_name = api.nvim_del_augroup_by_name,
-  exec_autocmds = api.nvim_exec_autocmds,
-  get_autocmds = api.nvim_get_autocmds,
+  echo = function(text, opts)
+    api.nvim_echo({ { text } }, opts and opts.history or false, { err = opts and opts.error or nil })
+  end,
+  command_name = function(line)
+    local c = api.nvim_parse_cmd(line, {})
+    return c.cmd, c.nextcmd or ''
+  end,
 
-  create_namespace = api.nvim_create_namespace,
-  buf_set_extmark = api.nvim_buf_set_extmark,
-  buf_clear_namespace = api.nvim_buf_clear_namespace,
+  autocmd = function(event, opts)
+    -- (The argument of a callback of Neovim has every field of
+    -- goda_filer.Event, and more.)
+    api.nvim_create_autocmd(event, opts --[[@as vim.api.keyset.create_autocmd]])
+  end,
+  augroup = function(name)
+    api.nvim_create_augroup(name, { clear = true })
+    return name
+  end,
+  del_augroup = api.nvim_del_augroup_by_name,
+  fire_user = function(pattern, data)
+    api.nvim_exec_autocmds('User', { pattern = pattern, data = data, modeline = false })
+  end,
+  autocmd_patterns = function(event)
+    local out = {}
+    for _, a in ipairs(api.nvim_get_autocmds({ event = event })) do
+      out[#out + 1] = { buflocal = a.buflocal or false, pattern = a.pattern }
+    end
+    return out
+  end,
+
+  namespace = api.nvim_create_namespace,
+  clear_marks = function(buf, ns)
+    api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  end,
+  mark_hide = function(buf, ns, lnum, col, end_col)
+    api.nvim_buf_set_extmark(buf, ns, lnum - 1, col, { end_col = end_col, conceal = '' })
+  end,
+  mark_highlight = function(buf, ns, lnum, col, end_col, group, priority)
+    api.nvim_buf_set_extmark(buf, ns, lnum - 1, col, { end_col = end_col, hl_group = group, priority = priority })
+  end,
+  mark_inline = function(buf, ns, lnum, col, chunks, priority)
+    api.nvim_buf_set_extmark(buf, ns, lnum - 1, col, { virt_text = chunks, virt_text_pos = 'inline', priority = priority })
+  end,
+  mark_after = function(buf, ns, lnum, chunks, priority)
+    api.nvim_buf_set_extmark(buf, ns, lnum - 1, 0, { virt_text = chunks, virt_text_pos = 'eol', priority = priority })
+  end,
+  mark_below = function(buf, ns, lnum, chunks)
+    api.nvim_buf_set_extmark(buf, ns, lnum - 1, 0, { virt_lines = { chunks } })
+  end,
 }
 
 ---@type goda_filer.host.Vars
@@ -93,17 +160,36 @@ local features = {
   normalize = vim.fs.normalize,
   dir = vim.fs.dir,
 
-  watch_bytes = function(buf, on_bytes, on_detach)
-    return api.nvim_buf_attach(buf, false, { on_bytes = on_bytes, on_detach = on_detach, on_reload = noop })
+  -- on_bytes told as lines: a change inside line row (col, old_col or
+  -- new_col not 0, the line kept) or of whole lines.
+  watch_lines = function(buf, on_change, on_detach)
+    return api.nvim_buf_attach(buf, false, {
+      on_bytes = function(_, b, _, row, col, _, old_rows, old_col, _, new_rows, new_col)
+        if old_rows == 0 and new_rows == 0 then
+          on_change(b, row + 1, true, 0, 0)
+        elseif col == 0 and old_col == 0 and new_col == 0 then
+          on_change(b, row + 1, false, old_rows, new_rows)
+        else
+          on_change(b, row + 1, true, old_rows, new_rows)
+        end
+      end,
+      on_detach = function(_, b)
+        on_detach(b)
+      end,
+      on_reload = noop,
+    })
   end,
 
-  on_key = function(f)
-    vim.on_key(f, key_ns)
+  on_typed = function(f)
+    vim.on_key(function(_, typed)
+      f(typed or '')
+    end, key_ns)
+  end,
+  setlocal = function(win, name, value)
+    vim.wo[win][0][name] = value
   end,
 
   has_lsp = true,
-  from_vim = function(v) return v end,
-  to_vim = function(v) return v end,
 
   dialog = function(buf, title, width, height)
     return api.nvim_open_win(buf, true, {
@@ -143,17 +229,35 @@ local features = {
     end
   end,
   set_diagnostics = function(buf, list)
+    for _, d in ipairs(list) do
+      d.lnum = d.lnum - 1
+    end
     vim.diagnostic.set(diag_ns, buf, list)
   end,
 }
 
 ---@type goda_filer.host.Files
 local files = {
-  fs_open = uv.fs_open,
-  fs_close = uv.fs_close,
-  fs_utime = uv.fs_utime,
-  fs_stat = uv.fs_stat,
-  fs_lstat = uv.fs_lstat,
+  stat = uv.fs_stat,
+  lstat = uv.fs_lstat,
+  locked = function(path)
+    local fd = uv.fs_open(path, 'r', 0)
+    if not fd then
+      return false
+    end
+    local held = L.flock_held(fd)
+    uv.fs_close(fd)
+    return held
+  end,
+  touch = function(path)
+    local fd = uv.fs_open(path, 'a', 384) -- 0600
+    if not fd then
+      return false
+    end
+    uv.fs_close(fd)
+    local now = os.time()
+    return uv.fs_utime(path, now, now) and true or false
+  end,
   getuid = uv.getuid,
   kill = uv.kill,
 

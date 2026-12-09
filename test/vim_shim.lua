@@ -18,13 +18,64 @@ vim.command('set nomore')
 local api = {}
 setmetatable(api, {
   __index = function(_, name)
-    local f = host[(name:gsub('^nvim_', ''))]
-    if type(f) ~= 'function' then
-      error('no ' .. name .. ' in Vim', 2)
-    end
-    return f
+    error('no ' .. name .. ' in Vim', 2)
   end,
 })
+-- Neovim's indices of lines (from 0, the end left out, -1 the end) as the
+-- adapter's (from 1, the end in).
+local function lines_range(buf, s, e)
+  local n = host.line_count(buf)
+  s = s < 0 and n + 1 + s or s
+  e = e < 0 and n + 1 + e or e
+  return s + 1, e
+end
+function api.nvim_buf_get_lines(buf, s, e)
+  local first, last = lines_range(buf, s, e)
+  if last < first then
+    return {}
+  end
+  return host.get_lines(buf, first, last)
+end
+function api.nvim_buf_set_lines(buf, s, e, _, lines)
+  local first, last = lines_range(buf, s, e)
+  host.set_lines(buf, first, last, lines)
+end
+function api.nvim_win_get_cursor(win)
+  return { host.cursor(win) }
+end
+function api.nvim_win_set_cursor(win, pos)
+  host.set_cursor(win, pos[1], pos[2])
+end
+function api.nvim_create_buf(_, scratch)
+  return host.new_buf(scratch)
+end
+function api.nvim_buf_delete(buf, opts)
+  if opts and opts.unload then
+    host.cmd('bunload! ' .. (buf == 0 and host.current_buf() or buf))
+  else
+    host.wipe_buf(buf)
+  end
+end
+api.nvim_buf_get_name = host.buf_name
+api.nvim_buf_set_name = host.set_buf_name
+api.nvim_buf_is_loaded = host.buf_loaded
+api.nvim_buf_is_valid = host.buf_valid
+api.nvim_buf_line_count = host.line_count
+api.nvim_get_current_buf = host.current_buf
+api.nvim_get_current_win = host.current_win
+api.nvim_get_current_line = host.current_line
+api.nvim_list_bufs = host.list_bufs
+api.nvim_buf_call = host.buf_call
+api.nvim_create_namespace = host.namespace
+function api.nvim_exec_autocmds(event, opts)
+  if event == 'User' then
+    host.fire_user(opts.pattern, opts.data)
+  else
+    host.buf_call(opts.buffer or 0, function()
+      host.cmd('doautocmd <nomodeline> ' .. event)
+    end)
+  end
+end
 function api.nvim_set_current_buf(buf)
   host.cmd('buffer ' .. buf)
 end
@@ -36,9 +87,6 @@ function api.nvim_replace_termcodes(s)
 end
 function api.nvim_feedkeys(keys, mode)
   fn.feedkeys(keys, mode)
-end
-function api.nvim_del_autocmd(id)
-  fn.autocmd_delete({ { cmd = 'lua require("goda_filer.host.vim")._au(' .. id .. ')' } })
 end
 
 function api.nvim_get_keymap(mode)
@@ -87,14 +135,38 @@ function api.nvim_win_get_config(win)
   return { footer = fn.popup_getoptions(win).title }
 end
 
-local group_names = {}
-function api.nvim_create_augroup(name, opts)
-  local id = host.create_augroup(name, opts)
-  group_names[id] = name
-  return id
+-- Groups by number, as Neovim gives them. An autocommand of no group is
+-- put in a group of its own, by which nvim_del_autocmd() deletes it.
+local group_names, groups = {}, 0
+function api.nvim_create_augroup(name)
+  groups = groups + 1
+  group_names[groups] = host.augroup(name)
+  return groups
 end
 function api.nvim_del_augroup_by_id(id)
-  host.cmd('augroup ' .. group_names[id] .. ' | autocmd! | augroup END | augroup! ' .. group_names[id])
+  host.del_augroup(group_names[id])
+end
+local own_groups = {}
+function api.nvim_create_autocmd(event, opts)
+  local o = {}
+  for k, v in pairs(opts) do
+    o[k] = v
+  end
+  local id
+  if opts.group then
+    o.group = group_names[opts.group]
+  else
+    id = api.nvim_create_augroup('goda_filer_test_au_' .. (groups + 1))
+    o.group = group_names[id]
+    own_groups[id] = true
+  end
+  host.autocmd(event, o)
+  return id
+end
+function api.nvim_del_autocmd(id)
+  assert(own_groups[id], 'not an autocommand of nvim_create_autocmd() without a group')
+  own_groups[id] = nil
+  api.nvim_del_augroup_by_id(id)
 end
 
 local cmd = setmetatable({}, {
@@ -163,7 +235,7 @@ local opt = setmetatable({}, {
 })
 local opt_local = setmetatable({}, {
   __newindex = function(_, name, v)
-    host.wo[0][0][name] = v
+    host.setlocal(0, name, v)
   end,
 })
 
@@ -230,7 +302,7 @@ local shim = {
   lsp = { get_clients = function() return {} end },
   diagnostic = {
     get = function(buf)
-      return api.nvim_buf_get_extmarks(buf, host.create_namespace('goda_filer_diagnostics'), 0, -1)
+      return api.nvim_buf_get_extmarks(buf, host.namespace('goda_filer_diagnostics'), 0, -1)
     end,
   },
   keymap = {

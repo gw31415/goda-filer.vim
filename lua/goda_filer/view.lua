@@ -7,7 +7,7 @@ local plugin = require('goda_filer.plugin')
 local host = require('goda_filer.host')
 local util = require('goda_filer.util')
 
-local ns = host.create_namespace('goda_filer')
+local ns = host.namespace('goda_filer')
 
 -- The highlight groups of the core, and those that the plugins give
 -- (the capability highlights: name -> group to link to), as defaults.
@@ -41,8 +41,8 @@ function M.highlights()
     hl()
   end
 end
-host.create_autocmd('ColorScheme', {
-  group = host.create_augroup('goda_filer_highlights', {}),
+host.autocmd('ColorScheme', {
+  group = host.augroup('goda_filer_highlights'),
   callback = function()
     hl_rtp = nil
     M.highlights()
@@ -108,20 +108,17 @@ end
 -- icon, a text before the line's (prefix) and after it, and colours parts
 -- of the line (spans, as read).
 function M.decorate(buf, st)
-  if not host.buf_is_valid(buf) then
+  if not host.buf_valid(buf) then
     return
   end
   M.highlights()
-  host.buf_clear_namespace(buf, ns, 0, -1)
+  host.clear_marks(buf, ns)
   local icons = plugin.with('icon')
   local labeled = st.root and st.root.labeled
-  local lines = host.buf_get_lines(buf, 0, -1, false)
+  local lines = host.get_lines(buf, 1)
   -- The root read empty, and nothing typed: say so on its one line.
   if #lines == 1 and lines[1] == '' and st.base and #st.base.lines == 0 then
-    pcall(host.buf_set_extmark, buf, ns, 0, 0, {
-      virt_text = { { M.empty_text(st.root and st.root.hidden_count), 'GodaFilerEmpty' } },
-      virt_text_pos = 'eol',
-    })
+    pcall(host.mark_after, buf, ns, 1, { { M.empty_text(st.root and st.root.hidden_count), 'GodaFilerEmpty' } }, 4096)
   end
   for i, line in ipairs(lines) do
     if util.trim(line) ~= '' then
@@ -131,7 +128,7 @@ function M.decorate(buf, st)
       -- FileType that never came) it would show.
       if p.id then
         local from = #line:match('^[ \t]*')
-        pcall(host.buf_set_extmark, buf, ns, i - 1, from, { end_col = p.col, conceal = '' })
+        pcall(host.mark_hide, buf, ns, i, from, p.col)
       end
       local meta = p.id and st.meta[p.id]
       local dir = p.dir or (meta and (meta.type == 'dir' or meta.linkdir))
@@ -168,11 +165,7 @@ function M.decorate(buf, st)
         table.insert(before, { meta.mark.prefix, (meta.mark.prefix_group or '') ~= '' and meta.mark.prefix_group or 'Comment' })
       end
       if #before > 0 then
-        pcall(host.buf_set_extmark, buf, ns, i - 1, p.col, {
-          virt_text = before,
-          virt_text_pos = 'inline',
-          priority = 100,
-        })
+        pcall(host.mark_inline, buf, ns, i, p.col, before, 100)
       end
       -- What saving does to it: new, a copy, moved or renamed.
       local state = st.states and st.states[line] or (p.id and '' or 'new')
@@ -192,15 +185,11 @@ function M.decorate(buf, st)
         group = 'GodaFilerExecutable'
       end
       if group then
-        pcall(host.buf_set_extmark, buf, ns, i - 1, p.col, {
-          end_col = #line, hl_group = group, priority = 90,
-        })
+        pcall(host.mark_highlight, buf, ns, i, p.col, #line, group, 90)
       elseif meta and meta.mark and meta.mark.spans then
         -- Parts of the text the mark colours (as read).
         for _, s in ipairs(meta.mark.spans) do
-          pcall(host.buf_set_extmark, buf, ns, i - 1, p.col + s.col, {
-            end_col = math.min(p.col + s['end'], #line), hl_group = s.group, priority = 90,
-          })
+          pcall(host.mark_highlight, buf, ns, i, p.col + s.col, math.min(p.col + s['end'], #line), s.group, 90)
         end
       end
       if meta and meta.mark and meta.mark.text and meta.mark.text ~= '' then
@@ -210,17 +199,13 @@ function M.decorate(buf, st)
         table.insert(eol, { (#eol > 0 and ' ' or '') .. '→ ' .. meta.target, 'GodaFilerLinkTarget' })
       end
       if #eol > 0 then
-        pcall(host.buf_set_extmark, buf, ns, i - 1, 0, {
-          virt_text = eol, virt_text_pos = 'eol', priority = 80,
-        })
+        pcall(host.mark_after, buf, ns, i, eol, 80)
       end
       -- An open directory read empty, with no line under it yet (a line
       -- being typed in it, even blank, is one): a line that says so.
       if p.id and st.base and st.base.empty and st.base.empty[p.id]
           and not (next and M.parse(next).indent > p.indent) then
-        pcall(host.buf_set_extmark, buf, ns, i - 1, 0, {
-          virt_lines = { { { string.rep(' ', p.indent + 2) .. M.empty_text(meta and meta.hidden), 'GodaFilerEmpty' } } },
-        })
+        pcall(host.mark_below, buf, ns, i, { { string.rep(' ', p.indent + 2) .. M.empty_text(meta and meta.hidden), 'GodaFilerEmpty' } })
       end
     end
   end
@@ -262,7 +247,7 @@ end
 -- common start and end (so that marks and the cursor stay where they are).
 -- Returns false when nothing changed.
 function M.replace(buf, texts)
-  local old = host.buf_get_lines(buf, 0, -1, false)
+  local old = host.get_lines(buf, 1)
   local a = 0
   while a < #old and a < #texts and old[a + 1] == texts[a + 1] do
     a = a + 1
@@ -274,7 +259,7 @@ function M.replace(buf, texts)
   while b < #old - a and b < #texts - a and old[#old - b] == texts[#texts - b] do
     b = b + 1
   end
-  host.buf_set_lines(buf, a, #old - b, false, util.list_slice(texts, a + 1, #texts - b))
+  host.set_lines(buf, a + 1, #old - b, util.list_slice(texts, a + 1, #texts - b))
   return true
 end
 
@@ -297,7 +282,7 @@ function M.reset(buf, texts)
   M.unrecorded(buf, function()
     if not M.replace(buf, texts) then
       -- No change: one that changes nothing, to drop the history.
-      host.buf_set_lines(buf, 0, 1, false, host.buf_get_lines(buf, 0, 1, false))
+      host.set_lines(buf, 1, 1, host.get_lines(buf, 1, 1))
     end
   end)
   host.bo[buf].modified = false
@@ -309,20 +294,20 @@ end
 -- (ftplugin/goda_filer). Folds are off: the directories open and close
 -- as lines (zo, zc), and a fold of 'foldmethod' would hide them.
 function M.window_options(win)
-  host.wo[win][0].conceallevel = 2
-  host.wo[win][0].concealcursor = 'nvic'
-  host.wo[win][0].foldenable = false
+  host.setlocal(win, 'conceallevel', 2)
+  host.setlocal(win, 'concealcursor', 'nvic')
+  host.setlocal(win, 'foldenable', false)
 end
 
 -- meta (st.meta, optional) gives the names of the lines whose text is a
 -- label.
 function M.cursor_to_name(buf, name, meta)
-  for i, line in ipairs(host.buf_get_lines(buf, 0, -1, false)) do
+  for i, line in ipairs(host.get_lines(buf, 1)) do
     local p = M.parse(line)
     local m = meta and p.id and meta[p.id]
     if (m and m.depth == 0 and m.name or p.name) == name then
       for _, win in ipairs(host.fn.win_findbuf(buf)) do
-        host.win_set_cursor(win, { i, 0 })
+        host.set_cursor(win, i, 0)
       end
       return
     end

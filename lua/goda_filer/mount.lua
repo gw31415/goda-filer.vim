@@ -28,7 +28,7 @@ local function base()
     tmp = '/tmp'
   end
   local dir = util.joinpath(tmp, 'goda-filer-' .. host.getuid())
-  local st = host.fs_lstat(dir)
+  local st = host.lstat(dir)
   if st and (st.type ~= 'directory' or st.uid ~= host.getuid() or st.mode % 64 ~= 0) then
     error(dir .. ' is not only yours (it must be yours, with mode 0700)', 0)
   end
@@ -50,36 +50,21 @@ local function read(p)
 end
 
 local function exists(p)
-  return host.fs_stat(p) ~= nil
+  return host.stat(p) ~= nil
 end
-
--- flock(2), through the FFI of LuaJIT (nil in a Neovim built without it).
-local has_ffi, ffi = pcall(require, 'ffi')
-if has_ffi then
-  pcall(ffi.cdef, 'int flock(int fd, int operation);')
-end
-local LOCK_EX, LOCK_NB, LOCK_UN = 2, 4, 8
 
 local pid_of
 
 -- The mount process of state lives: it holds the lock of state for its
--- life (a pid alone may be another process's after it died). Without
--- flock(2), whether its pid lives.
+-- life (a pid alone may be another process's after it died). When the
+-- editor cannot tell a lock (no flock(2)), whether its pid lives.
 local function serving(state)
-  if not has_ffi then
+  local held = host.locked(util.joinpath(state, 'lock'))
+  if held == nil then
     local pid = pid_of(state)
     return pid ~= nil and (host.kill(pid, 0) == 0)
   end
-  local fd = host.fs_open(util.joinpath(state, 'lock'), 'r', 0)
-  if not fd then
-    return false
-  end
-  local free = ffi.C.flock(fd, LOCK_EX + LOCK_NB) == 0
-  if free then
-    ffi.C.flock(fd, LOCK_UN)
-  end
-  host.fs_close(fd)
-  return not free
+  return held
 end
 
 pid_of = function(state)
@@ -157,7 +142,7 @@ local function watch()
     for state, root in pairs(known) do
       if not exists(state) then
         known[state] = nil
-        host.exec_autocmds('User', { pattern = 'GodaFilerUnmount', modeline = false, data = { root = root } })
+        host.fire_user('GodaFilerUnmount', { root = root })
       end
     end
   end) or false
@@ -168,23 +153,7 @@ local function mounted(state, root)
     known[state] = root
     watch()
   end
-  host.exec_autocmds('User', {
-    pattern = 'GodaFilerMount',
-    modeline = false,
-    data = { root = root, dir = util.joinpath(state, 'm') },
-  })
-end
-
--- touch makes p, or sets its time to now.
-local function touch(p)
-  local fd = host.fs_open(p, 'a', 384) -- 0600
-  if not fd then
-    return false
-  end
-  host.fs_close(fd)
-  local now = os.time()
-  host.fs_utime(p, now, now)
-  return true
+  host.fire_user('GodaFilerMount', { root = root, dir = util.joinpath(state, 'm') })
 end
 
 -- start mounts root (or joins its mount) with hold; cb(err).
@@ -193,7 +162,7 @@ local function start(state, root, hold, cb)
     serving(state)
     and exists(util.joinpath(state, 'ready'))
     and not exists(util.joinpath(state, 'closing'))
-    and touch(util.joinpath(state, 'holds', hold))
+    and host.touch(util.joinpath(state, 'holds', hold))
   then
     return cb(nil)
   end

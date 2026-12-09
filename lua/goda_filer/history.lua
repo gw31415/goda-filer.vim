@@ -42,7 +42,7 @@ local function walk(list, prefix, cur)
 end
 
 local function lines_of(buf)
-  return host.buf_get_lines(buf, 0, -1, false)
+  return host.get_lines(buf, 1)
 end
 
 -- The states of buf on its undo branch: texts indexed from 0 (the oldest
@@ -79,7 +79,7 @@ local function states(buf)
   end
   host.cmd('silent undo ' .. t.seq_cur)
   if not util.deep_equal(out[#path], now) or not util.deep_equal(lines_of(buf), now) then
-    host.buf_set_lines(buf, 0, -1, false, now)
+    host.set_lines(buf, 1, nil, now)
     return nil
   end
   return out, #path, nums
@@ -98,21 +98,21 @@ local function step(buf, a, b, line)
       return false
     end
     line = math.max(1, math.min(line, #a))
-    host.win_set_cursor(0, { line, 0 })
-    host.buf_set_lines(buf, line - 1, line, false, { a[line] })
+    host.set_cursor(0, line, 0)
+    host.set_lines(buf, line, line, { a[line] })
     return true
   end
   local h = hunks[1]
   local first = h[2] == 0 and h[1] + 1 or h[1]
   first = math.max(1, math.min(first, #a))
-  host.win_set_cursor(0, { first, 0 })
+  host.set_cursor(0, first, 0)
   for k = #hunks, 1, -1 do
     local sa1, ca, sb1, cb = unpack(hunks[k])
     local repl = util.list_slice(b, sb1, sb1 + cb - 1)
     if ca == 0 then
-      host.buf_set_lines(buf, sa1, sa1, false, repl)
+      host.set_lines(buf, sa1 + 1, sa1, repl)
     else
-      host.buf_set_lines(buf, sa1 - 1, sa1 - 1 + ca, false, repl)
+      host.set_lines(buf, sa1, sa1 - 1 + ca, repl)
     end
   end
   return true
@@ -148,7 +148,7 @@ function M.rebuild(buf, change, holds)
       new[i], hold[i] = change(old[i], holds[nums[i]])
     end
     host.bo[buf].undolevels = -1
-    host.buf_set_lines(buf, 0, -1, false, new[0])
+    host.set_lines(buf, 1, nil, new[0])
     host.bo[buf].undolevels = ul
     local seq = { [0] = 0 }
     out[seq[0]] = hold[0]

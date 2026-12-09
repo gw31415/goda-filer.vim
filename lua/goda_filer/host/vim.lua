@@ -1,6 +1,6 @@
 -- The adapter of Vim (lua/goda_filer/host/meta.lua), on the Lua interface
--- of Vim (:help lua, Vim 9.1.0071 or later with +lua). The fields of the
--- Neovim API do what the functions of Neovim do, with what Vim has.
+-- of Vim (:help lua, Vim 9.1.0071 or later with +lua): each field does
+-- what meta.lua says, with what Vim has.
 --
 -- The values of Vim script reach Lua as userdata (vim.list, vim.dict,
 -- funcref): every value to and from Vim goes through to_vim() and
@@ -9,9 +9,9 @@
 --   - no language server (has_lsp is false): the problems are text
 --     properties after their lines;
 --   - the changes of the text are told by lines (listener_add()), not by
---     bytes: watch_bytes() tells which lines changed, came and went, which
+--     bytes: watch_lines() tells which lines changed, came and went, which
 --     is what the hidden IDs are kept by;
---   - no ZZ detected (on_key): a ZZ saves, and the window stays;
+--   - no ZZ detected (on_typed): a ZZ saves, and the window stays;
 --   - no conceal by a text property: the IDs are hidden by the syntax only;
 --   - the data of a User event reaches only the callbacks of this adapter.
 --   - a global holds a Funcref only under a name with a capital (E704):
@@ -237,15 +237,6 @@ local function line_count(buf)
   return #info > 0 and info[1].linecount or 0
 end
 
--- A line index of the Neovim API (from 0; -1 the end) as a line number
--- from 1 below which it is.
-local function index(_, i, n)
-  if i < 0 then
-    return n + i + 1
-  end
-  return i
-end
-
 -- How alike two lines are: the length of their common start and end.
 ---@return integer
 local function alike(a, b)
@@ -281,10 +272,17 @@ local function moved(before, now, s, e)
   return false
 end
 
--- The buffers watched by watch_bytes(): buf -> the listener.
+-- A change listener_add() tells.
+---@class goda_filer.host.vim.Change
+---@field lnum integer
+---@field ["end"] integer
+---@field added integer
+---@field col integer
+
+-- The buffers watched by watch_lines(): buf -> the listener.
 local listeners = {}
 
-local function buf_get_lines(buf, s, e, strict)
+local function get_lines(buf, first, last)
   buf = bufnr(buf)
   if vfn.bufloaded(buf) == 0 then
     return {}
@@ -295,24 +293,18 @@ local function buf_get_lines(buf, s, e, strict)
     vfn.listener_flush(buf)
   end
   local n = line_count(buf)
-  s, e = index(buf, s, n), index(buf, e, n)
-  if strict and (s > n or e > n) then
-    error('Index out of bounds', 0)
-  end
-  if e <= s then
+  last = math.min(last or n, n)
+  if last < first then
     return {}
   end
-  return from_vim(vfn.getbufline(buf, s + 1, math.min(e, n)))
+  return from_vim(vfn.getbufline(buf, first, last))
 end
 
-local function buf_set_lines(buf, s, e, strict, lines)
+local function set_lines(buf, first, last, lines)
   buf = bufnr(buf)
   local n = line_count(buf)
-  s, e = index(buf, s, n), index(buf, e, n)
-  if strict and (s > n or e > n) then
-    error('Index out of bounds', 0)
-  end
-  s, e = math.min(s, n), math.min(math.max(e, s), n)
+  local s = math.min(first - 1, n)
+  local e = math.min(math.max(last or n, s), n)
   -- As one change: the lines replaced by the new ones, then the rest put
   -- in or taken out.
   local k = math.min(e - s, #lines) --[[@as integer]]
@@ -340,7 +332,7 @@ local function buf_set_lines(buf, s, e, strict, lines)
   end
 end
 
-local function buf_get_name(buf)
+local function buf_name(buf)
   local name = vfn.bufname(bufnr(buf))
   if name == '' or name:match('^%a[%w+.-]*://') then
     return name
@@ -348,14 +340,10 @@ local function buf_get_name(buf)
   return vfn.fnamemodify(name, ':p')
 end
 
-local function buf_delete(buf, opts)
-  cmd(('%s %d'):format(opts and opts.unload and 'bunload!' or 'bwipeout!', bufnr(buf)))
-end
-
-local function create_buf(listed, scratch)
+local function new_buf(scratch)
   local buf = vfn.bufadd('')
   vfn.bufload(buf)
-  vfn.setbufvar(buf, '&buflisted', listed and 1 or 0)
+  vfn.setbufvar(buf, '&buflisted', scratch and 0 or 1)
   if scratch then
     vfn.setbufvar(buf, '&buftype', 'nofile')
     vfn.setbufvar(buf, '&bufhidden', 'hide')
@@ -364,26 +352,24 @@ local function create_buf(listed, scratch)
   return buf
 end
 
-local function win_get_cursor(win)
+local function cursor(win)
   if win == 0 then
-    return { vfn.line('.'), vfn.col('.') - 1 }
+    return vfn.line('.'), vfn.col('.') - 1
   end
   local pos = vfn.getcurpos(win)
-  return { pos[2], pos[3] - 1 }
+  return pos[2], pos[3] - 1
 end
 
-local function win_set_cursor(win, pos)
-  local row, col = pos[1], pos[2]
-  local f = function()
-    if row < 1 or row > vfn.line('$') then
+local function set_cursor(win, lnum, col)
+  win_call(win, function()
+    if lnum < 1 or lnum > vfn.line('$') then
       error('Cursor position outside buffer', 0)
     end
-    vfn.cursor(row, col + 1)
-  end
-  win_call(win, f)
+    vfn.cursor(lnum, col + 1)
+  end)
 end
 
-local function win_close(win, force)
+local function close_win(win)
   if vfn.win_gettype(win) == 'popup' then
     vfn.popup_close(win)
     return
@@ -392,12 +378,10 @@ local function win_close(win, force)
   if nr == 0 then
     error('Invalid window id: ' .. tostring(win), 0)
   end
-  cmd(nr .. 'close' .. (force and '!' or ''))
+  cmd(nr .. 'close!')
 end
 
--- Parse a command line, as far as the plugin asks: {cmd (the full name),
--- nextcmd (after a |)}; an error for a line that is not a command.
-local function parse_cmd(line)
+local function command_name(line)
   local rest = line:gsub('^[%s:]*', '')
   -- A range.
   rest = rest:gsub("^[%d%.%$%%,;'<>+%-]*", ''):gsub('^%s*', '')
@@ -414,29 +398,20 @@ local function parse_cmd(line)
   if bar then
     next = after:sub(bar + 1):gsub('^%s*', '')
   end
-  return { cmd = full, nextcmd = next }
+  return full, next
 end
 
 -- Autocommands: by number, run by _au(). The data of a User event, for
 -- the callbacks.
 local autocmds = {}
 local event_data
-local group_names, group_ids, next_group = {}, {}, 0
 
-local function create_augroup(name, opts)
-  if not group_ids[name] then
-    next_group = next_group + 1
-    group_ids[name], group_names[next_group] = next_group, name
-  end
-  if not opts or opts.clear ~= false then
-    cmd('augroup ' .. name .. ' | autocmd! | augroup END')
-  else
-    cmd('augroup ' .. name .. ' | augroup END')
-  end
-  return group_ids[name]
+local function augroup(name)
+  cmd('augroup ' .. name .. ' | autocmd! | augroup END')
+  return name
 end
 
-local function create_autocmd(events, opts)
+local function autocmd(events, opts)
   if type(events) == 'string' then
     events = { events }
   end
@@ -444,16 +419,14 @@ local function create_autocmd(events, opts)
   for _, event in ipairs(events) do
     id = register(nil)
     calls[id] = nil
-    autocmds[id] = { event = event, callback = opts.callback, group = opts.group }
+    autocmds[id] = { event = event, callback = opts.callback }
     local entry = {
       event = event,
       cmd = 'lua require("goda_filer.host.vim")._au(' .. id .. ')',
       once = opts.once and 1 or 0,
       nested = opts.nested and 1 or 0,
     }
-    if opts.group then
-      entry.group = type(opts.group) == 'number' and group_names[opts.group] or opts.group
-    end
+    entry.group = opts.group
     if opts.buffer then
       entry.bufnr = bufnr(opts.buffer)
     else
@@ -463,28 +436,25 @@ local function create_autocmd(events, opts)
       error('cannot add the autocommand ' .. event, 0)
     end
   end
-  return id
 end
 
-local function exec_autocmds(event, opts)
-  local pattern = opts and opts.pattern or ''
-  if vfn.exists('#' .. event .. (pattern ~= '' and '#' .. pattern or '')) == 0 then
+local function fire_user(pattern, data)
+  if vfn.exists('#User#' .. pattern) == 0 then
     return
   end
   local was = event_data
-  event_data = opts and opts.data
-  local ok, e = pcall(cmd, ('doautocmd %s %s %s'):format(opts and opts.modeline == false and '<nomodeline>' or '',
-    event, vfn.fnameescape(pattern)))
+  event_data = data
+  local ok, e = pcall(cmd, 'doautocmd <nomodeline> User ' .. vfn.fnameescape(pattern))
   event_data = was
   if not ok then
     error(e, 0)
   end
 end
 
-local function get_autocmds(opts)
+local function autocmd_patterns(event)
   local out = {}
-  for _, a in ipairs(call('autocmd_get', { { event = opts.event } }, 1)) do
-    out[#out + 1] = { buflocal = a.bufnr ~= nil, pattern = a.pattern, event = a.event, group_name = a.group }
+  for _, a in ipairs(call('autocmd_get', { { event = event } }, 1)) do
+    out[#out + 1] = { buflocal = a.bufnr ~= nil, pattern = a.pattern }
   end
   return out
 end
@@ -493,9 +463,7 @@ end
 -- namespace, highlight and priority.
 local namespaces, next_ns = {}, 0
 local ns_types = {}
-local next_mark = 0
-
-local function create_namespace(name)
+local function namespace(name)
   if name ~= '' and namespaces[name] then
     return namespaces[name]
   end
@@ -523,43 +491,40 @@ local function prop_type(ns, group, priority)
   return name
 end
 
-local function buf_set_extmark(buf, ns, row, col, opts)
-  buf = bufnr(buf)
-  next_mark = next_mark + 1
-  local lnum = row + 1
-  if opts.virt_text then
-    for _, chunk in ipairs(opts.virt_text) do
-      local p = { type = prop_type(ns, chunk[2], opts.priority), bufnr = buf, text = chunk[1] }
-      if opts.virt_text_pos == 'inline' then
-        call('prop_add', { lnum, col + 1, p }, 3)
-      else
-        p.text_align = 'after'
-        p.text_padding_left = 1
-        call('prop_add', { lnum, 0, p }, 3)
-      end
-    end
-  end
-  if opts.virt_lines then
-    for _, vl in ipairs(opts.virt_lines) do
-      local text, group = {}, nil
-      for _, chunk in ipairs(vl) do
-        text[#text + 1] = chunk[1]
-        group = group or chunk[2]
-      end
-      call('prop_add', { lnum, 0, { type = prop_type(ns, group, opts.priority), bufnr = buf,
-        text = table.concat(text), text_align = 'below' } }, 3)
-    end
-  end
-  if opts.hl_group and opts.end_col then
-    if opts.end_col > col then
-      call('prop_add', { lnum, col + 1, { type = prop_type(ns, opts.hl_group, opts.priority), bufnr = buf,
-        end_col = opts.end_col + 1 } }, 3)
-    end
-  end
-  return next_mark
+local function add_prop(buf, ns, lnum, col, props, group, priority)
+  props.type = prop_type(ns, group, priority)
+  props.bufnr = bufnr(buf)
+  call('prop_add', { lnum, col, props }, 3)
 end
 
-local function buf_clear_namespace(buf, ns, s, e)
+local function mark_highlight(buf, ns, lnum, col, end_col, group, priority)
+  if end_col > col then
+    add_prop(buf, ns, lnum, col + 1, { end_col = end_col + 1 }, group, priority)
+  end
+end
+
+local function mark_inline(buf, ns, lnum, col, chunks, priority)
+  for _, c in ipairs(chunks) do
+    add_prop(buf, ns, lnum, col + 1, { text = c[1] }, c[2], priority)
+  end
+end
+
+local function mark_after(buf, ns, lnum, chunks, priority)
+  for _, c in ipairs(chunks) do
+    add_prop(buf, ns, lnum, 0, { text = c[1], text_align = 'after', text_padding_left = 1 }, c[2], priority)
+  end
+end
+
+local function mark_below(buf, ns, lnum, chunks)
+  local text, group = {}, nil
+  for _, c in ipairs(chunks) do
+    text[#text + 1] = c[1]
+    group = group or c[2]
+  end
+  add_prop(buf, ns, lnum, 0, { text = table.concat(text), text_align = 'below' }, group, 0)
+end
+
+local function clear_marks(buf, ns)
   buf = bufnr(buf)
   local types = {}
   for name in pairs(ns_types[ns] or {}) do
@@ -569,11 +534,7 @@ local function buf_clear_namespace(buf, ns, s, e)
   if #types == 0 or n == 0 or vfn.bufloaded(buf) == 0 then
     return
   end
-  s, e = index(buf, s, n), index(buf, e, n)
-  if e <= s then
-    return
-  end
-  call('prop_remove', { { types = types, bufnr = buf, all = 1 }, s + 1, math.min(e, n) }, 3)
+  call('prop_remove', { { types = types, bufnr = buf, all = 1 }, 1, n }, 3)
 end
 
 -- Options and variables, as vim.bo and the rest of Neovim.
@@ -719,19 +680,15 @@ local v = setmetatable({}, {
 
 local levels = { TRACE = 0, DEBUG = 1, INFO = 2, WARN = 3, ERROR = 4, OFF = 5 }
 
-local function echo(chunks, history, opts)
-  local text, group = {}, nil
-  for _, c in ipairs(chunks) do
-    text[#text + 1] = c[1]
-    group = group or c[2]
-  end
-  local msg = table.concat(text)
-  if opts and opts.err then
+local function echo(text, opts, group)
+  local history = opts and opts.history
+  if opts and opts.error then
     group = group or 'ErrorMsg'
-    gdict.goda_filer_host_msg = msg
+    history = true
+    gdict.goda_filer_host_msg = text
     cmd('let v:errmsg = g:goda_filer_host_msg')
   end
-  gdict.goda_filer_host_msg = msg
+  gdict.goda_filer_host_msg = text
   cmd(('echohl %s | %s g:goda_filer_host_msg | echohl None'):format(group or 'None', history and 'echomsg' or 'echo'))
   gdict.goda_filer_host_msg = nil
 end
@@ -739,7 +696,7 @@ end
 local function notify(msg, level)
   local group = (level or 0) >= levels.ERROR and 'ErrorMsg' or (level or 0) >= levels.WARN and 'WarningMsg' or nil
   for line in (tostring(msg) .. '\n'):gmatch('(.-)\n') do
-    echo({ { line, group } }, true, {})
+    echo(line, { history = true }, group)
   end
 end
 
@@ -768,23 +725,25 @@ local diag_ns
 
 ---@type goda_filer.host.Api
 local editor = {
-  buf_get_lines = buf_get_lines,
-  buf_set_lines = buf_set_lines,
-  buf_line_count = line_count,
-  buf_get_name = buf_get_name,
-  buf_set_name = function(buf, name)
+  get_lines = get_lines,
+  set_lines = set_lines,
+  line_count = line_count,
+  buf_name = buf_name,
+  set_buf_name = function(buf, name)
     buf_call(buf, function()
       cmd('keepalt file ' .. vfn.fnameescape(name))
     end)
   end,
-  buf_is_valid = function(buf)
+  buf_valid = function(buf)
     return vfn.bufexists(bufnr(buf)) == 1
   end,
-  buf_is_loaded = function(buf)
+  buf_loaded = function(buf)
     return vfn.bufloaded(bufnr(buf)) == 1
   end,
-  buf_delete = buf_delete,
-  create_buf = create_buf,
+  wipe_buf = function(buf)
+    cmd('bwipeout! ' .. bufnr(buf))
+  end,
+  new_buf = new_buf,
   list_bufs = function()
     local out = {}
     for _, info in ipairs(fn.getbufinfo()) do
@@ -793,14 +752,13 @@ local editor = {
     return out
   end,
   buf_call = buf_call,
-  buf_get_mark = function(buf, name)
-    local pos = fn.getpos("'" .. name)
+  mark = function(buf, name)
     if bufnr(buf) ~= current_buf() then
-      pos = buf_call(buf, function() return fn.getpos("'" .. name) end)
+      return buf_call(buf, function() return vfn.line("'" .. name) end)
     end
-    return { pos[2], math.max(pos[3] - 1, 0) --[[@as integer]] }
+    return vfn.line("'" .. name)
   end,
-  buf_get_keymap = function(buf, mode)
+  buf_maps = function(buf, mode)
     return buf_call(buf, function()
       local out = {}
       for _, m in ipairs(fn.maplist()) do
@@ -811,54 +769,63 @@ local editor = {
       return out
     end)
   end,
-  get_current_buf = current_buf,
-  get_current_win = function()
-    return vfn.win_getid()
-  end,
-  get_current_line = function()
+  current_buf = current_buf,
+  current_line = function()
     return vfn.getline('.')
   end,
-  win_get_buf = function(win)
+
+  current_win = function()
+    return vfn.win_getid()
+  end,
+  win_buf = function(win)
     return vfn.winbufnr(win == 0 and vfn.win_getid() or win)
   end,
-  win_is_valid = function(win)
+  win_valid = function(win)
     return vfn.win_gettype(win) ~= 'unknown'
   end,
-  win_close = win_close,
+  close_win = close_win,
   win_call = win_call,
   list_wins = function()
     local out = {}
     for _, w in ipairs(fn.getwininfo()) do
-      out[#out + 1] = w.winid
+      if w.tabnr == vfn.tabpagenr() then
+        out[#out + 1] = w.winid
+      end
     end
     return out
   end,
-  win_get_cursor = win_get_cursor,
-  win_set_cursor = win_set_cursor,
-  get_mode = function()
-    return { mode = vfn.mode() }
+  cursor = cursor,
+  set_cursor = set_cursor,
+  mode = function()
+    return vfn.mode()
   end,
-  get_runtime_file = function(name, all)
-    local found = fn.globpath(vfn.eval('&runtimepath'), name, 0, 1)
-    return all and found or { found[1] }
+  runtime_files = function(pattern)
+    return fn.globpath(vfn.eval('&runtimepath'), pattern, 0, 1)
   end,
-  echo = echo,
-  parse_cmd = parse_cmd,
 
-  create_autocmd = create_autocmd,
-  create_augroup = create_augroup,
-  del_augroup_by_name = function(name)
+  echo = function(text, opts)
+    echo(text, opts)
+  end,
+  command_name = command_name,
+
+  autocmd = autocmd,
+  augroup = augroup,
+  del_augroup = function(name)
     if vfn.exists('#' .. name) == 0 then
       error('E367: No such group: "' .. name .. '"', 0)
     end
     cmd('autocmd! ' .. name .. ' | augroup! ' .. name)
   end,
-  exec_autocmds = exec_autocmds,
-  get_autocmds = get_autocmds,
+  fire_user = fire_user,
+  autocmd_patterns = autocmd_patterns,
 
-  create_namespace = create_namespace,
-  buf_set_extmark = buf_set_extmark,
-  buf_clear_namespace = buf_clear_namespace,
+  namespace = namespace,
+  clear_marks = clear_marks,
+  mark_hide = function() end,
+  mark_highlight = mark_highlight,
+  mark_inline = mark_inline,
+  mark_after = mark_after,
+  mark_below = mark_below,
 }
 
 ---@type goda_filer.host.Vars
@@ -890,8 +857,6 @@ local vars = {
 ---@type goda_filer.host.Features
 local features = {
   has_lsp = false,
-  from_vim = from_vim,
-  to_vim = to_vim,
 
   hl_default_link = function(name, link)
     cmd(('highlight default link %s %s'):format(name, link))
@@ -948,11 +913,9 @@ local features = {
       end
     end
   end,
-  -- listener_add() tells the changes by lines: {lnum, end, added, col}
-  -- given as on_bytes() would tell them, as far as lines go (the byte
-  -- columns and lengths are those of the first column, or 0). The listener
-  -- ends when the buffer is unloaded (on_detach).
-  watch_bytes = function(buf, on_bytes, on_detach)
+  -- listener_add() tells the changes by lines: {lnum, end, added, col}.
+  -- The listener ends when the buffer is unloaded (on_detach).
+  watch_lines = function(buf, on_change, on_detach)
     buf = bufnr(buf)
     if listeners[buf] then
       return true
@@ -961,35 +924,30 @@ local features = {
     local before = from_vim(vfn.getbufline(buf, 1, '$'))
     local id = vfn.listener_add(function(vb, _, _, _, changes)
       local bn = tonumber(vb) --[[@as integer]]
-      local tick = vfn.getbufvar(bn, 'changedtick')
-      -- (the arguments of on_bytes(), but the first two)
-      local function emit(...)
-        on_bytes(nil, bn, ...)
-      end
-      changes = from_vim(changes)
+      changes = from_vim(changes) ---@type goda_filer.host.vim.Change[]
       local now = from_vim(vfn.getbufline(bn, 1, '$'))
-      local c = changes[1]
+      local c = changes[1] or { lnum = 0, ['end'] = 0, added = -1, col = 0 }
       if #changes == 1 and c.added == 0 and c['end'] - c.lnum > 1 and moved(before, now, c.lnum, c['end'] - 1) then
         -- Lines moved in it (:move tells a change of the lines): lines
-        -- gone and lines come, as Neovim tells it.
+        -- gone and lines come.
         local n = c['end'] - c.lnum
-        emit(tick, c.lnum - 1, 0, 0, n, 0, 0, 0, 0)
-        emit(tick, c.lnum - 1, 0, 0, 0, 0, 0, n, 0)
+        on_change(bn, c.lnum, false, n, 0)
+        on_change(bn, c.lnum, false, 0, n)
         changes = {}
       end
       before = now
       for _, ch in ipairs(changes) do
-        local row, old = ch.lnum - 1, ch['end'] - ch.lnum
-        local new = old + ch.added
+        local old = (ch['end'] - ch.lnum) --[[@as integer]]
+        local new = (old + ch.added) --[[@as integer]]
         if ch.added == 0 then
           for k = 0, old - 1 do
-            emit(tick, row + k, k == 0 and ch.col - 1 or 0, 0, 0, 0, 0, 0, 0)
+            on_change(bn, ch.lnum + k, true, 0, 0)
           end
         elseif old == 0 or new == 0 or ch.col <= 1 then
-          emit(tick, row, 0, 0, old, 0, 0, new, 0)
+          on_change(bn, ch.lnum, false, old, new)
         else
           -- Inside the first line (J): it stays, the others go and come.
-          emit(tick, row, ch.col - 1, 0, old - 1, 0, 0, new - 1, 0)
+          on_change(bn, ch.lnum, true, old - 1, new - 1)
         end
       end
     end, buf)
@@ -997,16 +955,19 @@ local features = {
       return false
     end
     listeners[buf] = id
-    create_autocmd('BufUnload', { buffer = buf, once = true, callback = function()
+    autocmd('BufUnload', { buffer = buf, once = true, callback = function()
       if listeners[buf] == id then
         listeners[buf] = nil
         pcall(vfn.listener_remove, id)
-        on_detach(nil, buf)
+        on_detach(buf)
       end
     end })
     return true
   end,
-  on_key = function() end,
+  on_typed = function() end,
+  setlocal = function(win, name, value)
+    win_call(win, function() let('&l:' .. name, opt_arg(value)) end)
+  end,
   dialog = function(buf, title, width, height)
     local win = call('popup_create', { buf, {
       title = ' ' .. title .. ' ', border = {}, padding = { 0, 1, 0, 1 }, pos = 'center',
@@ -1052,7 +1013,7 @@ local features = {
     return job
   end,
   buf_uri = function(buf)
-    local name = buf_get_name(buf)
+    local name = buf_name(buf)
     if name:match('^%a[%w+.-]*:') then
       return name
     end
@@ -1062,11 +1023,10 @@ local features = {
   lsp_detach = function() end,
   lsp_stop_all = function() end,
   set_diagnostics = function(buf, list)
-    diag_ns = diag_ns or create_namespace('goda_filer_diagnostics')
-    buf_clear_namespace(buf, diag_ns, 0, -1)
+    diag_ns = diag_ns or namespace('goda_filer_diagnostics')
+    clear_marks(buf, diag_ns)
     for _, d in ipairs(list) do
-      pcall(buf_set_extmark, buf, diag_ns, d.lnum, d.col, { virt_text = { { '■ ' .. d.message,
-        diag_types[d.severity or 1] or 'ErrorMsg' } }, virt_text_pos = 'eol' })
+      pcall(mark_after, buf, diag_ns, d.lnum, { { '■ ' .. d.message, diag_types[d.severity or 1] or 'ErrorMsg' } }, 0)
     end
   end,
 }
@@ -1114,28 +1074,38 @@ end
 
 ---@type goda_filer.host.Files
 local files = {
-  fs_open = function(path, flags, mode)
+  stat = function(path)
+    return stat(path, true)
+  end,
+  lstat = function(path)
+    return stat(path, false)
+  end,
+  locked = function(path)
     if not has_ffi then
       return nil
     end
-    local f = flags == 'r' and O_RDONLY or O_WRONLY + O_CREAT + O_APPEND
-    local fd = ffi.C.open(path, f, mode)
-    return fd >= 0 and fd or nil
-  end,
-  fs_close = function(fd)
-    return has_ffi and ffi.C.close(fd) == 0 or nil
-  end,
-  fs_utime = function(path)
-    if has_ffi then
-      return ffi.C.utimes(path, nil) == 0 or nil
+    local fd = ffi.C.open(path, O_RDONLY, 0)
+    if fd < 0 then
+      return false
     end
-    return sh({ 'touch', path }) ~= nil or nil
+    local held = L.flock_held(fd)
+    ffi.C.close(fd)
+    return held
   end,
-  fs_stat = function(path)
-    return stat(path, true)
-  end,
-  fs_lstat = function(path)
-    return stat(path, false)
+  touch = function(path)
+    if has_ffi then
+      local fd = ffi.C.open(path, O_WRONLY + O_CREAT + O_APPEND, 384) -- 0600
+      if fd < 0 then
+        return false
+      end
+      ffi.C.close(fd)
+      return ffi.C.utimes(path, nil) == 0
+    end
+    if not sh({ 'touch', path }) then
+      return false
+    end
+    vfn.setfperm(path, 'rw-------')
+    return true
   end,
   getuid = function()
     if has_ffi then

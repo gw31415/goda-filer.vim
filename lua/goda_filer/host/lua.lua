@@ -117,4 +117,25 @@ function M.inspect(v, seen)
   return #parts == 0 and '{}' or '{ ' .. table.concat(parts, ', ') .. ' }'
 end
 
+-- flock(2), through the FFI of LuaJIT: whether another process holds a
+-- lock on the open file fd (nil without the FFI).
+local has_ffi, ffi = pcall(require, 'ffi')
+if has_ffi then
+  pcall(ffi.cdef, 'int flock(int fd, int operation);')
+end
+local LOCK_EX, LOCK_NB, LOCK_UN = 2, 4, 8
+
+---@param fd integer
+---@return boolean?
+function M.flock_held(fd)
+  if not has_ffi then
+    return nil
+  end
+  local free = ffi.C.flock(fd, LOCK_EX + LOCK_NB) == 0
+  if free then
+    ffi.C.flock(fd, LOCK_UN)
+  end
+  return not free
+end
+
 return M

@@ -15,7 +15,6 @@
 --
 -- The Go side (the plugin "filer" of goda.vim) lists, plans and applies;
 -- this side shows and edits.
-local unpack = unpack or table.unpack ---@diagnostic disable-line: deprecated
 local view = require('goda_filer.view')
 local confirm = require('goda_filer.confirm')
 local config = require('goda_filer.config')
@@ -71,14 +70,14 @@ end
 -- <expr> map): tried on a scratch buffer of the plugin's.
 local probe
 local function text_locked()
-  if not (probe and host.buf_is_valid(probe)) then
-    local ok, b = pcall(host.create_buf, false, true)
+  if not (probe and host.buf_valid(probe)) then
+    local ok, b = pcall(host.new_buf, true)
     if not ok then
       return true
     end
     probe = b
   end
-  local ok, err = pcall(host.buf_set_lines, probe, 0, -1, false, {})
+  local ok, err = pcall(host.set_lines, probe, 1, nil, {})
   return not ok and tostring(err):find('E565', 1, true) ~= nil
 end
 
@@ -191,17 +190,17 @@ local bufs = {}
 M._bufs = bufs
 
 local function is_filer(buf)
-  return bufs[buf] ~= nil and host.buf_is_valid(buf)
+  return bufs[buf] ~= nil and host.buf_valid(buf)
 end
 
 -- A filer buffer with its text: one unloaded (:bdelete) has none, and is
 -- read again when it is shown.
 local function live(buf)
-  return is_filer(buf) and host.buf_is_loaded(buf)
+  return is_filer(buf) and host.buf_loaded(buf)
 end
 
 local function lines_of(buf)
-  return host.buf_get_lines(buf, 0, -1, false)
+  return host.get_lines(buf, 1)
 end
 
 -- Whether the text of buf is lines. A buffer holds at least one line, so
@@ -257,8 +256,8 @@ local function settle(buf)
   end
   watch(buf)
   st.prev_seq = host.buf_call(buf, function() return host.fn.undotree().seq_last end)
-  if host.get_current_buf() == buf then
-    st.cur = host.win_get_cursor(0)[1]
+  if host.current_buf() == buf then
+    st.cur = (host.cursor(0))
   end
 end
 
@@ -304,7 +303,7 @@ local function reindent_put(buf)
     return
   end
   local new = lines_of(buf)
-  local s, k = paste.inserted(st.prev, new, host.buf_get_mark(buf, '[')[1])
+  local s, k = paste.inserted(st.prev, new, host.mark(buf, '['))
   if not s then
     return
   end
@@ -314,38 +313,34 @@ local function reindent_put(buf)
   end
   -- One undo step with the put.
   pcall(host.cmd, 'undojoin')
-  host.buf_set_lines(buf, s - 1, s - 1 + k, false, block)
-  local row = host.win_get_cursor(0)[1]
+  host.set_lines(buf, s, s - 1 + k, block)
+  local row = (host.cursor(0))
   if row >= s and row < s + k then
-    host.win_set_cursor(0, { row, view.parse(block[row - s + 1]).col })
+    host.set_cursor(0, row, view.parse(block[row - s + 1]).col)
   end
 end
 
--- Where each line of buf came from since settle(), told by on_bytes:
+-- Where each line of buf came from since settle(), told by watch_lines:
 -- st.rows[i] = {o = the index of the line in st.prev it is (nil for a line
 -- put in), inline = true when text changed inside it (cc, :s, <C-a>,
 -- <BS>, I)}. A change of whole lines (dd, p, Vp, O) removes and puts in
 -- lines; a change inside lines (J, <CR> in a name, o) keeps the first.
-local function touch(st, row, col, old_rows, old_col, new_rows, new_col)
+local function touch(st, lnum, inside, removed, added)
   local rows = st.rows
   if not rows then
     return
   end
-  if old_rows == 0 and new_rows == 0 then
-    if rows[row + 1] then
-      rows[row + 1].inline = true
+  local first = lnum
+  if inside then
+    if rows[lnum] then
+      rows[lnum].inline = true
     end
-    return
+    first = lnum + 1
   end
-  local whole = col == 0 and old_col == 0 and new_col == 0
-  local first = whole and row + 1 or row + 2
-  if not whole and rows[row + 1] then
-    rows[row + 1].inline = true
-  end
-  for _ = 1, old_rows do
+  for _ = 1, removed do
     table.remove(rows, first)
   end
-  for _ = 1, new_rows do
+  for _ = 1, added do
     table.insert(rows, math.min(first, #rows + 1), {})
   end
 end
@@ -354,18 +349,18 @@ end
 -- end the watch.
 local watching = {}
 watch = function(buf)
-  if watching[buf] or not host.buf_is_loaded(buf) then
+  if watching[buf] or not host.buf_loaded(buf) then
     return
   end
-  watching[buf] = host.watch_bytes(buf, function(_, b, _, row, col, _, old_rows, old_col, _, new_rows, new_col)
+  watching[buf] = host.watch_lines(buf, function(b, lnum, inside, removed, added)
     local st = bufs[b]
     if st then
-      touch(st, row, col, old_rows, old_col, new_rows, new_col)
+      touch(st, lnum, inside, removed, added)
     end
-  end, function(_, b)
+  end, function(b)
     watching[b] = nil
     host.schedule(function()
-      if bufs[b] and host.buf_is_valid(b) then
+      if bufs[b] and host.buf_valid(b) then
         watch(b)
       end
     end)
@@ -467,13 +462,13 @@ local function keep_ids(buf)
   end
   host.buf_call(buf, function()
     pcall(host.cmd, 'undojoin')
-    local here = host.get_current_buf() == buf
-    local row, col = unpack(host.win_get_cursor(0))
+    local here = host.current_buf() == buf
+    local row, col = host.cursor(0)
     for i, l in pairs(fix) do
       local old = new[i]
-      host.buf_set_lines(buf, i - 1, i, false, { l })
+      host.set_lines(buf, i, i, { l })
       if here and i == row then
-        host.win_set_cursor(0, { row, math.max(col + #l - #old, view.parse(l).col) })
+        host.set_cursor(0, row, math.max(col + #l - #old, view.parse(l).col))
       end
     end
   end)
@@ -586,7 +581,7 @@ local function recolor()
       local ds = {}
       for _, p in ipairs(probs[buf]) do
         table.insert(ds, {
-          lnum = p.line, col = p.col, end_col = p.end_col, severity = p.severity,
+          lnum = p.line + 1, col = p.col, end_col = p.end_col, severity = p.severity,
           code = p.code, message = p.message, source = 'goda-filer',
         })
       end
@@ -641,9 +636,7 @@ end
 local function read_event(buf, reason)
   local st = bufs[buf]
   if st then
-    host.exec_autocmds('User', {
-      pattern = 'GodaFilerRead', data = { buf = buf, spec = st.spec, reason = reason }, modeline = false,
-    })
+    host.fire_user('GodaFilerRead', { buf = buf, spec = st.spec, reason = reason })
   end
 end
 
@@ -738,8 +731,8 @@ local function set_filetype(buf, ft)
     host.bo[buf].filetype = ft
     return
   end
-  host.create_autocmd('BufWinEnter', {
-    group = host.create_augroup('goda_filer_filetype_' .. buf, { clear = true }),
+  host.autocmd('BufWinEnter', {
+    group = host.augroup('goda_filer_filetype_' .. buf),
     buffer = buf, once = true,
     callback = function()
       if host.bo[buf].filetype ~= ft then
@@ -770,7 +763,7 @@ local save
 -- the buffer stays modified, so :wq does not quit.
 local function write_error(e)
   local msg = tostring(e):gsub('^goda%-filer: ', '')
-  host.echo({ { 'goda-filer: ' .. msg } }, true, { err = true })
+  host.echo('goda-filer: ' .. msg, { history = true, error = true })
 end
 
 local function written_elsewhere(buf)
@@ -778,7 +771,7 @@ local function written_elsewhere(buf)
   if afile == '' then
     return nil
   end
-  local name = host.buf_get_name(buf)
+  local name = host.buf_name(buf)
   if afile == name or host.fn.fnamemodify(afile, ':p') == host.fn.fnamemodify(name, ':p') then
     return nil
   end
@@ -789,9 +782,9 @@ end
 local function setup_buffer(buf)
   buffer_options(buf)
   watch(buf)
-  local group = host.create_augroup('goda_filer_buf_' .. buf, { clear = true })
+  local group = host.augroup('goda_filer_buf_' .. buf)
   -- :edit reads the disk again, unless there are edits; :edit! drops them.
-  host.create_autocmd('BufReadCmd', {
+  host.autocmd('BufReadCmd', {
     group = group, buffer = buf,
     callback = function()
       if not bufs[buf] then
@@ -812,13 +805,13 @@ local function setup_buffer(buf)
       end
     end,
   })
-  host.create_autocmd({ 'FileWriteCmd', 'FileAppendCmd' }, {
+  host.autocmd({ 'FileWriteCmd', 'FileAppendCmd' }, {
     group = group, buffer = buf,
     callback = function(ev)
       write_error(('a filer buffer is saved with :write, not written to %s'):format(ev.match))
     end,
   })
-  host.create_autocmd('BufWriteCmd', {
+  host.autocmd('BufWriteCmd', {
     group = group, buffer = buf,
     callback = function()
       local other = written_elsewhere(buf)
@@ -826,7 +819,7 @@ local function setup_buffer(buf)
         return write_error(('a filer buffer is saved with :write, not written to %s'):format(other))
       end
       local st = bufs[buf]
-      local now = host.buf_get_name(buf)
+      local now = host.buf_name(buf)
       if st and st.name and st.name ~= now then
         -- :saveas, or :file then :write: the name is not what the filer
         -- read. The buffer gets its name back (:saveas left the old name
@@ -835,8 +828,8 @@ local function setup_buffer(buf)
           host.cmd('keepalt file ' .. host.fn.fnameescape(st.name))
         end)
         for _, b in ipairs(host.list_bufs()) do
-          if b ~= buf and host.buf_get_name(b) == st.name and not host.buf_is_loaded(b) then
-            host.buf_delete(b, { force = true })
+          if b ~= buf and host.buf_name(b) == st.name and not host.buf_loaded(b) then
+            host.wipe_buf(b)
           end
         end
         return write_error(('a filer buffer is saved under its own name, not as %s (named back)'):format(now))
@@ -847,11 +840,11 @@ local function setup_buffer(buf)
       end
     end,
   })
-  host.create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
+  host.autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
     group = group, buffer = buf,
     callback = function() view.decorate_later(buf, bufs[buf]) end,
   })
-  host.create_autocmd({ 'TextChanged', 'InsertLeave' }, {
+  host.autocmd({ 'TextChanged', 'InsertLeave' }, {
     group = group, buffer = buf,
     callback = function(ev)
       if ev.event == 'TextChanged' then
@@ -865,19 +858,19 @@ local function setup_buffer(buf)
     end,
   })
   -- Keep the cursor off the hidden ID, so that an edit starts at the name.
-  host.create_autocmd({ 'CursorMoved', 'CursorMovedI', 'InsertEnter' }, {
+  host.autocmd({ 'CursorMoved', 'CursorMovedI', 'InsertEnter' }, {
     group = group, buffer = buf,
     callback = function(ev)
-      local c = host.win_get_cursor(0)
+      local lnum, col = host.cursor(0)
       -- The cursor line before a change (as long as no line came or went).
       local st = bufs[buf]
-      if st and st.prev and #st.prev == host.buf_line_count(buf) then
-        st.cur = c[1]
+      if st and st.prev and #st.prev == host.line_count(buf) then
+        st.cur = lnum
       end
-      local line = host.get_current_line()
+      local line = host.current_line()
       local p = view.parse(line)
-      if p.id and c[2] < p.col then
-        host.win_set_cursor(0, { c[1], p.col })
+      if p.id and col < p.col then
+        host.set_cursor(0, lnum, p.col)
         if ev.event == 'InsertEnter' then
           -- I, gI, 0i: insert at the name (and not back where it was).
           host.v.char = 'k'
@@ -885,13 +878,13 @@ local function setup_buffer(buf)
       end
     end,
   })
-  host.create_autocmd('BufHidden', {
+  host.autocmd('BufHidden', {
     group = group, buffer = buf,
     callback = function()
       update_modified(buf)
     end,
   })
-  host.create_autocmd('BufUnload', {
+  host.autocmd('BufUnload', {
     group = group, buffer = buf,
     callback = function()
       if bufs[buf] then
@@ -900,7 +893,7 @@ local function setup_buffer(buf)
       host.schedule(recolor)
     end,
   })
-  host.create_autocmd('BufWipeout', {
+  host.autocmd('BufWipeout', {
     group = group, buffer = buf,
     callback = function()
       bufs[buf] = nil
@@ -913,9 +906,9 @@ local function setup_buffer(buf)
       host.schedule(recolor)
     end,
   })
-  host.create_autocmd('BufWinEnter', {
+  host.autocmd('BufWinEnter', {
     group = group, buffer = buf,
-    callback = function() view.window_options(host.get_current_win()) end,
+    callback = function() view.window_options(host.current_win()) end,
   })
 end
 
@@ -924,7 +917,7 @@ end
 -- again.
 local function unreadable(buf)
   bufs[buf] = nil
-  pcall(host.del_augroup_by_name, 'goda_filer_buf_' .. buf)
+  pcall(host.del_augroup, 'goda_filer_buf_' .. buf)
   host.bo[buf].buftype = 'nofile'
   host.bo[buf].modifiable = false
 end
@@ -941,8 +934,8 @@ local function load(buf, spec, reason)
     -- A filer buffer that cannot be read (any more: gone, or out of
     -- reach) is not one: nothing in it is written anywhere, and :edit
     -- tries again. (A buffer the user gave to open() is left as it is.)
-    if host.buf_is_valid(buf)
-      and (was or util.startswith(host.buf_get_name(buf), 'goda-filer://')) then
+    if host.buf_valid(buf)
+      and (was or util.startswith(host.buf_name(buf), 'goda-filer://')) then
       unreadable(buf)
     end
     notify(errmsg(page), host.levels.ERROR)
@@ -964,7 +957,7 @@ local function load(buf, spec, reason)
     view.window_options(win)
   end
   attach_lsp(buf)
-  bufs[buf].name = host.buf_get_name(buf)
+  bufs[buf].name = host.buf_name(buf)
   if (page.root.bad_names or 0) > 0 then
     notify(('%d entries are not shown: their names are not UTF-8 or hold a line break'):format(page.root.bad_names), host.levels.WARN)
   end
@@ -982,9 +975,9 @@ function M._rehost()
   host.lsp_stop_all()
   local lost = {}
   for b, st in pairs(bufs) do
-    if host.buf_is_valid(b) and host.buf_is_loaded(b) and st.spec then
+    if host.buf_valid(b) and host.buf_loaded(b) and st.spec then
       if host.bo[b].modified then
-        table.insert(lost, host.buf_get_name(b))
+        table.insert(lost, host.buf_name(b))
       end
       load(b, st.spec, 'reload')
     else
@@ -1025,7 +1018,7 @@ local function buf_named(name)
   -- A name with no scheme ("filer local:/x") is kept by Vim as a path.
   local full = name:match('^%a[%w+.-]*://') and name or host.fn.fnamemodify(name, ':p')
   for _, b in ipairs(host.list_bufs()) do
-    local n = host.buf_get_name(b)
+    local n = host.buf_name(b)
     if n == name or n == full then
       return b
     end
@@ -1104,17 +1097,17 @@ rename_moved = function(list)
   local olds, held = {}, {}
   for _, b in ipairs(list) do
     local st = bufs[b]
-    if st and st.moved and host.buf_is_valid(b) then
+    if st and st.moved and host.buf_valid(b) then
       st.moved = nil
-      olds[b] = host.buf_get_name(b)
+      olds[b] = host.buf_name(b)
       held[olds[b]] = b
     end
   end
   -- The buffers of the names given up (:file leaves them, unread).
   local function wipe(gone)
     for _, o in ipairs(host.list_bufs()) do
-      if gone[host.buf_get_name(o)] and not host.buf_is_loaded(o) then
-        pcall(host.buf_delete, o, { force = true })
+      if gone[host.buf_name(o)] and not host.buf_loaded(o) then
+        pcall(host.wipe_buf, o)
       end
     end
   end
@@ -1130,7 +1123,7 @@ rename_moved = function(list)
     local t = target(b)
     t.n = 1
     local o = held[bufname(t)]
-    if o and o ~= b and host.buf_get_name(o) == olds[o] then
+    if o and o ~= b and host.buf_name(o) == olds[o] then
       gone[olds[o]] = true
       set_name(o, ('%s (moved %d)'):format(olds[o], o), true)
     end
@@ -1139,13 +1132,13 @@ rename_moved = function(list)
   gone = {}
   for b, old in pairs(olds) do
     local st = bufs[b]
-    gone[host.buf_get_name(b)] = true
+    gone[host.buf_name(b)] = true
     gone[old] = true
     local ok, name = pcall(free_name, target(b), true)
     if not ok or not set_name(b, name) then
       set_name(b, old)
     end
-    st.name = host.buf_get_name(b)
+    st.name = host.buf_name(b)
     attach_lsp(b)
   end
   wipe(gone)
@@ -1164,7 +1157,7 @@ end
 -- Show buf in the current window, as :buffer does (the window's # and
 -- jumps stay as they would).
 local function show(buf)
-  if host.get_current_buf() ~= buf then
+  if host.current_buf() ~= buf then
     host.cmd('buffer ' .. buf)
   end
 end
@@ -1175,7 +1168,7 @@ end
 -- A buffer with edits stays, so that a line cut from it can be put in the
 -- next one. Opening a filer from outside (open()) never reuses one.
 local function reusable(spec)
-  local buf = host.get_current_buf()
+  local buf = host.current_buf()
   if not live(buf) or bufs[buf].spec == spec or #host.fn.win_findbuf(buf) ~= 1 then
     return nil
   end
@@ -1200,7 +1193,7 @@ end
 -- when buf is not one: not the current buffer, a filer, edited, or shown in
 -- another window too.
 local function standin(buf)
-  if not buf or buf == 0 or buf ~= host.get_current_buf() or is_filer(buf)
+  if not buf or buf == 0 or buf ~= host.current_buf() or is_filer(buf)
       or host.bo[buf].modified or #host.fn.win_findbuf(buf) ~= 1 then
     return nil
   end
@@ -1210,13 +1203,13 @@ end
 -- Wipe the stand-in when no window shows it any more, and give the current
 -- window back the # the stand-in had in place of the stand-in itself.
 local function drop_standin(stand, alt)
-  if not host.buf_is_valid(stand) or is_filer(stand) or #host.fn.win_findbuf(stand) > 0
+  if not host.buf_valid(stand) or is_filer(stand) or #host.fn.win_findbuf(stand) > 0
       or host.bo[stand].modified then
     return
   end
   local was = host.fn.bufnr('#') == stand
-  host.buf_delete(stand, { force = true })
-  if was and alt > 0 and alt ~= host.get_current_buf() and host.buf_is_valid(alt) then
+  host.wipe_buf(stand)
+  if was and alt > 0 and alt ~= host.current_buf() and host.buf_valid(alt) then
     host.fn.setreg('#', alt)
   end
 end
@@ -1227,7 +1220,7 @@ end
 -- spec cannot be read (buf then shows what it showed).
 local function read_in(buf, spec, name)
   local was = bufs[buf] and bufs[buf].spec
-  local old = host.buf_get_name(buf)
+  local old = host.buf_name(buf)
   if was then
     pcall(req, 'close', buf)
     host.bo[buf].modifiable = true
@@ -1241,11 +1234,11 @@ local function read_in(buf, spec, name)
   if old ~= name then
     detach_lsp(buf)
     host.buf_call(buf, function() host.cmd('keepalt file ' .. host.fn.fnameescape(name)) end)
-    bufs[buf].name = host.buf_get_name(buf)
+    bufs[buf].name = host.buf_name(buf)
     attach_lsp(buf)
     for _, b in ipairs(host.list_bufs()) do
-      if b ~= buf and host.buf_get_name(b) == old and not host.buf_is_loaded(b) then
-        host.buf_delete(b, { force = true })
+      if b ~= buf and host.buf_name(b) == old and not host.buf_loaded(b) then
+        host.wipe_buf(b)
       end
     end
   end
@@ -1321,7 +1314,7 @@ local function open_dir(spec, opts, moving)
     local buf = read_in(into, spec, name)
     if buf then
       if moving then
-        host.win_set_cursor(0, { 1, 0 })
+        host.set_cursor(0, 1, 0)
       end
       return buf
     end
@@ -1329,12 +1322,12 @@ local function open_dir(spec, opts, moving)
   end
   local buf = buf_named(name)
   if not buf then
-    buf = host.create_buf(true, false)
-    host.buf_set_name(buf, name)
+    buf = host.new_buf(false)
+    host.set_buf_name(buf, name)
   end
   if not load(buf, spec) then
-    if host.buf_get_name(buf) == name and #host.fn.win_findbuf(buf) == 0 then
-      host.buf_delete(buf, { force = true })
+    if host.buf_name(buf) == name and #host.fn.win_findbuf(buf) == 0 then
+      host.wipe_buf(buf)
     end
     return nil
   end
@@ -1360,15 +1353,15 @@ end
 
 -- The entry of the cursor line: {id, depth, line} or nil.
 local function cursor_entry()
-  local buf = host.get_current_buf()
-  local lnum = host.win_get_cursor(0)[1]
-  local line = host.buf_get_lines(buf, lnum - 1, lnum, false)[1] or ''
+  local buf = host.current_buf()
+  local lnum = (host.cursor(0))
+  local line = host.get_lines(buf, lnum, lnum)[1] or ''
   local p = view.parse(line)
   return buf, lnum, p
 end
 
 local function next_is_child(buf, lnum, indent)
-  local next = host.buf_get_lines(buf, lnum, lnum + 1, false)[1]
+  local next = host.get_lines(buf, lnum + 1, lnum + 1)[1]
   if not next or util.trim(next) == '' then
     return false
   end
@@ -1521,10 +1514,10 @@ local function expand(buf, lnum, p, deep)
     end
     return shown_of(real, hidden)
   end
-  local col = host.win_get_cursor(0)[2]
+  local col = select(2, host.cursor(0))
   st.holds = history.rebuild(buf, open, st.holds)
-  if host.get_current_buf() == buf then
-    host.win_set_cursor(0, { lnum, col })
+  if host.current_buf() == buf then
+    host.set_cursor(0, lnum, col)
   end
   set_base(buf, exp, s.hidden, put(s.lines))
   update_modified(buf)
@@ -1537,7 +1530,7 @@ end
 local reopening = false
 reopen = function(buf)
   local st = bufs[buf]
-  if reopening or not (st and st.holds and next(st.holds)) or host.get_current_buf() ~= buf then
+  if reopening or not (st and st.holds and next(st.holds)) or host.current_buf() ~= buf then
     return
   end
   local seq = host.fn.undotree().seq_cur
@@ -1549,7 +1542,7 @@ reopen = function(buf)
   for _, l in ipairs(lines_of(buf)) do
     before[l] = true
   end
-  local cursor = host.win_get_cursor(0)
+  local lnum, col = host.cursor(0)
   for _ = 1, 100 do
     local hold = st.holds[host.fn.undotree().seq_cur]
     if not hold then
@@ -1576,11 +1569,11 @@ reopen = function(buf)
   local text = lines_of(buf)
   for j, l in ipairs(text) do
     if not before[l] and not base[l] then
-      cursor = { j, 0 }
+      lnum, col = j, 0
       break
     end
   end
-  host.win_set_cursor(0, { math.min(cursor[1], #text), cursor[2] })
+  host.set_cursor(0, math.min(lnum, #text), col)
   reopening = false
 end
 
@@ -1676,17 +1669,17 @@ local function close(buf, s, dirs, all)
   end
   -- The cursor stays on its line, or goes to the line above the ones
   -- dropped.
-  local cur = host.win_get_cursor(0)
+  local lnum, col = host.cursor(0)
   local drop, row = dropped(text), 0
-  for j = 1, cur[1] do
+  for j = 1, lnum do
     if not drop[j] then
       row = row + 1
     end
   end
   local st = bufs[buf]
   st.holds = history.rebuild(buf, shut, st.holds)
-  if host.get_current_buf() == buf then
-    host.win_set_cursor(0, { math.max(1, row), drop[cur[1]] and 0 or cur[2] })
+  if host.current_buf() == buf then
+    host.set_cursor(0, math.max(1, row), drop[lnum] and 0 or col)
   end
   set_base(buf, exp, s.hidden, base)
   update_modified(buf)
@@ -1716,27 +1709,27 @@ local function open_file_buffer(spec, local_path)
   local name = bufname(target)
   if local_path and not util.startswith(name, M._scheme) then
     host.cmd('edit ' .. host.fn.fnameescape(name))
-    return host.get_current_buf()
+    return host.current_buf()
   end
   local buf = buf_named(name)
   local made = not buf
   if made then
-    buf = host.create_buf(true, false)
-    host.buf_set_name(buf, name)
+    buf = host.new_buf(false)
+    host.set_buf_name(buf, name)
   end
   -- Read it in the window, as :edit does (the autocommands of the read
   -- and the filetype's setlocal are of that window).
-  local prev, alt = host.get_current_buf(), host.fn.bufnr('#')
+  local prev, alt = host.current_buf(), host.fn.bufnr('#')
   show(buf)
   if not open_file(spec, { buf = buf }) then
-    if host.buf_is_valid(prev) and prev ~= buf then
+    if host.buf_valid(prev) and prev ~= buf then
       host.cmd('keepalt buffer ' .. prev)
-      if alt > 0 and host.buf_is_valid(alt) then
+      if alt > 0 and host.buf_valid(alt) then
         host.fn.setreg('#', alt)
       end
     end
     if made and #host.fn.win_findbuf(buf) == 0 then
-      pcall(host.buf_delete, buf, { force = true })
+      pcall(host.wipe_buf, buf)
     end
     return nil
   end
@@ -1766,15 +1759,15 @@ end
 
 -- buf, or the current buffer for nil and 0.
 local function bufnr(buf)
-  return (buf == nil or buf == 0) and host.get_current_buf() or buf
+  return (buf == nil or buf == 0) and host.current_buf() or buf
 end
 
 -- The cursor line of buf: that of the current window when it shows buf (the
 -- same buffer can be in more windows, such as a float), else of a window
 -- with it.
 local function cursor_line(buf)
-  local win = host.win_get_buf(0) == buf and 0 or host.fn.bufwinid(buf)
-  return host.win_get_cursor(win ~= -1 and win or 0)[1]
+  local win = host.win_buf(0) == buf and 0 or host.fn.bufwinid(buf)
+  return (host.cursor(win ~= -1 and win or 0))
 end
 
 -- The entry of line lnum of buf (the cursor line of the current window by
@@ -1797,7 +1790,7 @@ function M.entry(buf, lnum)
     return nil, 'a save is being done'
   end
   lnum = lnum or cursor_line(buf)
-  local line = host.buf_get_lines(buf, lnum - 1, lnum, false)[1] or ''
+  local line = host.get_lines(buf, lnum, lnum)[1] or ''
   local p = view.parse(line)
   if not p.id then
     return nil
@@ -1929,18 +1922,18 @@ end
 -- by the cursor line before the change (st.cur), as for a put.
 function M._indent(lnum)
   lnum = lnum or host.v.lnum
-  local buf = host.get_current_buf()
+  local buf = host.current_buf()
   local st = bufs[buf]
   if not (st and st.base) or lnum < 2 or st.cur ~= lnum - 1 then
     return -1
   end
-  local p = view.parse(host.buf_get_lines(buf, lnum - 2, lnum - 1, false)[1])
+  local p = view.parse(host.get_lines(buf, lnum - 1, lnum - 1)[1])
   if not (p.id and is_dir(st, p)) then
     return -1
   end
   -- Under the directory: the line after the new one, or nothing when it
   -- was read empty.
-  local after = host.buf_get_lines(buf, lnum, lnum + 1, false)[1]
+  local after = host.get_lines(buf, lnum + 1, lnum + 1)[1]
   if (after and util.trim(after) ~= '' and view.parse(after).indent > p.indent) or st.base.empty[p.id] then
     return p.indent + 2
   end
@@ -1983,9 +1976,9 @@ end
 
 -- Open every directory of the buffer (as zR opens every fold).
 function actions.expand_all()
-  local buf = host.get_current_buf()
+  local buf = host.current_buf()
   local text = lines_of(buf)
-  local cursor = host.win_get_cursor(0)
+  local lnum, col = host.cursor(0)
   for i = #text, 1, -1 do
     local q = view.parse(text[i])
     local m = q.id and bufs[buf].meta[q.id]
@@ -1993,7 +1986,7 @@ function actions.expand_all()
       expand(buf, i, q, true)
     end
   end
-  host.win_set_cursor(0, { math.min(cursor[1], host.buf_line_count(buf)), cursor[2] })
+  host.set_cursor(0, math.min(lnum, host.line_count(buf)), col)
 end
 
 -- Close the directory of the cursor line, or the one it is in (all: every
@@ -2004,9 +1997,9 @@ local function collapse_here(all)
     return collapse(buf, lnum, p, all)
   end
   for l = lnum - 1, 1, -1 do
-    local q = view.parse(host.buf_get_lines(buf, l - 1, l, false)[1])
+    local q = view.parse(host.get_lines(buf, l, l)[1])
     if q.indent < p.indent and q.id then
-      host.win_set_cursor(0, { l, 0 })
+      host.set_cursor(0, l, 0)
       return collapse(buf, l, q, all)
     end
   end
@@ -2023,7 +2016,7 @@ end
 -- Close every directory whose lines were not edited, and say how many were
 -- left open.
 function actions.collapse_all()
-  local buf = host.get_current_buf()
+  local buf = host.current_buf()
   local s, err = current(buf)
   if not s then
     return notify(err, host.levels.ERROR)
@@ -2054,7 +2047,7 @@ function actions.collapse_all()
 end
 
 function actions.parent()
-  local buf = host.get_current_buf()
+  local buf = host.current_buf()
   local st = bufs[buf]
   if not st.root.parent then
     return
@@ -2067,7 +2060,7 @@ function actions.parent()
 end
 
 function actions.toggle_hidden()
-  local buf = host.get_current_buf()
+  local buf = host.current_buf()
   update_modified(buf)
   if host.bo[buf].modified then
     return warn('save or undo the changes before showing or hiding dot files')
@@ -2088,7 +2081,7 @@ function actions.system_open()
 end
 
 function actions.refresh()
-  refresh(host.get_current_buf())
+  refresh(host.current_buf())
 end
 
 -- The names of the actions, for run().
@@ -2149,8 +2142,8 @@ local function note_quit(what)
   quitting = what
   host.schedule(function() quitting = nil end)
 end
-local quit_group = host.create_augroup('goda_filer_quit', { clear = true })
-host.create_autocmd('CmdlineLeave', {
+local quit_group = host.augroup('goda_filer_quit')
+host.autocmd('CmdlineLeave', {
   group = quit_group, pattern = ':',
   callback = function()
     -- Nothing to do while there is no filer buffer.
@@ -2158,16 +2151,16 @@ host.create_autocmd('CmdlineLeave', {
       return
     end
     local line = host.fn.getcmdline()
-    local ok, cmd = pcall(host.parse_cmd, line, {})
+    local ok, name, rest = pcall(host.command_name, line)
     if not ok then
       return
     end
-    local what = cmd.cmd ~= 'quit' and cmd.cmd ~= 'close' and cmd.cmd ~= 'qall' and cmd.cmd ~= 'quitall'
-      and quit_cmds[cmd.cmd]
+    local what = name ~= 'quit' and name ~= 'close' and name ~= 'qall' and name ~= 'quitall'
+      and quit_cmds[name]
     -- :w | q, :update | q
-    if not what and (cmd.cmd == 'write' or cmd.cmd == 'update' or cmd.cmd == 'wall') and cmd.nextcmd ~= '' then
-      local ok2, next = pcall(host.parse_cmd, cmd.nextcmd, {})
-      what = ok2 and quit_cmds[next.cmd] or nil
+    if not what and (name == 'write' or name == 'update' or name == 'wall') and rest ~= '' then
+      local ok2, next = pcall(host.command_name, rest)
+      what = ok2 and quit_cmds[next] or nil
     end
     if what then
       note_quit(what)
@@ -2175,13 +2168,13 @@ host.create_autocmd('CmdlineLeave', {
   end,
 })
 local zz = ''
-host.on_key(function(_, typed)
+host.on_typed(function(typed)
   -- ZZ saves the buffer it is typed in: only a filer buffer matters.
-  if not bufs[host.get_current_buf()] then
+  if not bufs[host.current_buf()] then
     zz = ''
     return
   end
-  if typed and typed ~= '' and host.get_mode().mode == 'n' then
+  if typed ~= '' and host.mode() == 'n' then
     zz = (zz .. typed):sub(-2)
     if zz == 'ZZ' then
       note_quit('quit')
@@ -2193,25 +2186,21 @@ end)
 local function finish_save(res, err)
   local s = saving
   saving = nil
-  host.echo({ { '' } }, false, {})
+  host.echo('')
   after_save()
   if err and err ~= '' then
     notify(err, host.levels.ERROR)
   end
   local ops = res and res.ops or {}
   M._rename_buffers(ops)
-  host.exec_autocmds('User', {
-    pattern = 'GodaFilerSaved',
-    data = { ok = res ~= nil and res.ok or false, ops = ops, left = res and res.left or {} },
-    modeline = false,
-  })
+  host.fire_user('GodaFilerSaved', { ok = res ~= nil and res.ok or false, ops = ops, left = res and res.left or {} })
   if not res or err and err ~= '' then
     return
   end
   if not res.ok then
     return confirm.report(res)
   end
-  if s and s.quit and host.get_current_win() == s.win then
+  if s and s.quit and host.current_win() == s.win then
     pcall(host.cmd, s.quit)
   end
 end
@@ -2219,7 +2208,7 @@ end
 -- The Go side, as a plan is applied (goda_filer#internal#goda#progress).
 function M._progress(id, done, total, op)
   if saving and saving.id == id then
-    host.echo({ { ('goda-filer: saving %d/%d %s'):format(done, total, op.dst or op.src or '') } }, false, {})
+    host.echo(('goda-filer: saving %d/%d %s'):format(done, total, op.dst or op.src or ''))
   end
 end
 
@@ -2242,12 +2231,12 @@ function M._rename_buffers(ops)
     if op.kind == 'move' and op.status == 'done' and op.src_local and op.dst_local then
       local from = host.normalize(op.src_local)
       for _, b in ipairs(host.list_bufs()) do
-        local name = host.buf_get_name(b)
+        local name = host.buf_name(b)
         if host.bo[b].buftype == '' and name ~= '' then
           name = host.normalize(name)
           local rel = name == from and '' or (util.startswith(name, from .. '/') and name:sub(#from + 1))
           if rel then
-            host.buf_set_name(b, op.dst_local .. rel)
+            host.set_buf_name(b, op.dst_local .. rel)
             host.buf_call(b, function()
               if not host.bo[b].modified then
                 host.cmd('silent! keepalt keepjumps edit!')
@@ -2330,7 +2319,7 @@ save = function()
   if #es == 0 then
     return
   end
-  local quit, win = quitting, host.get_current_win()
+  local quit, win = quitting, host.current_win()
   this_tick = true
   host.schedule(function() this_tick = false end)
   local ok, plan = pcall(req_wait, 'plan', es)
@@ -2348,7 +2337,7 @@ save = function()
     after_save()
     if quit then
       host.schedule(function()
-        if host.get_current_win() == win then
+        if host.current_win() == win then
           pcall(host.cmd, quit)
         end
       end)
@@ -2420,8 +2409,8 @@ local function with_temp(bytes, f)
   local ok, res = pcall(f, tmp)
   -- :read and :write of a name make a buffer of it: not left behind.
   local tb = host.fn.bufnr(tmp)
-  if tb > 0 and not host.buf_is_loaded(tb) then
-    pcall(host.buf_delete, tb, { force = true })
+  if tb > 0 and not host.buf_loaded(tb) then
+    pcall(host.wipe_buf, tb)
   end
   local out
   if ok and not bytes then
@@ -2469,12 +2458,12 @@ local function read_file(buf, cmdarg)
   if not ok and fresh[buf] then
     -- Not there yet: an empty buffer, as :edit of a new file.
     file = { data = '', read_only = false, path = spec:match('[^/:]*$') }
-    host.echo({ { ('"%s" [New]'):format(host.buf_get_name(buf)) } }, false, {})
+    host.echo(('"%s" [New]'):format(host.buf_name(buf)))
   elseif not ok then
     notify(errmsg(file), host.levels.ERROR)
     return false
   end
-  local name = host.buf_get_name(buf)
+  local name = host.buf_name(buf)
   host.buf_call(buf, function()
     host.cmd('silent doautocmd <nomodeline> BufReadPre ' .. host.fn.fnameescape(name))
   end)
@@ -2484,11 +2473,11 @@ local function read_file(buf, cmdarg)
   -- What was read is no change: out of the undo history.
   view.unrecorded(buf, function()
     host.buf_call(buf, function()
-      host.buf_set_lines(buf, 0, -1, false, {})
+      host.set_lines(buf, 1, nil, {})
       read_bytes(host.base64_decode(file.data or ''), 0, true, cmdarg)
       -- :0read leaves the empty line the buffer had below what it read.
-      if host.buf_line_count(buf) > 1 then
-        host.buf_set_lines(buf, -2, -1, false, {})
+      if host.line_count(buf) > 1 then
+        host.set_lines(buf, host.line_count(buf), host.line_count(buf), {})
       end
     end)
   end)
@@ -2509,11 +2498,11 @@ local function read_file(buf, cmdarg)
 end
 
 local function write_file(buf, cmdarg)
-  local name = host.buf_get_name(buf)
+  local name = host.buf_name(buf)
   host.buf_call(buf, function()
     host.cmd('silent doautocmd <nomodeline> BufWritePre ' .. host.fn.fnameescape(name))
   end)
-  local bytes = bytes_of(buf, 1, host.buf_line_count(buf), cmdarg)
+  local bytes = bytes_of(buf, 1, host.line_count(buf), cmdarg)
   local ok, err = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes))
   if not ok then
     error('goda-filer: ' .. errmsg(err), 0)
@@ -2532,7 +2521,7 @@ local renaming = {}
 -- the name it has now (:saveas path, :file path).
 local function detach(buf)
   files[buf], fresh[buf] = nil, nil
-  pcall(host.del_augroup_by_name, 'goda_filer_file_' .. buf)
+  pcall(host.del_augroup, 'goda_filer_file_' .. buf)
   host.bo[buf].buftype = ''
   host.bo[buf].swapfile = host.go.swapfile
   -- Set by the plugin for a file of a read-only backend: not for a copy.
@@ -2561,10 +2550,10 @@ local function name_back(buf, tried)
   end
   local alt = host.fn.bufnr('#')
   local full = old ~= '' and host.fn.fnamemodify(old, ':p')
-  local saveas = full and alt > 0 and alt ~= buf and not host.buf_is_loaded(alt)
-    and host.fn.fnamemodify(host.buf_get_name(alt), ':p') == full
+  local saveas = full and alt > 0 and alt ~= buf and not host.buf_loaded(alt)
+    and host.fn.fnamemodify(host.buf_name(alt), ':p') == full
   if saveas then
-    host.buf_delete(alt, { force = true })
+    host.wipe_buf(alt)
   end
   renaming[buf] = true
   host.buf_call(buf, function()
@@ -2577,11 +2566,11 @@ local function name_back(buf, tried)
   renaming[buf] = nil
   -- :file leaves the name it took to an unread buffer.
   for _, o in ipairs(host.list_bufs()) do
-    if o ~= buf and host.buf_get_name(o) == tried and not host.buf_is_loaded(o) then
+    if o ~= buf and host.buf_name(o) == tried and not host.buf_loaded(o) then
       if saveas then
         host.fn.setreg('#', o)
       else
-        host.buf_delete(o, { force = true })
+        host.wipe_buf(o)
       end
       saveas = false
     end
@@ -2595,7 +2584,7 @@ end
 -- Another plugin's *Cmd autocommand of event for name (netrw's scp://):
 -- not one of the filer.
 local function handled_elsewhere(event, name)
-  for _, au in ipairs(host.get_autocmds({ event = event })) do
+  for _, au in ipairs(host.autocmd_patterns(event)) do
     if not au.buflocal and au.pattern and not util.startswith(au.pattern, M._scheme)
         and host.fn.match(name, host.fn.glob2regpat(au.pattern)) >= 0 then
       return true
@@ -2633,7 +2622,7 @@ open_file = function(spec, opts)
   end
   if not buf then
     for b, s in pairs(files) do
-      if s == r.spec and host.buf_is_valid(b) then
+      if s == r.spec and host.buf_valid(b) then
         show(b)
         return b
       end
@@ -2653,11 +2642,11 @@ end
 
 -- The autocommands of the buffer of the file files[buf].
 attach = function(buf)
-  local group = host.create_augroup('goda_filer_file_' .. buf, { clear = true })
+  local group = host.augroup('goda_filer_file_' .. buf)
   local function own(name)
-    return name == host.buf_get_name(buf)
+    return name == host.buf_name(buf)
   end
-  host.create_autocmd('BufReadCmd', {
+  host.autocmd('BufReadCmd', {
     group = group, buffer = buf,
     callback = function() read_file(buf, host.v.cmdarg) end,
   })
@@ -2686,7 +2675,7 @@ attach = function(buf)
       end
     end
   end
-  host.create_autocmd('BufWriteCmd', {
+  host.autocmd('BufWriteCmd', {
     group = group, buffer = buf, nested = true,
     callback = guarded(function(ev)
       if own(ev.match) then
@@ -2703,10 +2692,10 @@ attach = function(buf)
         renamed[buf] = nil
         return
       end
-      elsewhere(ev.event, ev.match, 1, host.buf_line_count(buf))
+      elsewhere(ev.event, ev.match, 1, host.line_count(buf))
     end),
   })
-  host.create_autocmd({ 'FileWriteCmd', 'FileAppendCmd' }, {
+  host.autocmd({ 'FileWriteCmd', 'FileAppendCmd' }, {
     group = group, buffer = buf, nested = true,
     callback = guarded(function(ev)
       local l1, l2 = host.fn.line("'["), host.fn.line("']")
@@ -2729,13 +2718,13 @@ attach = function(buf)
   })
   -- :file and :saveas: a goda-filer:// name is that file of a backend;
   -- another name makes it an ordinary buffer of that name.
-  host.create_autocmd('BufFilePost', {
+  host.autocmd('BufFilePost', {
     group = group, buffer = buf,
     callback = function()
       if renaming[buf] then
         return
       end
-      local spec = M._spec_of_name(host.buf_get_name(buf))
+      local spec = M._spec_of_name(host.buf_name(buf))
       local r = spec and M.resolve(spec)
       if r and not r.dir and not r.local_path then
         -- The file it was, for a write refused under the new name.
@@ -2748,7 +2737,7 @@ attach = function(buf)
       end
     end,
   })
-  host.create_autocmd('BufWipeout', {
+  host.autocmd('BufWipeout', {
     group = group, buffer = buf,
     callback = function() files[buf], fresh[buf], renamed[buf] = nil, nil, nil end,
   })
@@ -2782,7 +2771,7 @@ function M._write(buf, name, l1, l2, append)
   if is_filer(buf) then
     return -- refused by the filer buffer itself
   end
-  local mine = name == host.buf_get_name(buf)
+  local mine = name == host.buf_name(buf)
   if files[buf] and mine then
     return -- its own file: the buffer's autocommands
   end
@@ -2798,7 +2787,7 @@ function M._write(buf, name, l1, l2, append)
       end
     end
     -- The autocommands of the write it stands for, as for a path.
-    local whole = l1 == 1 and l2 == host.buf_line_count(buf)
+    local whole = l1 == 1 and l2 == host.line_count(buf)
     local kind = append and 'FileAppend' or whole and 'BufWrite' or 'FileWrite'
     local function event(when)
       host.buf_call(buf, function()
@@ -2808,7 +2797,7 @@ function M._write(buf, name, l1, l2, append)
     event('Pre')
     local r = write_to(buf, spec, l1, l2, append)
     event('Post')
-    if mine and not append and l1 == 1 and l2 == host.buf_line_count(buf) then
+    if mine and not append and l1 == 1 and l2 == host.line_count(buf) then
       files[buf] = r.spec
       host.bo[buf].buftype = 'acwrite'
       host.bo[buf].swapfile = false
@@ -2829,8 +2818,8 @@ function M._rename_files(ops)
     if op.kind == 'move' and op.status == 'done' and op.src and op.dst then
       for b, sp in pairs(files) do
         local rel = sp == op.src and '' or (util.startswith(sp, op.src .. '/') and sp:sub(#op.src + 1))
-        if rel and host.buf_is_valid(b) then
-          local old = host.buf_get_name(b)
+        if rel and host.buf_valid(b) then
+          local old = host.buf_name(b)
           local name
           if op.dst_local then
             detach(b)
@@ -2845,8 +2834,8 @@ function M._rename_files(ops)
           end)
           renaming[b] = nil
           for _, o in ipairs(host.list_bufs()) do
-            if o ~= b and host.buf_get_name(o) == old and not host.buf_is_loaded(o) then
-              host.buf_delete(o, { force = true })
+            if o ~= b and host.buf_name(o) == old and not host.buf_loaded(o) then
+              host.wipe_buf(o)
             end
           end
           if op.dst_local and not host.bo[b].modified then
@@ -2865,7 +2854,7 @@ function M._local_to_backend(ops)
     if op.kind == 'move' and op.status == 'done' and op.src_local and not op.dst_local and op.dst then
       local from = host.normalize(op.src_local)
       for _, b in ipairs(host.list_bufs()) do
-        local name = host.buf_get_name(b)
+        local name = host.buf_name(b)
         if host.bo[b].buftype == '' and name ~= '' then
           name = host.normalize(name)
           local rel = name == from and '' or (util.startswith(name, from .. '/') and name:sub(#from + 1))
@@ -2880,8 +2869,8 @@ function M._local_to_backend(ops)
             end)
             renaming[b] = nil
             for _, o in ipairs(host.list_bufs()) do
-              if o ~= b and host.normalize(host.buf_get_name(o)) == name and not host.buf_is_loaded(o) then
-                host.buf_delete(o, { force = true })
+              if o ~= b and host.normalize(host.buf_name(o)) == name and not host.buf_loaded(o) then
+                host.wipe_buf(o)
               end
             end
             host.buf_call(b, function() open_file(spec, { buf = b }) end)
@@ -2907,7 +2896,7 @@ end
 -- plugin/goda_filer.vim, and a session restored): the directory or the
 -- file spec names. false when buf has another name.
 function M._read(buf)
-  local spec = M._spec_of_name(host.buf_get_name(buf))
+  local spec = M._spec_of_name(host.buf_name(buf))
   if not spec then
     return false
   end
@@ -2925,12 +2914,12 @@ function M._read(buf)
           host.cmd('keepalt edit ' .. host.fn.fnameescape(host.fn.fnamemodify(path, ':~:.')))
         end)
       end
-      if host.buf_is_valid(buf) and #host.fn.win_findbuf(buf) == 0 then
-        host.buf_delete(buf, { force = true })
+      if host.buf_valid(buf) and #host.fn.win_findbuf(buf) == 0 then
+        host.wipe_buf(buf)
       end
     end)
   elseif r.dir then
-    if r.spec ~= spec and buf == host.get_current_buf() then
+    if r.spec ~= spec and buf == host.current_buf() then
       -- A spec written another way (local:~/src, a / at the end): the
       -- buffer of the spec as written once, shown again if there is one.
       open_dir(r.spec, { replace = buf })
@@ -2967,8 +2956,8 @@ end
 -- no read. Read them.
 function M._restore()
   for _, win in ipairs(host.list_wins()) do
-    local buf = host.win_get_buf(win)
-    if not is_filer(buf) and not files[buf] and M._spec_of_name(host.buf_get_name(buf)) then
+    local buf = host.win_buf(win)
+    if not is_filer(buf) and not files[buf] and M._spec_of_name(host.buf_name(buf)) then
       host.win_call(win, function() M._read(buf) end)
     end
   end
@@ -3014,7 +3003,7 @@ local function label_line(buf, lnum)
     return nil, 'the lines of this buffer are names, not labels'
   end
   lnum = lnum or cursor_line(buf)
-  local line = host.buf_get_lines(buf, lnum - 1, lnum, false)[1]
+  local line = host.get_lines(buf, lnum, lnum)[1]
   local p = view.parse(line)
   if not (line and p.id and st.meta[p.id]) then
     return nil, 'no entry on this line'
@@ -3048,7 +3037,7 @@ function M.set_label(buf, lnum, text)
   end
   local new = line:sub(1, p.col) .. text:match('^[^\n]*')
   if new ~= line then
-    host.buf_set_lines(b, i - 1, i, false, { new })
+    host.set_lines(b, i, i, { new })
   end
   st.labels = st.labels or {}
   local read = st.meta[p.id].label or ''
@@ -3082,7 +3071,7 @@ function M.run(name, buf)
   if saving then
     return warn('a save is being done: wait for it, or cancel it (require("goda_filer").cancel())')
   end
-  if buf == host.get_current_buf() then
+  if buf == host.current_buf() then
     return f()
   end
   local win = host.fn.bufwinid(buf)

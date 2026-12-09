@@ -699,9 +699,10 @@ For example, |gx| that mounts the entry when it has no local path: >lua
 VIM						*goda-filer-vim*
 
 In Vim (9.1.0071 or later, with |+lua|; tested with LuaJIT) the Lua side
-reaches the editor through the adapter lua/goda_filer/host/vim.lua, which
-does what the API of Neovim does with what Vim has. 'encoding' must be
-"utf-8". What differs from Neovim:
+reaches the editor through require('goda_filer.host'): an interface of its
+own (lua/goda_filer/host/meta.lua), in the words of neither editor, with an
+adapter for each (host/nvim.lua, host/vim.lua). 'encoding' must be "utf-8".
+What differs from Neovim:
 
 - No language client: the problems of a filer buffer are shown after their
   lines, as with |g:goda_filer_lsp| false, with no completion and no hover.
@@ -715,11 +716,12 @@ does what the API of Neovim does with what Vim has. 'encoding' must be
   |g:goda_filer_bufname| and |g:goda_filer_confirm|, or set those from Lua:
   require('goda_filer.host').g.goda_filer_bufname = function(t) ... end.
 - The data of the User events (|goda-filer-events|) reaches only the
-  callbacks added with require('goda_filer.host').create_autocmd().
-- The Lua examples of this help use the API of Neovim. In Vim,
-  require('goda_filer.host') has those functions under the same names
-  without "nvim_" (buf_get_name, create_autocmd, win_call, ...), and
-  vim.bo, vim.g and the rest as bo, g, ...
+  callbacks added with require('goda_filer.host').autocmd().
+- The Lua examples of this help use the API of Neovim. In Vim, write them
+  with require('goda_filer.host'), which both editors have: buf_name(buf)
+  for nvim_buf_get_name(), autocmd() for nvim_create_autocmd() (a group by
+  name, of augroup()), get_lines(buf, first, last) with lines from 1, and
+  vim.bo, vim.g and the rest as bo, g, ... (see host/meta.lua).
 - The configuration (|goda-filer-config|) is looked for in ~/.vim/goda-filer
   in place of stdpath("config").
 

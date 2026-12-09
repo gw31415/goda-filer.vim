@@ -38,7 +38,7 @@ function M.list()
     return cache.list
   end
   local list, seen = {}, {}
-  for _, file in ipairs(host.get_runtime_file('lua/goda_filer/plugins/*.lua', true)) do
+  for _, file in ipairs(host.runtime_files('lua/goda_filer/plugins/*.lua')) do
     local name = host.fn.fnamemodify(file, ':t:r')
     if not seen[name] then
       seen[name] = true
