@@ -15,10 +15,12 @@ import (
 	"fmt"
 	"io"
 	iofs "io/fs"
+	"os"
 	"strings"
 	"sync"
 
 	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/config"
 	"github.com/rclone/rclone/fs/config/configfile"
 	"github.com/rclone/rclone/fs/fspath"
 	"github.com/rclone/rclone/fs/operations"
@@ -46,7 +48,7 @@ func Opener() backend.Opener {
 		if name == "" {
 			return backend.Root{}, fmt.Errorf("%q has no remote (remote:path)", spec)
 		}
-		installOnce.Do(configfile.Install)
+		installOnce.Do(install)
 		// A path from "/" is opened from "/" (sftp "remote:/srv" is not
 		// "remote:srv", which is in the home directory).
 		key := name
@@ -59,6 +61,16 @@ func Opener() backend.Opener {
 		}
 		return backend.Root{B: r, Key: key, Dir: backend.Clean(p)}, nil
 	})
+}
+
+// install loads the config file of the rclone command. The command reads
+// RCLONE_CONFIG through its --config flag, which a library does not have,
+// so it is read here.
+func install() {
+	if p := os.Getenv("RCLONE_CONFIG"); p != "" {
+		_ = config.SetConfigPath(p)
+	}
+	configfile.Install()
 }
 
 func open(ctx context.Context, key string) (*Remote, error) {
