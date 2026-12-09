@@ -33,48 +33,48 @@ local failed = {}
 
 -- The plugins, in order: {name, order, ...capabilities}.
 function M.list()
-  local rtp = host.o.runtimepath
-  if cache.rtp == rtp then
-    return cache.list
-  end
-  local list, seen = {}, {}
-  for _, file in ipairs(host.runtime_files('lua/goda_filer/plugins/*.lua')) do
-    local name = host.fn.fnamemodify(file, ':t:r')
-    if not seen[name] then
-      seen[name] = true
-      local ok, p = pcall(require, 'goda_filer.plugins.' .. name)
-      if ok and type(p) == 'table' then
-        local q = {}
-        for k, v in pairs(p) do
-          q[k] = v
-        end
-        q.name, q.order = name, tonumber(p.order) or 0
-        list[#list + 1] = q
-      elseif not failed[name] then
-        failed[name] = true
-        host.notify('goda-filer: the plugin ' .. name .. ' did not load: ' .. tostring(p), host.levels.WARN)
-      end
-    end
-  end
-  table.sort(list, function(a, b)
-    if a.order ~= b.order then
-      return a.order < b.order
-    end
-    return a.name < b.name
-  end)
-  cache.rtp, cache.list = rtp, list
-  return list
+	local rtp = host.o.runtimepath
+	if cache.rtp == rtp then
+		return cache.list
+	end
+	local list, seen = {}, {}
+	for _, file in ipairs(host.runtime_files('lua/goda_filer/plugins/*.lua')) do
+		local name = host.fn.fnamemodify(file, ':t:r')
+		if not seen[name] then
+			seen[name] = true
+			local ok, p = pcall(require, 'goda_filer.plugins.' .. name)
+			if ok and type(p) == 'table' then
+				local q = {}
+				for k, v in pairs(p) do
+					q[k] = v
+				end
+				q.name, q.order = name, tonumber(p.order) or 0
+				list[#list + 1] = q
+			elseif not failed[name] then
+				failed[name] = true
+				host.notify('goda-filer: the plugin ' .. name .. ' did not load: ' .. tostring(p), host.levels.WARN)
+			end
+		end
+	end
+	table.sort(list, function (a, b)
+		if a.order ~= b.order then
+			return a.order < b.order
+		end
+		return a.name < b.name
+	end)
+	cache.rtp, cache.list = rtp, list
+	return list
 end
 
 -- The plugins that have the capability cap, in order.
 function M.with(cap)
-  local out = {}
-  for _, p in ipairs(M.list()) do
-    if type(p[cap]) == 'function' then
-      out[#out + 1] = p
-    end
-  end
-  return out
+	local out = {}
+	for _, p in ipairs(M.list()) do
+		if type(p[cap]) == 'function' then
+			out[#out + 1] = p
+		end
+	end
+	return out
 end
 
 return M

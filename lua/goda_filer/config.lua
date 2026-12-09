@@ -20,30 +20,26 @@ local host = require('goda_filer.host')
 
 local M = {}
 
-local defaults = {
-  show_hidden = false,
-  confirm = true,
-  lsp = true,
-}
+local defaults = { show_hidden = false, confirm = true, lsp = true }
 
 -- The value of the option name, as it was set: nil when it is not set and
 -- has no default.
 function M.raw(name)
-  local v = host.g['goda_filer_' .. name]
-  if v == nil then
-    return defaults[name]
-  end
-  return v
+	local v = host.g['goda_filer_' .. name]
+	if v == nil then
+		return defaults[name]
+	end
+	return v
 end
 
 -- The option name as a boolean: v:false and 0 are false, any other value
 -- set is true.
 function M.get(name)
-  local v = M.raw(name)
-  if v == nil then
-    return false
-  end
-  return v ~= false and v ~= 0
+	local v = M.raw(name)
+	if v == nil then
+		return false
+	end
+	return v ~= false and v ~= 0
 end
 
 return M

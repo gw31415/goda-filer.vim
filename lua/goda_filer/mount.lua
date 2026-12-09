@@ -17,40 +17,40 @@ local util = require('goda_filer.util')
 local M = {}
 
 local function notify(msg, level)
-  host.notify('goda-filer-mount: ' .. msg, level or host.levels.INFO)
+	host.notify('goda-filer-mount: ' .. msg, level or host.levels.INFO)
 end
 
 -- The same as mount.Base() of the Go side (os.TempDir(): $TMPDIR, else
 -- /tmp). Not a directory that someone else made there (internal/userdir).
 local function base()
-  local tmp = os.getenv('TMPDIR')
-  if tmp == nil or tmp == '' then
-    tmp = '/tmp'
-  end
-  local dir = util.joinpath(tmp, 'goda-filer-' .. host.getuid())
-  local st = host.lstat(dir)
-  if st and (st.type ~= 'directory' or st.uid ~= host.getuid() or st.mode % 64 ~= 0) then
-    error(dir .. ' is not only yours (it must be yours, with mode 0700)', 0)
-  end
-  return util.joinpath(dir, 'mnt')
+	local tmp = os.getenv('TMPDIR')
+	if tmp == nil or tmp == '' then
+		tmp = '/tmp'
+	end
+	local dir = util.joinpath(tmp, 'goda-filer-' .. host.getuid())
+	local st = host.lstat(dir)
+	if st and (st.type ~= 'directory' or st.uid ~= host.getuid() or st.mode % 64 ~= 0) then
+		error(dir .. ' is not only yours (it must be yours, with mode 0700)', 0)
+	end
+	return util.joinpath(dir, 'mnt')
 end
 
 local function state_of(root)
-  return util.joinpath(base(), host.fn.sha256(root):sub(1, 16))
+	return util.joinpath(base(), host.fn.sha256(root):sub(1, 16))
 end
 
 local function read(p)
-  local f = io.open(p, 'r')
-  if not f then
-    return nil
-  end
-  local s = f:read('*a')
-  f:close()
-  return s
+	local f = io.open(p, 'r')
+	if not f then
+		return nil
+	end
+	local s = f:read('*a')
+	f:close()
+	return s
 end
 
 local function exists(p)
-  return host.stat(p) ~= nil
+	return host.stat(p) ~= nil
 end
 
 local pid_of
@@ -59,75 +59,77 @@ local pid_of
 -- life (a pid alone may be another process's after it died). When the
 -- editor cannot tell a lock (no flock(2)), whether its pid lives.
 local function serving(state)
-  local held = host.locked(util.joinpath(state, 'lock'))
-  if held == nil then
-    local pid = pid_of(state)
-    return pid ~= nil and (host.kill(pid, 0) == 0)
-  end
-  return held
+	local held = host.locked(util.joinpath(state, 'lock'))
+	if held == nil then
+		local pid = pid_of(state)
+		return pid ~= nil and (host.kill(pid, 0) == 0)
+	end
+	return held
 end
 
-pid_of = function(state)
-  return tonumber(util.trim(read(util.joinpath(state, 'pid')) or ''))
+pid_of = function (state)
+	return tonumber(util.trim(read(util.joinpath(state, 'pid')) or ''))
 end
 
 -- The hold of keep: 'nvim' (until this Neovim ends), a time ('30s', '10m',
 -- '2h', or a number of seconds: until nothing is open in the mount for that
 -- long), or 'unmount' (until unmount()).
 local function hold_of(keep)
-  if keep == 'nvim' then
-    return 'nvim-' .. host.fn.getpid()
-  elseif keep == 'unmount' then
-    return 'unmount'
-  elseif type(keep) == 'number' and keep > 0 and keep == math.floor(keep) then
-    return 'idle-' .. keep
-  elseif type(keep) == 'string' then
-    local n, unit = keep:match('^(%d+)([smh])$')
-    n = tonumber(n)
-    if n and n > 0 then
-      return 'idle-' .. n * ({ s = 1, m = 60, h = 3600 })[unit]
-    end
-  end
-  error(("keep is 'nvim', a time ('10m', '30s', '2h', or seconds) or 'unmount', not %s"):format(host.inspect(keep)), 0)
+	if keep == 'nvim' then
+		return 'nvim-' .. host.fn.getpid()
+	elseif keep == 'unmount' then
+		return 'unmount'
+	elseif type(keep) == 'number' and keep > 0 and keep == math.floor(keep) then
+		return 'idle-' .. keep
+	elseif type(keep) == 'string' then
+		local n, unit = keep:match('^(%d+)([smh])$')
+		n = tonumber(n)
+		if n and n > 0 then
+			return 'idle-' .. n * ({ s = 1, m = 60, h = 3600 })[unit]
+		end
+	end
+	error(
+		("keep is 'nvim', a time ('10m', '30s', '2h', or seconds) or 'unmount', not %s"):format(host.inspect(keep)), 0
+	)
 end
 
 -- The keep of a hold, as list() gives it: {keep = 'nvim', pid},
 -- {keep = 'idle', seconds}, {keep = 'unmount'}.
 local function keep_of(hold)
-  local pid = hold:match('^nvim%-(%d+)$')
-  if pid then
-    return { keep = 'nvim', pid = tonumber(pid) }
-  end
-  local secs = hold:match('^idle%-(%d+)$')
-  if secs then
-    return { keep = 'idle', seconds = tonumber(secs) }
-  end
-  return { keep = hold }
+	local pid = hold:match('^nvim%-(%d+)$')
+	if pid then
+		return { keep = 'nvim', pid = tonumber(pid) }
+	end
+	local secs = hold:match('^idle%-(%d+)$')
+	if secs then
+		return { keep = 'idle', seconds = tonumber(secs) }
+	end
+	return { keep = hold }
 end
 
 -- The spec written the one way (an error when it cannot be opened).
 local function resolve(spec)
-  local r, err = require('goda_filer').resolve(spec)
-  if not r then
-    error(err, 0)
-  end
-  return r.spec
+	local r, err = require('goda_filer').resolve(spec)
+	if not r then
+		error(err, 0)
+	end
+	return r.spec
 end
 
 -- The path of target under root: '' when it is root, nil when root is not
 -- above it.
 local function relative(root, target)
-  if target == root then
-    return ''
-  end
-  local last = root:sub(-1)
-  if (last == '/' or last == ':') and util.startswith(target, root) then
-    return target:sub(#root + 1)
-  end
-  if util.startswith(target, root .. '/') then
-    return target:sub(#root + 2)
-  end
-  return nil
+	if target == root then
+		return ''
+	end
+	local last = root:sub(-1)
+	if (last == '/' or last == ':') and util.startswith(target, root) then
+		return target:sub(#root + 1)
+	end
+	if util.startswith(target, root .. '/') then
+		return target:sub(#root + 2)
+	end
+	return nil
 end
 
 -- The mounts this Neovim used, state -> root: for GodaFilerUnmount.
@@ -135,85 +137,86 @@ local known = {}
 local watching = false
 
 local function watch()
-  if watching then
-    return
-  end
-  watching = host.watch_dir(base(), function()
-    for state, root in pairs(known) do
-      if not exists(state) then
-        known[state] = nil
-        host.fire_user('GodaFilerUnmount', { root = root })
-      end
-    end
-  end) or false
+	if watching then
+		return
+	end
+	watching = host.watch_dir(base(), function ()
+		for state, root in pairs(known) do
+			if not exists(state) then
+				known[state] = nil
+				host.fire_user('GodaFilerUnmount', { root = root })
+			end
+		end
+	end) or false
 end
 
 local function mounted(state, root)
-  if not known[state] then
-    known[state] = root
-    watch()
-  end
-  host.fire_user('GodaFilerMount', { root = root, dir = util.joinpath(state, 'm') })
+	if not known[state] then
+		known[state] = root
+		watch()
+	end
+	host.fire_user('GodaFilerMount', { root = root, dir = util.joinpath(state, 'm') })
 end
 
 -- start mounts root (or joins its mount) with hold; cb(err).
 local function start(state, root, hold, cb)
-  if
-    serving(state)
-    and exists(util.joinpath(state, 'ready'))
-    and not exists(util.joinpath(state, 'closing'))
-    and host.touch(util.joinpath(state, 'holds', hold))
-  then
-    return cb(nil)
-  end
-  local ok, bin = pcall(host.fn['goda_filer#binary'])
-  if not ok or host.fn.executable(bin) ~= 1 then
-    return cb('the binary of goda-filer is not built (call goda_filer#build())')
-  end
-  local errs, done = {}, false
-  local proc
-  local function finish(e)
-    if done then
-      return
-    end
-    done = true
-    proc.stop_reading()
-    -- The mount lives on without Neovim.
-    proc.unref()
-    host.schedule(function() cb(e) end)
-  end
-  local got = ''
-  proc = host.spawn_detached(bin, { 'goda-filer-mount', state, root, hold }, function(data)
-    got = got .. data
-    if got:find('ready\n', 1, true) then
-      finish(nil)
-    end
-  end, function(data)
-    table.insert(errs, data)
-  end, function(code)
-    if not done then
-      local msg = util.trim(table.concat(errs))
-      finish(msg ~= '' and msg or ('the mount ended (%d)'):format(code))
-    end
-  end)
-  if not proc then
-    return cb('cannot start ' .. bin)
-  end
+	if serving(state) and exists(util.joinpath(state, 'ready'))
+		and not exists(util.joinpath(state, 'closing')) and host.touch(util.joinpath(state, 'holds', hold)) then
+		return cb(nil)
+	end
+	local ok, bin = pcall(host.fn['goda_filer#binary'])
+	if not ok or host.fn.executable(bin) ~= 1 then
+		return cb('the binary of goda-filer is not built (call goda_filer#build())')
+	end
+	local errs, done = {}, false
+	local proc
+	local function finish(e)
+		if done then
+			return
+		end
+		done = true
+		proc.stop_reading()
+		-- The mount lives on without Neovim.
+		proc.unref()
+		host.schedule(function () cb(e) end)
+	end
+	local got = ''
+	proc = host.spawn_detached(
+		bin, { 'goda-filer-mount', state, root, hold },
+		function (data)
+			got = got .. data
+			if got:find('ready\n', 1, true) then
+				finish(nil)
+			end
+		end,
+		function (data)
+			table.insert(errs, data)
+		end,
+		function (code)
+			if not done then
+				local msg = util.trim(table.concat(errs))
+				finish(msg ~= '' and msg or ('the mount ended (%d)'):format(code))
+			end
+		end
+	)
+	if not proc then
+		return cb('cannot start ' .. bin)
+	end
 end
 
 local function check(target, opts)
-  if type(opts) ~= 'table' then
-    error('opts: expected table, got ' .. type(opts), 0)
-  end
-  if type(target) == 'table' then
-    target = util.deepcopy(target)
-  elseif type(target) ~= 'string' then
-    error('target is an entry (require("goda_filer").entry()) or a spec', 0)
-  end
-  if type(opts.root) ~= 'string' or opts.root == '' then
-    error('opts.root is the spec to mount: the target, or a spec above it', 0)
-  end
-  return target, hold_of(opts.keep)
+	if type(opts) ~= 'table' then
+		error('opts: expected table, got ' .. type(opts), 0)
+	end
+	if type(target) == 'table' then
+		target = util.deepcopy(target)
+	elseif type(target) ~= 'string' then
+		error('target is an entry (require("goda_filer").entry()) or a spec', 0)
+	end
+	if type(opts.root) ~= 'string' or opts.root == '' then
+		error('opts.root is the spec to mount: the target, or a spec above it', 0)
+	end
+	return target, hold_of(opts.keep)
 end
 
 -- path(target, opts, cb): the local path of target, through a mount of
@@ -229,63 +232,63 @@ end
 --     'unmount' (until unmount()). A mount of the same root takes every
 --     keep it is given: it stays for the longest.
 function M.path(target, opts, cb)
-  local ok, t, hold = pcall(check, target, opts or {})
-  if not ok then
-    return cb(nil, t)
-  end
-  if type(t) == 'table' then
-    if t.local_path then
-      return cb(t.local_path)
-    end
-    t = t.spec
-  end
-  local rok, root = pcall(resolve, opts.root)
-  if not rok then
-    return cb(nil, tostring(root))
-  end
-  if type(target) == 'string' then
-    local tok, r = pcall(resolve, t)
-    if not tok then
-      return cb(nil, tostring(r))
-    end
-    t = r
-  end
-  local rel = relative(root, t)
-  if not rel then
-    return cb(nil, ('%s is not under %s'):format(t, root))
-  end
-  local sok, state = pcall(state_of, root)
-  if not sok then
-    return cb(nil, tostring(state))
-  end
-  start(state, root, hold, function(err)
-    if err then
-      return cb(nil, err)
-    end
-    mounted(state, root)
-    local top = read(util.joinpath(state, 'top')) or ''
-    local p = util.joinpath(state, 'm')
-    for _, part in ipairs({ top, rel }) do
-      if part ~= '' then
-        p = util.joinpath(p, part)
-      end
-    end
-    cb(p)
-  end)
+	local ok, t, hold = pcall(check, target, opts or {})
+	if not ok then
+		return cb(nil, t)
+	end
+	if type(t) == 'table' then
+		if t.local_path then
+			return cb(t.local_path)
+		end
+		t = t.spec
+	end
+	local rok, root = pcall(resolve, opts.root)
+	if not rok then
+		return cb(nil, tostring(root))
+	end
+	if type(target) == 'string' then
+		local tok, r = pcall(resolve, t)
+		if not tok then
+			return cb(nil, tostring(r))
+		end
+		t = r
+	end
+	local rel = relative(root, t)
+	if not rel then
+		return cb(nil, ('%s is not under %s'):format(t, root))
+	end
+	local sok, state = pcall(state_of, root)
+	if not sok then
+		return cb(nil, tostring(state))
+	end
+	start(state, root, hold, function (err)
+		if err then
+			return cb(nil, err)
+		end
+		mounted(state, root)
+		local top = read(util.joinpath(state, 'top')) or ''
+		local p = util.joinpath(state, 'm')
+		for _, part in ipairs({ top, rel }) do
+			if part ~= '' then
+				p = util.joinpath(p, part)
+			end
+		end
+		cb(p)
+	end)
 end
 
 -- open(target, opts): path(), then vim.ui.open() of it. The errors are
 -- notified.
 function M.open(target, opts)
-  M.path(target, opts, function(p, err)
-    if not p then
-      return notify(tostring(err), host.levels.ERROR)
-    end
-    local _, e = host.open_external(p)
-    if e then
-      notify(e, host.levels.ERROR)
-    end
-  end)
+	M.path(target, opts, function (p, err)
+		if not p then
+			return notify(tostring(err), host.levels.ERROR)
+		end
+		local _, e = host.open_external(p)
+		if e then
+			notify(e, host.levels.ERROR)
+		end
+	end)
 end
 
 -- The mounts (of every Neovim): {root, dir, pid, busy, last_used, holds}.
@@ -294,62 +297,62 @@ end
 -- keeps it ({keep = 'nvim', pid}, {keep = 'idle', seconds},
 -- {keep = 'unmount'}).
 function M.list()
-  local out = {}
-  for name, kind in host.dir(base()) do
-    local state = util.joinpath(base(), name)
-    local pid = kind == 'directory' and pid_of(state)
-    if pid and serving(state) and exists(util.joinpath(state, 'ready')) then
-      local busy, last = (read(util.joinpath(state, 'status')) or ''):match('^busy (%d) (%d+)')
-      local holds = {}
-      local names = {}
-      for h in host.dir(util.joinpath(state, 'holds')) do
-        table.insert(names, h)
-      end
-      table.sort(names)
-      for _, h in ipairs(names) do
-        table.insert(holds, keep_of(h))
-      end
-      table.insert(out, {
-        root = util.trim(read(util.joinpath(state, 'root')) or ''),
-        dir = util.joinpath(state, 'm'),
-        pid = pid,
-        busy = busy == '1',
-        last_used = tonumber(last),
-        holds = holds,
-      })
-    end
-  end
-  return out
+	local out = {}
+	for name, kind in host.dir(base()) do
+		local state = util.joinpath(base(), name)
+		local pid = kind == 'directory' and pid_of(state)
+		if pid and serving(state) and exists(util.joinpath(state, 'ready')) then
+			local busy, last = (read(util.joinpath(state, 'status')) or ''):match('^busy (%d) (%d+)')
+			local holds = {}
+			local names = {}
+			for h in host.dir(util.joinpath(state, 'holds')) do
+				table.insert(names, h)
+			end
+			table.sort(names)
+			for _, h in ipairs(names) do
+				table.insert(holds, keep_of(h))
+			end
+			table.insert(out, {
+				root = util.trim(read(util.joinpath(state, 'root')) or ''),
+				dir = util.joinpath(state, 'm'),
+				pid = pid,
+				busy = busy == '1',
+				last_used = tonumber(last),
+				holds = holds
+			})
+		end
+	end
+	return out
 end
 
 local function stop(state)
-  local pid = pid_of(state)
-  if pid and serving(state) then
-    host.kill(pid, 'sigterm')
-  end
+	local pid = pid_of(state)
+	if pid and serving(state) then
+		host.kill(pid, 'sigterm')
+	end
 end
 
 -- unmount(root): unmount the mount of the spec root, open files or not.
 function M.unmount(root)
-  if type(root) ~= 'string' or root == '' then
-    error('unmount(root): root is the spec that was mounted (unmount_all() unmounts every one)', 2)
-  end
-  local ok, r = pcall(resolve, root)
-  if not ok then
-    return notify(tostring(r), host.levels.ERROR)
-  end
-  local sok, state = pcall(state_of, r)
-  if not sok then
-    return notify(tostring(state), host.levels.ERROR)
-  end
-  stop(state)
+	if type(root) ~= 'string' or root == '' then
+		error('unmount(root): root is the spec that was mounted (unmount_all() unmounts every one)', 2)
+	end
+	local ok, r = pcall(resolve, root)
+	if not ok then
+		return notify(tostring(r), host.levels.ERROR)
+	end
+	local sok, state = pcall(state_of, r)
+	if not sok then
+		return notify(tostring(state), host.levels.ERROR)
+	end
+	stop(state)
 end
 
 -- unmount_all(): unmount every mount, of every Neovim, open files or not.
 function M.unmount_all()
-  for name in host.dir(base()) do
-    stop(util.joinpath(base(), name))
-  end
+	for name in host.dir(base()) do
+		stop(util.joinpath(base(), name))
+	end
 end
 
 return M

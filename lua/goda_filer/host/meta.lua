@@ -25,118 +25,118 @@
 
 ---@class goda_filer.host.Api
 --- Buffers.
----@field get_lines fun(buf: integer, first: integer, last?: integer): string[] # lines first to last (nil: to the end), those of the buffer
----@field set_lines fun(buf: integer, first: integer, last: integer?, lines: string[]) # lines first to last (nil: to the end) replaced by lines; last = first - 1 puts them before first
----@field line_count fun(buf: integer): integer
----@field buf_name fun(buf: integer): string # the full name ("" for none)
----@field set_buf_name fun(buf: integer, name: string)
----@field buf_valid fun(buf: integer): boolean # it exists
----@field buf_loaded fun(buf: integer): boolean
----@field wipe_buf fun(buf: integer) # :bwipeout!
----@field new_buf fun(scratch: boolean): integer # a buffer of no name; scratch: unlisted and 'buftype' nofile, else listed
----@field list_bufs fun(): integer[]
----@field buf_call fun(buf: integer, f: function): any # f() with buf the current buffer, in a window of it or one opened for it a moment
----@field mark fun(buf: integer, name: string): integer # the line of the mark name ("[") of buf, 0 for none
----@field buf_maps fun(buf: integer, mode: string): { lhs: string, rhs: string }[] # the maps of buf
----@field current_buf fun(): integer
----@field current_line fun(): string
+---@field get_lines        fun(buf: integer, first: integer, last?: integer): string[]                                                                                                        # lines first to last (nil: to the end), those of the buffer
+---@field set_lines        fun(buf: integer, first: integer, last: integer?, lines: string[])                                                                                                 # lines first to last (nil: to the end) replaced by lines; last = first - 1 puts them before first
+---@field line_count       fun(buf: integer): integer
+---@field buf_name         fun(buf: integer): string                                                                                                                                          # the full name ("" for none)
+---@field set_buf_name     fun(buf: integer, name: string)
+---@field buf_valid        fun(buf: integer): boolean                                                                                                                                         # it exists
+---@field buf_loaded       fun(buf: integer): boolean
+---@field wipe_buf         fun(buf: integer)                                                                                                                                                  # :bwipeout!
+---@field new_buf          fun(scratch: boolean): integer                                                                                                                                     # a buffer of no name; scratch: unlisted and 'buftype' nofile, else listed
+---@field list_bufs        fun(): integer[]
+---@field buf_call         fun(buf: integer, f: function): any                                                                                                                                # f() with buf the current buffer, in a window of it or one opened for it a moment
+---@field mark             fun(buf: integer, name: string): integer                                                                                                                           # the line of the mark name ("[") of buf, 0 for none
+---@field buf_maps         fun(buf: integer, mode: string): { lhs: string, rhs: string }[]                                                                                                   # the maps of buf
+---@field current_buf      fun(): integer
+---@field current_line     fun(): string
 ---
 --- Windows.
----@field current_win fun(): integer
----@field win_buf fun(win: integer): integer
----@field win_valid fun(win: integer): boolean
----@field close_win fun(win: integer) # :close!, or a popup closed
----@field win_call fun(win: integer, f: function): any # f() with win the current window
----@field list_wins fun(): integer[] # the windows of every tab page
----@field cursor fun(win: integer): integer, integer # the line and the column of the cursor
----@field set_cursor fun(win: integer, lnum: integer, col: integer)
----@field mode fun(): string # mode() of Vim script
----@field runtime_files fun(pattern: string): string[] # every file of 'runtimepath' that pattern names
+---@field current_win      fun(): integer
+---@field win_buf          fun(win: integer): integer
+---@field win_valid        fun(win: integer): boolean
+---@field close_win        fun(win: integer)                                                                                                                                                  # :close!, or a popup closed
+---@field win_call         fun(win: integer, f: function): any                                                                                                                                # f() with win the current window
+---@field list_wins        fun(): integer[]                                                                                                                                                   # the windows of every tab page
+---@field cursor           fun(win: integer): integer, integer                                                                                                                                # the line and the column of the cursor
+---@field set_cursor       fun(win: integer, lnum: integer, col: integer)
+---@field mode             fun(): string                                                                                                                                                      # mode() of Vim script
+---@field runtime_files    fun(pattern: string): string[]                                                                                                                                     # every file of 'runtimepath' that pattern names
 ---
 --- Commands and messages.
----@field echo fun(text: string, opts?: { history?: boolean, error?: boolean }) # :echo, :echomsg with history; error: an error of a command, as Vim gives it (v:errmsg)
----@field command_name fun(line: string): string, string # the full name of the command of the command line line ("write" for "w"), and what follows a | ("" for nothing); an error when it is none
+---@field echo             fun(text: string, opts?: { history?: boolean, error?: boolean })                                                                                                   # :echo, :echomsg with history; error: an error of a command, as Vim gives it (v:errmsg)
+---@field command_name     fun(line: string): string, string                                                                                                                                  # the full name of the command of the command line line ("write" for "w"), and what follows a | ("" for nothing); an error when it is none
 ---
 --- Autocommands. A callback gets the event: its result is not used.
----@field autocmd fun(event: string|string[], opts: { group?: string, buffer?: integer, pattern?: string, once?: boolean, nested?: boolean, callback: fun(ev: goda_filer.Event) }) # :autocmd
----@field augroup fun(name: string): string # the group name, made and emptied
----@field del_augroup fun(name: string) # :augroup! (an error when there is none)
----@field fire_user fun(pattern: string, data: any) # :doautocmd <nomodeline> User pattern, the callbacks getting data
----@field autocmd_patterns fun(event: string): { buflocal: boolean, pattern?: string }[] # the autocommands of event
+---@field autocmd          fun(event: string | string[], opts: { group?: string, buffer?: integer, pattern?: string, once?: boolean, nested?: boolean, callback: fun(ev: goda_filer.Event) }) # :autocmd
+---@field augroup          fun(name: string): string                                                                                                                                          # the group name, made and emptied
+---@field del_augroup      fun(name: string)                                                                                                                                                  # :augroup! (an error when there is none)
+---@field fire_user        fun(pattern: string, data: any)                                                                                                                                    # :doautocmd <nomodeline> User pattern, the callbacks getting data
+---@field autocmd_patterns fun(event: string): { buflocal: boolean, pattern?: string }[]                                                                                                     # the autocommands of event
 ---
 --- Decorations of the text, by namespace: none changes the text, and
 --- clear_marks() removes those of a namespace. Lines from 1, columns from
 --- 0, end_col not in; text as chunks {text, highlight group}.
----@field namespace fun(name: string): integer
----@field clear_marks fun(buf: integer, ns: integer)
----@field mark_hide fun(buf: integer, ns: integer, lnum: integer, col: integer, end_col: integer) # the text hidden where the editor can (conceal)
----@field mark_highlight fun(buf: integer, ns: integer, lnum: integer, col: integer, end_col: integer, group: string, priority: integer)
----@field mark_inline fun(buf: integer, ns: integer, lnum: integer, col: integer, chunks: [string, string?][], priority: integer) # text shown at col, before the text there
----@field mark_after fun(buf: integer, ns: integer, lnum: integer, chunks: [string, string?][], priority: integer) # text shown after the line
----@field mark_below fun(buf: integer, ns: integer, lnum: integer, chunks: [string, string?][]) # a line of text shown below the line
+---@field namespace        fun(name: string): integer
+---@field clear_marks      fun(buf: integer, ns: integer)
+---@field mark_hide        fun(buf: integer, ns: integer, lnum: integer, col: integer, end_col: integer)                                                                                      # the text hidden where the editor can (conceal)
+---@field mark_highlight   fun(buf: integer, ns: integer, lnum: integer, col: integer, end_col: integer, group: string, priority: integer)
+---@field mark_inline      fun(buf: integer, ns: integer, lnum: integer, col: integer, chunks:[string, string?][], priority: integer)                                                         # text shown at col, before the text there
+---@field mark_after       fun(buf: integer, ns: integer, lnum: integer, chunks:[string, string?][], priority: integer)                                                                       # text shown after the line
+---@field mark_below       fun(buf: integer, ns: integer, lnum: integer, chunks:[string, string?][])                                                                                          # a line of text shown below the line
 
 ---@class goda_filer.Event
----@field buf integer # <abuf>
+---@field buf   integer # <abuf>
 ---@field event string
----@field match string # <amatch>
----@field file string # <afile>
----@field data any # the data of fire_user()
+---@field match string  # <amatch>
+---@field file  string  # <afile>
+---@field data  any     # the data of fire_user()
 
 ---@class goda_filer.host.Vars
 --- Options and variables, by scope: bo[buf] (bo for the current buffer),
 --- wo[win] (as :set), o and go (:set and :setglobal), g, b[buf], v. A
 --- boolean option is a boolean.
----@field bo table
----@field wo table
----@field o table
----@field go table
----@field g table
----@field b table
----@field v table
+---@field bo       table
+---@field wo       table
+---@field o        table
+---@field go       table
+---@field g        table
+---@field b        table
+---@field v        table
 --- The functions of Vim script, on Lua values, and an Ex command line.
----@field fn table<string, function>
----@field cmd fun(command: string)
+---@field fn       table<string, function>
+---@field cmd      fun(command: string)
 ---
 --- The event loop and messages.
----@field schedule fun(f: function) # f after the current command, from the main loop, out of any lock and of any function of Vim script that waits
----@field notify fun(msg: string, level?: integer) # a message of that level (vim.notify where one is set)
----@field levels { DEBUG: integer, INFO: integer, WARN: integer, ERROR: integer }
----@field NIL any # v:null, as it comes from and goes to Vim script
+---@field schedule fun(f: function)                                                 # f after the current command, from the main loop, out of any lock and of any function of Vim script that waits
+---@field notify   fun(msg: string, level?: integer)                                # a message of that level (vim.notify where one is set)
+---@field levels   { DEBUG: integer, INFO: integer, WARN: integer, ERROR: integer }
+---@field NIL      any                                                              # v:null, as it comes from and goes to Vim script
 
 ---@class goda_filer.host.Features
 --- What the plugin does with a feature of the editor.
----@field has_lsp boolean # the editor has a client of language servers (lsp_attach and the rest do something)
----@field hl_default_link fun(name: string, link: string) # :highlight default link
----@field base64_encode fun(s: string): string
----@field base64_decode fun(s: string): string
----@field diff_indices fun(a: string, b: string): integer[][] # the hunks {start_a, count_a, start_b, count_b} of the lines of a and b (texts ending with "\n")
----@field inspect fun(v: any): string
----@field normalize fun(path: string): string # the path written the one way (no // or trailing /)
----@field dir fun(path: string, opts?: { depth?: integer }): fun(): string?, string? # the names and types in a directory
----@field watch_lines fun(buf: integer, on_change: fun(buf: integer, lnum: integer, inside: boolean, removed: integer, added: integer), on_detach: fun(buf: integer)): boolean # watch the changes of the lines of buf: inside, line lnum changed in itself and the removed lines below it replaced by added lines; else removed lines from lnum replaced by added lines. on_detach when the watch ends (the buffer unloaded). false when the editor cannot.
----@field on_typed fun(f: fun(typed: string)) # every key typed, when the editor tells them (else f is never called)
----@field setlocal fun(win: integer, name: string, value: any) # :setlocal in win: the option for the buffer it shows, not for the next one
----@field dialog fun(buf: integer, title: string, width: integer, height: integer, on_close: fun(), asked: boolean): integer # show buf in a window over the others, centred, taking the keys: the window. on_close (in the main loop) when the window is closed, in any way. asked: a command of the user asked for it, and it takes the next key in any mode; else it came by itself, and takes the keys once the user is in Normal mode (what is typed in another mode goes where it went). A line too long can be read whole
----@field dialog_footer fun(win: integer, text: string) # a footer of that window
----@field filetype_match fun(path: string, buf: integer): string? # the filetype of a file of that path
----@field open_external fun(path: string): any, string? # open path with the application of the OS: an error as the second value
----@field buf_uri fun(buf: integer): string # the URI of buf for a language server
----@field lsp_attach fun(buf: integer, addr: { pipe?: string, host?: string, port?: integer }) # attach buf to the language server of the filer at addr (the client "goda-filer")
----@field lsp_detach fun(buf: integer) # detach buf from it
----@field lsp_stop_all fun() # stop it
----@field set_diagnostics fun(buf: integer, list: { lnum: integer, col: integer, end_col?: integer, severity?: integer, code?: any, message: string, source: string }[]) # the problems of buf, when there is no language server (lnum from 1, col from 0)
+---@field has_lsp         boolean                                                                                                                                                  # the editor has a client of language servers (lsp_attach and the rest do something)
+---@field hl_default_link fun(name: string, link: string)                                                                                                                          # :highlight default link
+---@field base64_encode   fun(s: string): string
+---@field base64_decode   fun(s: string): string
+---@field diff_indices    fun(a: string, b: string): integer[][]                                                                                                                   # the hunks {start_a, count_a, start_b, count_b} of the lines of a and b (texts ending with "\n")
+---@field inspect         fun(v: any): string
+---@field normalize       fun(path: string): string                                                                                                                                # the path written the one way (no // or trailing /)
+---@field dir             fun(path: string, opts?: { depth?: integer }): fun(): string?, string?                                                                                   # the names and types in a directory
+---@field watch_lines     fun(buf: integer, on_change: fun(buf: integer, lnum: integer, inside: boolean, removed: integer, added: integer), on_detach: fun(buf: integer)): boolean # watch the changes of the lines of buf: inside, line lnum changed in itself and the removed lines below it replaced by added lines; else removed lines from lnum replaced by added lines. on_detach when the watch ends (the buffer unloaded). false when the editor cannot.
+---@field on_typed        fun(f: fun(typed: string))                                                                                                                               # every key typed, when the editor tells them (else f is never called)
+---@field setlocal        fun(win: integer, name: string, value: any)                                                                                                              # :setlocal in win: the option for the buffer it shows, not for the next one
+---@field dialog          fun(buf: integer, title: string, width: integer, height: integer, on_close: fun(), asked: boolean): integer                                              # show buf in a window over the others, centred, taking the keys: the window. on_close (in the main loop) when the window is closed, in any way. asked: a command of the user asked for it, and it takes the next key in any mode; else it came by itself, and takes the keys once the user is in Normal mode (what is typed in another mode goes where it went). A line too long can be read whole
+---@field dialog_footer   fun(win: integer, text: string)                                                                                                                          # a footer of that window
+---@field filetype_match  fun(path: string, buf: integer): string?                                                                                                                 # the filetype of a file of that path
+---@field open_external   fun(path: string): any, string?                                                                                                                          # open path with the application of the OS: an error as the second value
+---@field buf_uri         fun(buf: integer): string                                                                                                                                # the URI of buf for a language server
+---@field lsp_attach      fun(buf: integer, addr: { pipe?: string, host?: string, port?: integer })                                                                                # attach buf to the language server of the filer at addr (the client "goda-filer")
+---@field lsp_detach      fun(buf: integer)                                                                                                                                        # detach buf from it
+---@field lsp_stop_all    fun()                                                                                                                                                    # stop it
+---@field set_diagnostics fun(buf: integer, list: { lnum: integer, col: integer, end_col?: integer, severity?: integer, code?: any, message: string, source: string }[])          # the problems of buf, when there is no language server (lnum from 1, col from 0)
 
 ---@class goda_filer.host.Files
 --- Files and processes (the mount plugin).
----@field stat fun(path: string): { type: string, uid: integer, mode: integer }? # stat(2): type "directory", "file", "link", ...
----@field lstat fun(path: string): { type: string, uid: integer, mode: integer }? # lstat(2)
----@field locked fun(path: string): boolean? # another process holds a lock (flock(2)) on the file path; nil when it cannot be told
----@field touch fun(path: string): boolean? # the file made (mode 0600) when it is not there, its times now
----@field getuid fun(): integer
----@field kill fun(pid: integer, signal: integer|string): integer|string? # kill(2): 0, or an error ("ESRCH"); signal 0 or "sigterm"
+---@field stat           fun(path: string): { type: string, uid: integer, mode: integer }?                                                                               # stat(2): type "directory", "file", "link", ...
+---@field lstat          fun(path: string): { type: string, uid: integer, mode: integer }?                                                                               # lstat(2)
+---@field locked         fun(path: string): boolean?                                                                                                                     # another process holds a lock (flock(2)) on the file path; nil when it cannot be told
+---@field touch          fun(path: string): boolean?                                                                                                                     # the file made (mode 0600) when it is not there, its times now
+---@field getuid         fun(): integer
+---@field kill           fun(pid: integer, signal: integer | string): integer | string?                                                                                  # kill(2): 0, or an error ("ESRCH"); signal 0 or "sigterm"
 ---@field spawn_detached fun(path: string, args: string[], on_stdout: fun(data: string), on_stderr: fun(data: string), on_exit: fun(code: integer)): goda_filer.Process? # start a process that lives on without the editor; nil when it cannot. The callbacks run out of the main loop (on_exit once, after the reads).
----@field watch_dir fun(dir: string, f: fun()): boolean? # f (in the main loop) when something in dir changes
+---@field watch_dir      fun(dir: string, f: fun()): boolean?                                                                                                            # f (in the main loop) when something in dir changes
 
 ---@class goda_filer.Process
 ---@field stop_reading fun() # stop reading its output
----@field unref fun() # let the editor end without waiting for it
+---@field unref        fun() # let the editor end without waiting for it

@@ -2,17 +2,17 @@
 -- marker plugins/git, and the backends plugins/gitstatus and
 -- plugins/gitlog), as defaults to link. :help goda-filer-highlights
 return {
-  highlights = {
-    GodaFilerGitModified = 'DiagnosticWarn',
-    GodaFilerGitAdded = 'DiagnosticOk',
-    GodaFilerGitStaged = 'DiagnosticOk',
-    GodaFilerGitDeleted = 'DiagnosticError',
-    GodaFilerGitConflict = 'DiagnosticError',
-    GodaFilerGitUntracked = 'DiagnosticHint',
-    GodaFilerGitIgnored = 'Comment',
-    GodaFilerGitRefs = 'Special',
-    GodaFilerGitDate = 'Number',
-    GodaFilerGitHash = 'Identifier',
-    GodaFilerGitScope = 'Type',
-  },
+	highlights = {
+		GodaFilerGitModified = 'DiagnosticWarn',
+		GodaFilerGitAdded = 'DiagnosticOk',
+		GodaFilerGitStaged = 'DiagnosticOk',
+		GodaFilerGitDeleted = 'DiagnosticError',
+		GodaFilerGitConflict = 'DiagnosticError',
+		GodaFilerGitUntracked = 'DiagnosticHint',
+		GodaFilerGitIgnored = 'Comment',
+		GodaFilerGitRefs = 'Special',
+		GodaFilerGitDate = 'Number',
+		GodaFilerGitHash = 'Identifier',
+		GodaFilerGitScope = 'Type'
+	}
 }

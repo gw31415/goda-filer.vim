@@ -10,7 +10,7 @@ local List = {}
 ---@param x any
 ---@return vim.List
 function List:add(x) end
----@param x any
+---@param x    any
 ---@param pos? integer
 ---@return vim.List
 function List:insert(x, pos) end
@@ -51,7 +51,7 @@ function vim.blob(s) end
 function vim.funcref(name) end
 
 ---@param v any
----@return 'list'|'dict'|'blob'|'funcref'|'buffer'|'window'|string
+---@return 'list' | 'dict' | 'blob' | 'funcref' | 'buffer' | 'window' | string
 function vim.type(v) end
 
 ---@param cmd string
