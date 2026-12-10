@@ -142,19 +142,18 @@ editor. The decisions, and why:
   and only the last one is notified. In Vim a notification may arrive
   while the request that started it is still waiting; the Lua side keeps
   it (`early`).
-- **A buffer being read is `nomodifiable`, left out of `edits()` and of
-  the after-save reload, and its actions refuse** (but `parent`). Its
-  text is not its base while it is read (an unloaded buffer is empty), so
-  saving it would delete everything.
+- **A buffer being read can be edited** (changed 2026-12-10, below: it
+  was `nomodifiable`). It is left out of a save's `edits()` and of the
+  after-save reload; a `:write` in it waits for it.
 - **The indicator is virtual text** (`mark_after` in its own namespace),
   never a line of the buffer: lines are entries (IDs).
 - **Revalidation, not a cache the user edits blindly.** The session keeps
   the last listing of each directory (`Session.listed`, dropped by every
   save); a rendering with `Kept` shows it at once, and the Lua side reads
-  the buffer again (`backend.Fresh`) and replaces its lines only when the
-  buffer has no edits and its base did not change meanwhile (`st.gen`);
-  with edits the user is told. A stale listing cannot make a save write
-  over something: the plan's own checks stat the destinations.
+  the buffer again (`backend.Fresh`) and puts what changed in among the
+  edits (`reconcile`, below) when its base did not change meanwhile
+  (`st.gen`: a directory opened or closed). A stale listing cannot make a
+  save write over something: the plan's own checks stat the destinations.
 - **The reload after a save stays synchronous** (`:wq` and the renames of buffers depend on it). A
   save longer than a second is told by `host.notify` at its start and end
   (not a progress bar: `vim.notify` is what nvim-notify, fidget and noice
@@ -210,21 +209,73 @@ come before the whole is there. The decisions (agreed with the author):
   e2e tests on `slow:` of test/goda, whose `ListPages` gives one entry at a
   time, the last name first, and fails halfway in a directory with an entry
   `fail-halfway`.
-- **The whole wins.** Part lines are real lines (with IDs, so the syntax
-  and decorations work) but provisional: the buffer stays nomodifiable and
-  `entry()`, `entries()` and the actions refuse, as for any buffer being
-  read. A line whose entry is shown already is not put again (a buffer read
-  again keeps its lines; only new names come in). Open and render replace
-  everything by the whole (`view.reset`); expand and failures take the
-  part lines out first (`drop_partial`).
-- **Out of the undo history.** Lines are put with `undolevels` -1, which
-  drops the history; it is saved first with `:wundo` and put back with
-  `:rundo` once the lines are out again (the text then hashes the same).
-  This matters for expand (the history is kept across opening a directory)
-  and for a failed reading; open and render drop the history anyway.
-- **The cursor stays on its entry**: on each part the cursor of every
-  window of the buffer is moved by the lines put above it, and when the
-  whole comes it is put back on the line of the same ID.
+- **Part lines are real lines**, in the base as soon as they come (see
+  the next section). A line whose entry is shown already is not put again
+  (a buffer read again keeps its lines; only new names come in). The parts
+  that came before they could be put in go in together (`l.parts`, sorted
+  again).
+- **The root comes first**: a listing of kind `open` sends `root`
+  (`RootInfo`) with its first part, or alone as soon as the root is open,
+  so that the buffer being opened can be edited (or stays read-only)
+  before the whole comes. ScriptVersion 11.
+
+### Editing while reading (2026-12-10)
+
+The author (Ama) asked for buffers that can be written while they are
+read. The decisions:
+
+- **What comes is merged, never replaces.** `merge.lua` is pure: a text
+  and a change (`under`, `add` = lines of the Go side in display order,
+  `new`, `gone`, `texts`, the old base's `btext`/`bparent`) give a text
+  and a map of old to new line numbers. A line is "the base's" while its
+  text and the ID of the line it is under are those of the base; only such
+  lines are taken out (entries gone) or rewritten (labels changed). A new
+  entry goes under its parent's line (when that is on exactly one line),
+  before the first sibling whose key is greater (as `backend.Sort`), or
+  for an ordered backend after the others (a part) or after its previous
+  sibling (the whole); the user's lines never move. No ID is put on a
+  second line, and nothing deleted or moved by the user comes back (it is
+  in the base already).
+- **The same change to the base, the text and every undo state**
+  (`reconcile` in init.lua): through `history.rebuild`, as opening a
+  directory does, so an undo never takes the lines out and no step is
+  lost (the branches and the undo numbers are, as with any rebuild).
+  Without a history the text is set out of it (`view.unrecorded`). The
+  `:wundo`/`:rundo` way of the parts before was dropped: the text no
+  longer comes back to what the saved history hashes.
+- **An entry gone but edited stays**, in the base too (so its line keeps
+  its meaning: the save then fails on the missing source), and the user is
+  told. A failed listing takes out, the same way, the untouched lines its
+  parts put in (`loading.added`).
+- **Normal mode only.** A merge rebuilds the undo history with `:undo N`,
+  which cannot be done in the middle of an insert (the change being typed
+  is an open undo step) and would change the text under Visual or an
+  operator. So parts and results wait (`when_normal`, polled every 50 ms,
+  in order) until `mode()` is `n` and no command-line window is open. A
+  user typing in another buffer also holds them: simple, and safe.
+- **Views**: every window's cursor goes to the new number of its line
+  (`map`); the top line too, unless it is 1 (at the top new lines are
+  shown rather than scrolled away).
+- **A reading again starts at once**: a pending `render` resets the text
+  to the base and drops the history then (`:edit!` drops the edits as it
+  should, an unloaded buffer gets its lines back), so what is typed while
+  it is read is kept. A quick one is the same as before.
+- **What the user can do meanwhile**: `entry()`, `entries()`, and the
+  actions on lines (`open`, `toggle_or_open` on a file, `parent`,
+  `system_open`). Opening, closing, `toggle_hidden` and `refresh` wait:
+  the listing in flight was asked with the directories open then, and the
+  Go side runs one listing per buffer (a second cancels the first).
+- **`:write` in a buffer being read waits** (`waiting`, `save_waited`)
+  and saves everything once it is read (told; `cancel()` takes it back;
+  not after a failed reading). A `:write` elsewhere saves at once without
+  it, as before. A buffer being opened is `nomodifiable` until its root is
+  known (`read_only`).
+- **Tests**: test/run.lua "edits made while a directory comes in parts…",
+  "a reading again with edits…", "an undo does not take out what came",
+  "what comes in Insert mode waits…" (a `<Cmd>` map holds Insert mode while
+  `vim.wait` lets the parts come: a headless editor has no keys to wait
+  for), "a save asked while a directory is read waits for it", and the
+  nest test.
 
 ## Git
 

@@ -60,3 +60,14 @@ In Vim, `plugin/goda_filer.vim` and `autoload/goda_filer.vim` route the
   of `stdpath('config')`.
 - The binary is built in `$XDG_CACHE_HOME/vim/goda-filer/`, else
   `~/.cache/vim/goda-filer/`.
+
+## Notes for the code
+
+- `watch_lines` is `listener_add()`, which Vim calls late (before a
+  redraw); `get_lines` flushes it first. So a change the filer makes out of
+  the user's edits (a directory opened, the lines of a listing put in:
+  `reconcile`) ends with `settle()`, whose `lines_of()` flushes the
+  listener into the old rows before they are dropped: the merge is never
+  taken for an edit of the user's.
+- `mode()` of Vim is what `host.mode()` gives; the merges of a listing
+  wait for `n` (and no command-line window), as in Neovim.

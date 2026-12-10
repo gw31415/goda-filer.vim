@@ -127,30 +127,43 @@ place are done by the Go side in the background. What is read within 0.1
 seconds is shown at once (local files do not flicker). Otherwise, until it
 is read:
 - A buffer being opened is empty and says "reading {spec}…". A buffer read
-  again keeps its lines and says "reading again…". The line of a directory
-  opened in place says "reading…" (|hl-GodaFilerLoading|).
-- The buffer cannot be changed ('nomodifiable'). The mappings but
-  |<Plug>(goda-filer-parent)| do nothing, and |goda_filer.entry()| returns
-  nil and an error. A save leaves the buffer out.
+  again keeps its lines and says "reading again…" (the reading starts
+  there, so the edits of |:edit!| and the undo history go then). The line
+  of a directory opened in place says "reading…" (|hl-GodaFilerLoading|).
+- The buffer can be edited while it is read (a buffer being opened once it
+  is known whether its root is read-only). The lines that come are put in
+  among the edits: a line deleted, renamed or moved is not brought back, a
+  line written is not taken out, and no entry gets two lines. A line put
+  in goes where its name puts it; the lines you wrote stay in their order.
+  Putting lines in is not an edit: |u| does not take them out, the undo
+  history is not lost, and the buffer is not 'modified' by it. Once it is
+  read, the line of an entry that is gone is taken out when you did not
+  touch it, else kept, and you are told (the save fails on it). When it
+  cannot be read, the lines that came and that you did not touch go.
+- Nothing is put in out of Normal mode (Insert mode and the others): the
+  lines go in once you are back in it. The cursor stays on its line, and
+  the window keeps showing what it showed.
+- The lines that came are entries (|goda_filer.entry()|, opening a file,
+  |<Plug>(goda-filer-parent)| and so on); the entries not come yet are
+  taken as not there. The mappings that open or close directories, show
+  or hide dot files or read again do nothing until it is read.
+- |:w| in a buffer being read saves once it is read (you are told;
+  |goda_filer.cancel()| takes it back). A save in another buffer meanwhile
+  is done at once, without the buffer being read.
 - You may go to other buffers. The buffer gets its lines once they are
   read.
 - A backend that lists a part at a time (Google Drive, S3 and others of
-  |goda-filer-rclonefs|) shows the lines as they come. Each goes where its
-  name puts it (a buffer read again keeps the lines it has), and the cursor
-  stays on its line. Until the directory is read they are provisional, not
-  entries (as above). Once it is read, the whole replaces them; if it cannot
-  be read, they go and the buffer is as it was. Neither is in the undo
-  history.
+  |goda-filer-rclonefs|) shows the lines as they come (put in as above).
 - Reading again in the same buffer (another directory opened in it) drops
-  what was being read (and the lines that came of it). So does deleting
-  the buffer.
+  what was being read. So does deleting the buffer.
 User |GodaFilerLoading| and |GodaFilerLoaded| come, and
 |goda_filer.status()| returns the buffers being read, for a 'statusline'.
 
 A directory read before is shown at once from what was read then, and read
 again in the background. So is a buffer that is opened again. When it
-changed, a buffer without edits gets the new lines (|GodaFilerRead| with
-reason "reload"); a buffer with edits keeps them, and you are told.
+changed, the new entries and those gone are put in among the edits as
+above (a line you touched does not change; |GodaFilerRead| with reason
+"reload").
 
 The filetype of a filer buffer is "goda_filer". The window gets
 'conceallevel' (2), 'concealcursor' and 'nofoldenable', set so that they
@@ -313,7 +326,8 @@ trash when there is one.
 Opening and closing a directory is not an edit: |u| does not undo it and
 'modified' is not set. Edits made before it can still be undone. Undoing an
 edit inside a closed directory opens the directory. A directory with edits
-inside cannot be closed.
+inside cannot be closed. Nor are the lines put in as a directory is read in
+the background an edit (|goda-filer-loading|).
 
 Typing a deleted line again at the same place, with the same name and type,
 keeps it the same entry. A file created from outside after the buffer read
@@ -511,15 +525,16 @@ entry([{buf} [, {lnum}]])
 	|<Plug>(goda-filer-open)| goes). nest is the spec of the root the
 	entry holds (|goda-filer-nest|).
 	nil on a line that is not an entry yet (a new line before the save).
-	While a save runs, while the buffer is being read, and once right
-	after the Go side stopped, it returns nil and an error (the buffer is
-	read again, so the line may be another entry).
+	While the buffer is being read, the entries of the lines that came.
+	While a save runs, and once right after the Go side stopped, it
+	returns nil and an error (the buffer is read again, so the line may
+	be another entry).
 
                                                         *goda_filer.entries()*
 entries([{buf}])
 	The entries of every line of {buf}, in the form of entry(), in line
-	order. While a save runs, while the buffer is being read, and once
-	right after the Go side stopped, {} and an error.
+	order (while it is being read, of the lines that came). While a save
+	runs, and once right after the Go side stopped, {} and an error.
 
                                                           *goda_filer.label()*
 label([{buf} [, {lnum}]])
@@ -538,15 +553,18 @@ run({action} [, {buf}])
 	Run the action of the <Plug> mapping "<Plug>(goda-filer-{action})" in
 	{buf} (the current buffer by default). {action} is the name with "-"
 	as "_" (run('expand_all')). An unknown name is an error. Like the
-	mapping, it shows its own errors and does nothing while a save runs
-	and while the buffer is being read (|goda-filer-loading|).
+	mapping, it shows its own errors and does nothing while a save runs.
+	While the buffer is being read, only the actions that work on the
+	lines that came run (|goda-filer-loading|).
 
                                                          *goda_filer.saving()*
                                                          *goda_filer.cancel()*
 saving()
 cancel()
 	Whether a save is running. Stop that save before its next step (what
-	is done stays done). cancel() returns false when there is no save.
+	is done stays done). It also takes back a save waiting for a buffer to
+	be read (|goda-filer-loading|). cancel() returns false when there is
+	neither.
 
                                                          *goda_filer#status()*
                                                          *goda_filer.status()*
