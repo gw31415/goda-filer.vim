@@ -196,7 +196,8 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   (`View.Host`): the buffer keeps the host's spec as its name
   (`RootInfo.spec`), and its parent is the host's parent. A root seen
   nested in the session has that parent too when opened by its own spec
-  (`Session.parentOf`).
+  (`Session.parentOf`; where roots nest each other, it goes up no further
+  than once).
 - `Line.labeled` says, per line, whether its text is a label (a nest of a
   non-labeled backend in a labeled buffer, the mount list, has names);
   `Line.nest` and `EntryInfo.nest` mark hosts.

@@ -139,10 +139,16 @@ func (s *Session) hostOf(id int) *Node {
 // parentOf is the spec of the directory that holds the node n, with the
 // name of n there: the parent of its path, else the parent the backend
 // gives its root (backend.Neighbor), else, for a nested root, the parent
-// of its host. Locked.
+// of its host. Where roots nest each other (A: holds B:, B: holds A:),
+// it goes up no further than once. Locked.
 func (s *Session) parentOf(n *Node) (spec, name string, ok bool) {
-	if h := s.hostOf(n.ID); h != nil {
-		return s.parentOf(h)
+	for seen := map[int]bool{n.ID: true}; ; {
+		h := s.hostOf(n.ID)
+		if h == nil || seen[h.ID] {
+			break
+		}
+		seen[h.ID] = true
+		n = h
 	}
 	if n.Path != "" {
 		return s.display(n.Key, backend.Parent(n.Path)), backend.Base(n.Path), true

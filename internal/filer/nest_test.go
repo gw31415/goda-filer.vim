@@ -1032,3 +1032,30 @@ func TestNestTwoHostsOneRoot(t *testing.T) {
 	save(t, s, b)
 	eq(t, list(t, dirA), []string{"f.txt", "new.txt", "sub/", "sub/g.txt"})
 }
+
+// Where roots nest each other (A: holds B:, B: holds A:), both opened,
+// the parent of such a root goes up no further than once: parentOf used
+// to recurse until the stack was gone.
+func TestNestParentCycle(t *testing.T) {
+	a := &shelf{nests: map[string]string{"": "b:"}}
+	b := &shelf{nests: map[string]string{"": "a:"}}
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"a": shelfOpener(a),
+		"b": shelfOpener(b),
+	}})
+	if _, err := s.Open(ctx, 1, "a:"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Open(ctx, 2, "b:"); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1, 2} {
+		info, err := s.RootInfo(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, has := info["parent"]; has {
+			t.Errorf("buffer %d: a parent of roots that nest each other: %v", n, info)
+		}
+	}
+}
