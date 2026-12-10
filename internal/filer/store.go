@@ -786,7 +786,7 @@ func (s *Session) Render(ctx context.Context, buf int, st State) ([]Line, error)
 
 // Expand shows the directory id of buf at depth: the lines to insert
 // under it, and under the directories in it that st has open (every one,
-// deep).
+// deep). The entry must be of the buffer's tree (inView).
 func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State, deep bool) ([]Line, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -796,7 +796,7 @@ func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State, deep
 	}
 	v.set(st)
 	n, ok := s.nodes[id]
-	if !ok {
+	if !ok || !s.inView(v, n) {
 		return nil, fmt.Errorf("unknown entry %d", id)
 	}
 	_, nests := s.nestSpec(n)
@@ -838,25 +838,44 @@ func (s *Session) aboveRoot(v *View) []*Node {
 	return out
 }
 
+// holder is the entry that holds n, as the buffers show it: the host of
+// the root n is (nested), else the directory of its path; nil for the
+// root of a backend that is not nested. Locked.
+func (s *Session) holder(n *Node) *Node {
+	if h := s.hostOf(n.ID); h != nil {
+		return h
+	}
+	if n.Path == "" {
+		return nil
+	}
+	return s.lookup(n.Key, backend.Parent(n.Path))
+}
+
 // containers: the root of v and the directories that n is in below it, as
 // the view shows them (a nested root in the entry that holds it), with n.
 // Locked.
 func (s *Session) containers(v *View, n *Node) []*Node {
 	out := s.aboveRoot(v)
 	seen := map[int]bool{}
-	for c := n; c != nil && c.ID != v.Root && !seen[c.ID]; {
+	for c := n; c != nil && c.ID != v.Root && !seen[c.ID]; c = s.holder(c) {
 		seen[c.ID] = true
 		out = append(out, c)
-		if h := s.hostOf(c.ID); h != nil {
-			c = h
-			continue
-		}
-		if c.Path == "" {
-			break
-		}
-		c = s.lookup(c.Key, backend.Parent(c.Path))
 	}
 	return out
+}
+
+// inView: n is in the tree of the view v, as its buffer shows it: the
+// root, or under it (in a directory, or in a root nested in an entry of
+// it). An entry known to the session but of another buffer is not.
+// Locked.
+func (s *Session) inView(v *View, n *Node) bool {
+	for seen := map[int]bool{}; n != nil && !seen[n.ID]; n = s.holder(n) {
+		if n.ID == v.Root {
+			return true
+		}
+		seen[n.ID] = true
+	}
+	return false
 }
 
 // HiddenIn is how many entries of the directory id, as buf listed it

@@ -190,8 +190,9 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   (the view's root, the directories and nested roots on the way down) is
   not opened; the host line gets the error as its mark
   (`DiagnosticError`), as does a root that cannot be opened. `Expand`
-  returns the error (the Lua side notifies). Deep expands do not open
-  hosts.
+  returns the error (the Lua side notifies), as it does for an entry that
+  is not of the buffer's tree (`inView`: a stale ID, one of another
+  buffer). Deep expands do not open hosts.
 - Opening the spec of a host opens the nested root as the view
   (`View.Host`): the buffer keeps the host's spec as its name
   (`RootInfo.spec`), and its parent is the host's parent. A root seen

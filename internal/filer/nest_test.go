@@ -1033,6 +1033,43 @@ func TestNestTwoHostsOneRoot(t *testing.T) {
 	eq(t, list(t, dirA), []string{"f.txt", "new.txt", "sub/", "sub/g.txt"})
 }
 
+// Expand is asked of the buffer whose entry it is: a line of another
+// buffer (a stale ID, one put in from elsewhere) is not expanded here at
+// any depth. A line of the buffer is, under a nest too, and so is a line
+// of a buffer opened on the root an entry holds.
+func TestNestExpandOfTheView(t *testing.T) {
+	w := newNestWorld(t)
+	b := w.open(t, 1, "shelf:")
+	o := open(t, w.s, 2, w.dirA)
+	sub := o.idOf("sub/")
+	if _, err := w.s.Expand(ctx, 1, sub, 1, filer.State{}, false); err == nil || !strings.Contains(err.Error(), "unknown entry") {
+		t.Fatalf("a directory of another buffer expanded: %v", err)
+	}
+	// Its own entry, at any depth.
+	if ls, err := w.s.Expand(ctx, 1, b.idOf("a/"), 3, filer.State{}, true); err != nil || len(ls) != 3 {
+		t.Errorf("its own entry: %d lines, %v", len(ls), err)
+	}
+	// A line under a nest of the buffer.
+	b.expand("a/")
+	if _, err := w.s.Expand(ctx, 1, sub, 2, filer.State{Expanded: b.expanded}, false); err != nil {
+		t.Errorf("under the nest: %v", err)
+	}
+	// A buffer opened on the root an entry holds: its lines are its own;
+	// the entry and its sisters are not.
+	w.open(t, 3, "shelf:a")
+	if _, err := w.s.Expand(ctx, 3, sub, 1, filer.State{}, false); err != nil {
+		t.Errorf("in the buffer of the root: %v", err)
+	}
+	for _, name := range []string{"a/", "b/"} {
+		if _, err := w.s.Expand(ctx, 3, b.idOf(name), 1, filer.State{}, false); err == nil || !strings.Contains(err.Error(), "unknown entry") {
+			t.Errorf("%s expanded in the buffer of the root it holds: %v", name, err)
+		}
+	}
+	if _, err := w.s.Expand(ctx, 3, o.idOf("f.txt"), 1, filer.State{}, false); err == nil || strings.Contains(err.Error(), "unknown entry") {
+		t.Errorf("a file: %v", err)
+	}
+}
+
 // Where roots nest each other (A: holds B:, B: holds A:), both opened,
 // the parent of such a root goes up no further than once: parentOf used
 // to recurse until the stack was gone.
