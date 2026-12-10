@@ -128,7 +128,7 @@ def setup_shell(t, sec):
     t.raw('Enter', 0)
     t.raw('Sleep 1500ms', 0)
     if sec.start == 'nvim':
-        t.raw(f"Type \"nvim +'e goda-filer://{sec.open}'\"", 0)
+        t.raw(f"Type \"nvim +'e goda-filer:///{sec.open}'\"", 0)
         t.raw('Enter', 0)
         t.raw('Sleep 3500ms', 0)
         if sec.prelude:
@@ -262,7 +262,7 @@ def s4(t):
     t.wait(0.8)
     t.type(':vsplit ', 1)
     t.wait(0.3)
-    t.write('goda-filer://rclone:cloud:', ms=55, after=0.3)
+    t.write('goda-filer:///rclone:cloud:', ms=55, after=0.3)
     t.key('Enter')
     t.wait(1.2)
     t.sub('cloud: is an rclone remote (in this demo, an alias of a local folder)',
@@ -337,7 +337,7 @@ def s5(t):
 def s6(t):
     t.wait(0.6)
     t.quick(':e ', 0.15)
-    t.write('goda-filer://gitlog:/tmp/starling', ms=40, after=0.3)
+    t.write('goda-filer:///gitlog:/tmp/starling', ms=40, after=0.3)
     t.key('Enter')
     t.wait(1.2)
     t.sub('gitlog: one commit a line, newest first', 'gitlog: は1行に1コミット、新しい順')
