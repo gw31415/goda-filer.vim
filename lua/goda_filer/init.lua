@@ -1859,6 +1859,8 @@ local function open_entry(e)
     return move(e.enter)
   end
   if e.dir then
+    -- An entry that holds the root of another backend (e.nest) opens as
+    -- that root, named by the entry.
     return move(e.spec)
   end
   return open_file_buffer(e.spec, e.local_path)
@@ -1888,7 +1890,7 @@ end
 
 -- The entry of line lnum of buf (the cursor line of the current window by
 -- default): {id, spec, domain, key, path, name, dir, type, local_path,
--- label, enter, lnum}, or nil for a line that is not an entry (a new line,
+-- label, enter, nest, lnum}, or nil for a line that is not an entry (a new line,
 -- not saved yet) or a buffer that is not a filer buffer.
 function M.entry(buf, lnum)
   buf = bufnr(buf)
@@ -2080,8 +2082,9 @@ function actions.expand_recursive()
     for i = last, lnum + 1, -1 do
       local q = view.parse(text[i])
       local m = q.id and bufs[buf].meta[q.id]
-      -- A link to a directory is not followed (it may lead up).
-      if m and m.type == 'dir' and not is_open(buf, i, q) then
+      -- A link to a directory is not followed (it may lead up), nor a
+      -- nest (the root of another backend, |goda-filer-nest|).
+      if m and m.type == 'dir' and not m.nest and not is_open(buf, i, q) then
         expand(buf, i, q, true)
       end
     end
@@ -2098,7 +2101,7 @@ function actions.expand_all()
   for i = #text, 1, -1 do
     local q = view.parse(text[i])
     local m = q.id and bufs[buf].meta[q.id]
-    if m and m.type == 'dir' and not is_open(buf, i, q) then
+    if m and m.type == 'dir' and not m.nest and not is_open(buf, i, q) then
       expand(buf, i, q, true)
     end
   end
@@ -3240,6 +3243,10 @@ local function label_line(buf, lnum)
   local p = view.parse(line)
   if not (line and p.id and st.meta[p.id]) then
     return nil, 'no entry on this line'
+  end
+  if st.meta[p.id].labeled == false then
+    -- Nested from a backend whose lines are names.
+    return nil, 'the line is a name, not a label'
   end
   return buf, lnum, p, st, line
 end

@@ -104,6 +104,8 @@ end
 -- The text of a line is the label of its entry: its name, or, when the
 -- backend has labels of its own (st.root.labeled: the Git status, say),
 -- the first line of that label, the name then shown after it (not text).
+-- The lines nested from another backend (under an entry that holds its
+-- root) are as that backend has them (meta.labeled).
 -- The mark of an entry (meta.mark, of the backend or a marker) gives its
 -- icon, a text before the line's (prefix) and after it, and colours parts
 -- of the line (spans, as read).
@@ -114,7 +116,7 @@ function M.decorate(buf, st)
   M.highlights()
   host.clear_marks(buf, ns)
   local icons = plugin.with('icon')
-  local labeled = st.root and st.root.labeled
+  local root_labeled = st.root and st.root.labeled
   local lines = host.get_lines(buf, 1)
   -- The root read empty, and nothing typed: say so on its one line.
   if #lines == 1 and lines[1] == '' and st.base and #st.base.lines == 0 then
@@ -131,6 +133,10 @@ function M.decorate(buf, st)
         pcall(host.mark_hide, buf, ns, i, from, p.col)
       end
       local meta = p.id and st.meta[p.id]
+      local labeled = root_labeled
+      if meta and meta.labeled ~= nil then
+        labeled = meta.labeled
+      end
       local dir = p.dir or (meta and (meta.type == 'dir' or meta.linkdir))
       local next = lines[i + 1]
       -- Open: lines under it, or open and read empty (st.base.empty).

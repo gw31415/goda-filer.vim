@@ -104,7 +104,7 @@ func (r *run) do(p *Plan) error {
 	// is deleted), to a hidden name beside them (or beside the deleted
 	// directory they are in).
 	for _, op := range p.Ops {
-		if op.Kind != "copy" || op.node.Key != op.pl.view.Key || !s.canWrite(op.node.Key) {
+		if op.Kind != "copy" || op.node.Key != op.pl.key || !s.canWrite(op.node.Key) || s.nested(op.node.ID) != nil {
 			continue
 		}
 		at := op.node
@@ -179,14 +179,9 @@ func (r *run) do(p *Plan) error {
 		if err := r.ctx.Err(); err != nil {
 			return fail(op, err)
 		}
-		key := pl.view.Key
+		key := pl.key
 		if strings.Contains(pl.name, "/") {
-			parent := pl.view.Root
-			base := s.nodes[parent].Path
-			if pl.parent != nil {
-				base = pl.parent.final
-			}
-			if err := r.mkdirAll(key, backend.Join(base, backend.Parent(pl.name))); err != nil {
+			if err := r.mkdirAll(key, backend.Join(pl.cdir, backend.Parent(pl.name))); err != nil {
 				return fail(op, err)
 			}
 		}
@@ -362,8 +357,13 @@ func (r *run) move(k1, p1, k2, p2 string) error {
 }
 
 // copyTree copies (k1, p1) to (k2, p2), a file or a directory with its
-// contents.
+// contents. The entry of a nest is the root it holds (opened).
 func (r *run) copyTree(k1, p1, k2, p2 string) error {
+	if n := r.s.lookup(k1, p1); n != nil {
+		if t := r.s.nested(n.ID); t != nil {
+			k1, p1 = t.Key, t.Path
+		}
+	}
 	b1, b2 := r.s.backends[k1], r.s.backends[k2]
 	e, err := b1.Stat(r.ctx, p1)
 	if err != nil {
