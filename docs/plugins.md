@@ -197,7 +197,12 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   the clone, the mount list unmounts). A move of one entry from under a
   deleted host removes it from the root when the edit left it there. A
   line whose place is in the nest of a host the same save deletes is
-  refused (`nest-gone`).
+  refused (`nest-gone`), the nest opened or not: the roots that a deleted
+  entry holds, and those held under a deleted directory, are asked of its
+  backend (a buffer of the clone opened as a local directory is in one).
+- The lines under a host that leaves its place go with it (they are not
+  deleted one by one), but a line deleted under a host renamed or moved
+  in its own backend is refused (`nest-moved`): save the deletion apart.
 - Cycles: a nested root that is (or contains) a container shown above it
   (the view's root, the directories and nested roots on the way down) is
   not opened; the host line gets the error as its mark

@@ -907,8 +907,9 @@ func (s *Session) RenderWith(ctx context.Context, buf int, st State, o ListOpts)
 		return nil, false, fmt.Errorf("%s is gone", v.Spec)
 	}
 	// Counted again for what is listed now (a directory closed since is
-	// not).
-	v.hiddenIn, v.badNames = nil, nil
+	// not). New maps, never nil: a listing of the buffer still under way
+	// (it unlocks around the backend calls) writes its counts too.
+	v.hiddenIn, v.badNames = map[int]int{}, map[int]int{}
 	lines = []Line{}
 	l := &listing{ListOpts: o, deadline: s.lateDeadline(), partDir: root.ID}
 	if err := s.render(ctx, v, root, 0, &lines, l, s.aboveRoot(v)); err != nil {

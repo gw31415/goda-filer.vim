@@ -1185,3 +1185,73 @@ func TestNestLocal(t *testing.T) {
 		t.Errorf("expanded with two local openers: %v", err)
 	}
 }
+
+// A host deleted whose nest was never opened (its line not expanded)
+// still holds its root: a file moved out of that root through a buffer
+// of it opened as a local directory is copied aside before the edit, and
+// a line put in it is refused. The roots are asked of the backend.
+func TestNestGoneUnopened(t *testing.T) {
+	s, es, b, dirA, _ := openEditShelf(t)
+	es.remove = func(p string) {
+		os.RemoveAll(strings.TrimPrefix(es.nests[p], "local:"))
+	}
+	in := open(t, s, 2, dirA)
+	dest := t.TempDir()
+	d := open(t, s, 3, dest)
+	d.add(strings.TrimLeft(in.lines[in.find("f.txt")], " "))
+	in.del("f.txt")
+	b.del("a/")
+	p, err := s.Plan(ctx, []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: in.lines, Visible: in.visible},
+		{Buf: 3, Lines: d.lines, Visible: d.visible},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, opsOf(p), []string{"edit drop a", "move local:" + filepath.Join(dirA, "f.txt") + " > local:" + filepath.Join(dest, "f.txt")})
+	r, err := s.Apply(ctx, p.ID)
+	if err != nil || !r.OK {
+		for _, op := range r.Ops {
+			t.Logf("%s %s -> %s: %s %s", op.Kind, op.Src, op.Dst, op.Status, op.Error)
+		}
+		t.Fatalf("apply: %v", err)
+	}
+	eq(t, list(t, dest), []string{"f.txt"})
+	if content(t, filepath.Join(dest, "f.txt")) != "content of f.txt" {
+		t.Error("not the same content")
+	}
+	if _, err := os.Stat(dirA); !os.IsNotExist(err) {
+		t.Errorf("the edit did not remove the clone: %v", err)
+	}
+
+	// A line put in it: refused.
+	s, _, b, dirA, _ = openEditShelf(t)
+	in = open(t, s, 2, filepath.Join(dirA, "sub"))
+	in.add("new.txt")
+	b.del("a/")
+	_, err = s.Plan(ctx, []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: in.lines, Visible: in.visible},
+	})
+	var pe *filer.ProblemsError
+	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Code != "nest-gone" || pe.Problems[0].Buf != 2 {
+		t.Fatalf("a new line in a nest the save deletes: %v", err)
+	}
+	eq(t, list(t, dirA), []string{"f.txt", "sub/", "sub/g.txt"})
+}
+
+// A line deleted under a host renamed in its own backend: refused, not
+// dropped (it would not be deleted) nor run (before or after the move).
+func TestNestMovedHostDeletes(t *testing.T) {
+	s, _, b, dirA, _ := openEditShelf(t)
+	b.expand("a/")
+	b.del("f.txt")
+	b.set(b.find("a/"), b.id("a/")+"c/")
+	_, err := s.Plan(ctx, []filer.Edit{{Buf: 1, Lines: b.lines, Visible: b.visible}})
+	var pe *filer.ProblemsError
+	if !errors.As(err, &pe) || !slices.ContainsFunc(pe.Problems, func(p filer.Problem) bool { return p.Code == "nest-moved" }) {
+		t.Fatalf("a deletion under a renamed host: %v", err)
+	}
+	eq(t, list(t, dirA), []string{"f.txt", "sub/", "sub/g.txt"})
+}

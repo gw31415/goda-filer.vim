@@ -238,6 +238,7 @@ func (r *run) do(p *Plan) error {
 				break // evicted and back, or brought by the directory it is in
 			}
 			if r.brought[pl] && r.there(key, pl.final) {
+				delete(r.pending, n.ID)
 				break // brought by the line it is in, copied
 			}
 			if err := r.ensureFree(key, pl.final, n); err != nil {
@@ -329,6 +330,11 @@ func (r *run) destroyed(n *Node, seen map[int]bool) bool {
 	if r.editorGone(n) {
 		return true
 	}
+	for _, g := range r.plan.gone {
+		if n.Key == g.key && backend.Within(n.Path, g.dir) {
+			return true
+		}
+	}
 	if seen[n.ID] {
 		return false // hosts nesting each other
 	}
@@ -409,7 +415,7 @@ func brought(op *Op, aside []*Op) bool {
 	for _, o := range aside {
 		m := o.node
 		if m != n && m.Key == n.Key && backend.Within(n.Path, m.Path) &&
-			op.pl.final == backend.Join(o.pl.final, n.Path[len(m.Path):]) {
+			op.pl.key == o.pl.key && op.pl.final == backend.Join(o.pl.final, n.Path[len(m.Path):]) {
 			return true
 		}
 	}
@@ -562,7 +568,7 @@ const copyJobs = 4
 // on the way down: the entries, and the roots they hold.
 func (r *run) copyIn(ctx context.Context, g *errgroup.Group, k1 string, b1 backend.Backend, p1, k2, p2 string, path []loc) error {
 	path = append(slices.Clip(path), loc{k1, p1})
-	if root, ok, err := r.held(b1, p1); err != nil {
+	if root, ok, err := r.held(ctx, b1, p1); err != nil {
 		return err
 	} else if ok {
 		// A root that is one of the entries being copied, or that is
@@ -686,7 +692,7 @@ func (r *run) copyEntry(ctx context.Context, e backend.Entry, k1 string, b1 back
 // now when its nest was not (kept for the save: one spec, one opening),
 // and it is an error when it cannot be: the copy fails, rather than
 // make an empty directory where the root should be.
-func (r *run) held(b backend.Backend, p string) (backend.Root, bool, error) {
+func (r *run) held(ctx context.Context, b backend.Backend, p string) (backend.Root, bool, error) {
 	spec, ok, err := r.s.holds(b, p)
 	if !ok {
 		return backend.Root{}, false, nil
@@ -697,7 +703,7 @@ func (r *run) held(b backend.Backend, p string) (backend.Root, bool, error) {
 	if root, ok := r.roots[spec]; ok {
 		return root, true, nil
 	}
-	root, _, err := r.s.heldRoot(r.ctx, spec)
+	root, _, err := r.s.heldRoot(ctx, spec)
 	if err != nil {
 		return backend.Root{}, false, err
 	}

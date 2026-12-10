@@ -63,6 +63,8 @@ const (
 //	nest-closed    a line under the entry of a nest that is not open
 //	nest-gone      a line goes in a nest whose host an Editor's edit of
 //	               the same save deletes
+//	nest-moved     a line is deleted under the entry of a nest that is
+//	               renamed or moved in its own backend in the same save
 //	read-only      a change to a read-only backend
 //	gone           the buffer's directory is gone
 //	bad-edit       a backend.Editor refuses the lines
