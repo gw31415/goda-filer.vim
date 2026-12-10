@@ -16,14 +16,18 @@ import (
 	"io"
 	iofs "io/fs"
 	"os"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config"
 	"github.com/rclone/rclone/fs/config/configfile"
 	"github.com/rclone/rclone/fs/fspath"
 	"github.com/rclone/rclone/fs/operations"
+	"github.com/rclone/rclone/fs/walk"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 )
@@ -89,12 +93,36 @@ func open(ctx context.Context, key string) (*Remote, error) {
 }
 
 // Remote is the backend of one rclone Fs, from its root.
+//
+// It keeps the listing of a directory for a while (listTTL): opening a
+// directory asks whether it is one (Stat, which finds it in its parent),
+// then lists it, and the directories in it are found in that listing. A
+// change made through the Remote drops the listings it touches; a change
+// made elsewhere shows once they are old, or at once for a call with
+// backend.Fresh (the user reading a directory again). A write never relies
+// on a listing kept: whether its destination is free is asked of the
+// remote.
 type Remote struct {
 	f fs.Fs
+
+	mu    sync.Mutex
+	lists map[string]listing // by directory
+	gen   uint64             // changes made: a listing older than one is not kept
 }
 
+type listing struct {
+	at time.Time
+	es fs.DirEntries
+}
+
+// listTTL is how long a listing answers again.
+const listTTL = 5 * time.Second
+
+// maxLists bounds the listings kept: past it they are all dropped.
+const maxLists = 512
+
 // New makes the backend of f; its paths are those of f.
-func New(f fs.Fs) *Remote { return &Remote{f: f} }
+func New(f fs.Fs) *Remote { return &Remote{f: f, lists: map[string]listing{}} }
 
 // readOnly is implemented by an rclone Fs that cannot be changed (such as
 // the Git trees of goda-filer.vim).
@@ -128,6 +156,12 @@ func mapErr(err error) error {
 	return err
 }
 
+// notFile: NewObject found no file there (there may be a directory).
+func notFile(err error) bool {
+	return errors.Is(err, fs.ErrorObjectNotFound) || errors.Is(err, fs.ErrorIsDir) ||
+		errors.Is(err, fs.ErrorNotAFile)
+}
+
 func objEntry(o fs.Object) backend.Entry {
 	return backend.Entry{
 		Name:    backend.Base(o.Remote()),
@@ -138,34 +172,112 @@ func objEntry(o fs.Object) backend.Entry {
 	}
 }
 
-func (r *Remote) Stat(ctx context.Context, p string) (backend.Entry, error) {
-	if p == "" {
-		return backend.Entry{Type: backend.Dir, Size: -1}, nil
+func dirEntry(ctx context.Context, d fs.Directory) backend.Entry {
+	name := backend.Base(d.Remote())
+	return backend.Entry{Name: name, Type: backend.Dir, Size: -1, ModTime: d.ModTime(ctx),
+		Hidden: strings.HasPrefix(name, ".")}
+}
+
+// kept is the listing of dir kept, when there is one young enough and ctx
+// takes one.
+func (r *Remote) kept(ctx context.Context, dir string) (fs.DirEntries, bool) {
+	if backend.IsFresh(ctx) {
+		return nil, false
 	}
-	o, err := r.f.NewObject(ctx, p)
-	if err == nil {
-		return objEntry(o), nil
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l, ok := r.lists[dir]
+	if !ok || time.Since(l.at) >= listTTL {
+		return nil, false
 	}
-	if !errors.Is(err, fs.ErrorObjectNotFound) && !errors.Is(err, fs.ErrorIsDir) &&
-		!errors.Is(err, fs.ErrorNotAFile) {
-		return backend.Entry{}, mapErr(err)
+	return l.es, true
+}
+
+// list lists dir, or answers with its listing kept.
+func (r *Remote) list(ctx context.Context, dir string) (fs.DirEntries, error) {
+	if es, ok := r.kept(ctx, dir); ok {
+		return es, nil
 	}
-	// A directory: find it in its parent.
-	es, err := r.f.List(ctx, backend.Parent(p))
+	r.mu.Lock()
+	gen := r.gen
+	r.mu.Unlock()
+	es, err := r.f.List(ctx, dir)
 	if err != nil {
-		return backend.Entry{}, mapErr(err)
+		return nil, err
 	}
+	r.mu.Lock()
+	if r.gen == gen {
+		if len(r.lists) >= maxLists {
+			r.lists = map[string]listing{}
+		}
+		r.lists[dir] = listing{at: time.Now(), es: es}
+	}
+	r.mu.Unlock()
+	return es, nil
+}
+
+// changed drops the listings that a change of the paths ps touches: those
+// of the directories they are in (a file put in a remote with no
+// directories of its own makes them, the last one removed takes them), and
+// of them and what is in them.
+func (r *Remote) changed(ps ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gen++
+	for _, p := range ps {
+		for d := p; d != ""; {
+			d = backend.Parent(d)
+			delete(r.lists, d)
+		}
+		for d := range r.lists {
+			if backend.Within(d, p) {
+				delete(r.lists, d)
+			}
+		}
+	}
+}
+
+// find is the entry p in es (the listing of its parent).
+func find(ctx context.Context, es fs.DirEntries, p string) (backend.Entry, error) {
 	for _, e := range es {
-		if d, ok := e.(fs.Directory); ok && d.Remote() == p {
-			return backend.Entry{Name: backend.Base(p), Type: backend.Dir, Size: -1,
-				ModTime: d.ModTime(ctx)}, nil
+		if e.Remote() != p {
+			continue
+		}
+		switch x := e.(type) {
+		case fs.Object:
+			return objEntry(x), nil
+		case fs.Directory:
+			return dirEntry(ctx, x), nil
 		}
 	}
 	return backend.Entry{}, fmt.Errorf("%s: %w", p, iofs.ErrNotExist)
 }
 
+func (r *Remote) Stat(ctx context.Context, p string) (backend.Entry, error) {
+	if p == "" {
+		return backend.Entry{Type: backend.Dir, Size: -1}, nil
+	}
+	if es, ok := r.kept(ctx, backend.Parent(p)); ok {
+		return find(ctx, es, p)
+	}
+	o, err := r.f.NewObject(ctx, p)
+	if err == nil {
+		return objEntry(o), nil
+	}
+	if !notFile(err) {
+		return backend.Entry{}, mapErr(err)
+	}
+	// A directory: find it in its parent (whose listing is kept, for the
+	// directories in it).
+	es, err := r.list(ctx, backend.Parent(p))
+	if err != nil {
+		return backend.Entry{}, mapErr(err)
+	}
+	return find(ctx, es, p)
+}
+
 func (r *Remote) List(ctx context.Context, dir string) ([]backend.Entry, error) {
-	es, err := r.f.List(ctx, dir)
+	es, err := r.list(ctx, dir)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -175,9 +287,7 @@ func (r *Remote) List(ctx context.Context, dir string) ([]backend.Entry, error) 
 		case fs.Object:
 			out = append(out, objEntry(x))
 		case fs.Directory:
-			name := backend.Base(x.Remote())
-			out = append(out, backend.Entry{Name: name, Type: backend.Dir,
-				Size: -1, ModTime: x.ModTime(ctx), Hidden: strings.HasPrefix(name, ".")})
+			out = append(out, dirEntry(ctx, x))
 		}
 	}
 	return out, nil
@@ -192,25 +302,47 @@ func (r *Remote) Open(ctx context.Context, p string) (io.ReadCloser, error) {
 	return rc, mapErr(err)
 }
 
-func (r *Remote) exists(ctx context.Context, p string) (bool, error) {
-	_, err := r.Stat(ctx, p)
-	if err == nil {
-		return true, nil
+// fileFree fails with fs.ErrExist when there is an entry at p: one in the
+// listing kept, or a file the remote has now (one call). The filer has
+// made sure that p is free before (Stat); this is so that rclone, which
+// writes over a file, never does.
+func (r *Remote) fileFree(ctx context.Context, p string) error {
+	if es, ok := r.kept(ctx, backend.Parent(p)); ok {
+		if _, err := find(ctx, es, p); err == nil {
+			return fmt.Errorf("%s: %w", p, iofs.ErrExist)
+		}
 	}
-	if errors.Is(err, iofs.ErrNotExist) {
-		return false, nil
+	_, err := r.f.NewObject(ctx, p)
+	switch {
+	case err == nil, errors.Is(err, fs.ErrorIsDir), errors.Is(err, fs.ErrorNotAFile):
+		return fmt.Errorf("%s: %w", p, iofs.ErrExist)
+	case errors.Is(err, fs.ErrorObjectNotFound):
+		return nil
 	}
-	return false, err
+	return mapErr(err)
+}
+
+// dirFree fails with fs.ErrExist when there is an entry at p, the parent
+// of p listed now: a directory moved or copied there would be merged with
+// one there.
+func (r *Remote) dirFree(ctx context.Context, p string) error {
+	es, err := r.list(backend.Fresh(ctx), backend.Parent(p))
+	if err != nil && !errors.Is(err, fs.ErrorDirNotFound) {
+		return mapErr(err)
+	}
+	if _, err := find(ctx, es, p); err == nil {
+		return fmt.Errorf("%s: %w", p, iofs.ErrExist)
+	}
+	return nil
 }
 
 func (r *Remote) Put(ctx context.Context, p string, rd io.Reader, h backend.PutHint) (backend.Entry, error) {
 	if !h.Overwrite {
-		if ok, err := r.exists(ctx, p); err != nil {
+		if err := r.fileFree(ctx, p); err != nil {
 			return backend.Entry{}, err
-		} else if ok {
-			return backend.Entry{}, fmt.Errorf("%s: %w", p, iofs.ErrExist)
 		}
 	}
+	defer r.changed(p)
 	var (
 		o   fs.Object
 		err error
@@ -226,74 +358,117 @@ func (r *Remote) Put(ctx context.Context, p string, rd io.Reader, h backend.PutH
 	return objEntry(o), nil
 }
 
+// Mkdir makes dir, which does not exist (backend.Writer: the filer and a
+// mount look first; rclone makes nothing over an entry there).
 func (r *Remote) Mkdir(ctx context.Context, dir string) error {
-	if ok, err := r.exists(ctx, dir); err != nil {
-		return err
-	} else if ok {
-		return fmt.Errorf("%s: %w", dir, iofs.ErrExist)
-	}
+	defer r.changed(dir)
 	return mapErr(operations.Mkdir(ctx, r.f, dir))
 }
 
 func (r *Remote) Remove(ctx context.Context, p string) error {
-	e, err := r.Stat(ctx, p)
-	if err != nil {
-		return err
-	}
-	if e.Type == backend.Dir {
-		return mapErr(operations.Rmdir(ctx, r.f, p))
-	}
+	defer r.changed(p)
 	o, err := r.f.NewObject(ctx, p)
-	if err != nil {
+	if err == nil {
+		return mapErr(operations.DeleteFile(ctx, o))
+	}
+	if !notFile(err) {
 		return mapErr(err)
 	}
-	return mapErr(operations.DeleteFile(ctx, o))
+	return mapErr(operations.Rmdir(ctx, r.f, p))
 }
 
 func (r *Remote) Move(ctx context.Context, src, dst string) error {
-	if ok, err := r.exists(ctx, dst); err != nil {
-		return err
-	} else if ok {
-		return fmt.Errorf("%s: %w", dst, iofs.ErrExist)
+	defer r.changed(src, dst)
+	o, err := r.f.NewObject(ctx, src)
+	if err != nil && !notFile(err) {
+		return mapErr(err)
 	}
-	e, err := r.Stat(ctx, src)
 	if err != nil {
-		return err
-	}
-	if e.Type == backend.Dir {
+		// A directory (or nothing, which DirMove says).
+		if err := r.dirFree(ctx, dst); err != nil {
+			return err
+		}
 		return mapErr(operations.DirMove(ctx, r.f, src, dst))
 	}
-	o, err := r.f.NewObject(ctx, src)
-	if err != nil {
-		return mapErr(err)
+	if err := r.fileFree(ctx, dst); err != nil {
+		return err
 	}
 	_, err = operations.Move(ctx, r.f, nil, dst, o)
 	return mapErr(err)
 }
 
 // Copy copies a file on the server when the remote can (else rclone
-// streams it). A directory is left to the filer (ErrNotSupported).
+// streams it), and a directory as rclone copy does: its files at once, as
+// many as --transfers (the rclone config of the context) says, each on
+// the server when the remote can.
 func (r *Remote) Copy(ctx context.Context, src, dst string) error {
+	defer r.changed(dst)
 	o, err := r.f.NewObject(ctx, src)
-	if err != nil {
-		if errors.Is(err, fs.ErrorIsDir) || errors.Is(err, fs.ErrorObjectNotFound) {
-			return backend.ErrNotSupported
-		}
+	if err != nil && !notFile(err) {
 		return mapErr(err)
 	}
-	if ok, err := r.exists(ctx, dst); err != nil {
+	if err != nil {
+		if err := r.dirFree(ctx, dst); err != nil {
+			return err
+		}
+		return r.copyDir(ctx, src, dst)
+	}
+	if err := r.fileFree(ctx, dst); err != nil {
 		return err
-	} else if ok {
-		return fmt.Errorf("%s: %w", dst, iofs.ErrExist)
 	}
 	_, err = operations.Copy(ctx, r.f, nil, dst, o)
 	return mapErr(err)
+}
+
+func (r *Remote) copyDir(ctx context.Context, src, dst string) error {
+	var (
+		dirs []string
+		objs []fs.Object
+	)
+	err := walk.ListR(ctx, r.f, src, true, -1, walk.ListAll, func(es fs.DirEntries) error {
+		for _, e := range es {
+			switch x := e.(type) {
+			case fs.Object:
+				objs = append(objs, x)
+			case fs.Directory:
+				dirs = append(dirs, x.Remote())
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	rel := func(p string) string { return backend.Join(dst, strings.TrimPrefix(p[len(src):], "/")) }
+	if err := operations.Mkdir(ctx, r.f, dst); err != nil {
+		return mapErr(err)
+	}
+	// The directories, parents first; a remote with no empty directories
+	// makes them with the files.
+	if r.f.Features().CanHaveEmptyDirectories {
+		sort.Strings(dirs)
+		for _, d := range dirs {
+			if err := operations.Mkdir(ctx, r.f, rel(d)); err != nil {
+				return mapErr(err)
+			}
+		}
+	}
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(max(1, fs.GetConfig(ctx).Transfers))
+	for _, o := range objs {
+		g.Go(func() error {
+			_, err := operations.Copy(gctx, r.f, nil, rel(o.Remote()), o)
+			return err
+		})
+	}
+	return mapErr(g.Wait())
 }
 
 func (r *Remote) RemoveAll(ctx context.Context, dir string) error {
 	if dir == "" {
 		return fmt.Errorf("refusing to purge the root of %s", fs.ConfigString(r.f))
 	}
+	defer r.changed(dir)
 	return mapErr(operations.Purge(ctx, r.f, dir))
 }
 

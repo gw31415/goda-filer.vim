@@ -68,3 +68,13 @@ func (sized) Size() int64 { return 1 }
 type wrap struct{ Backend }
 
 func (w wrap) Unwrap() Backend { return w.Backend }
+
+func TestFresh(t *testing.T) {
+	ctx := context.Background()
+	if IsFresh(ctx) {
+		t.Fatal("fresh by default")
+	}
+	if !IsFresh(Fresh(ctx)) {
+		t.Fatal("not fresh")
+	}
+}

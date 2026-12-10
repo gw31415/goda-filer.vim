@@ -499,3 +499,19 @@ func Base(p string) string {
 func Within(p, dir string) bool {
 	return dir == "" || p == dir || strings.HasPrefix(p, dir+"/")
 }
+
+type freshKey struct{}
+
+// Fresh is ctx for a call whose caller wants the entries as they are now
+// (the user asked to read a directory again): a backend that keeps what it
+// read for a while (an rclone remote) asks the remote again.
+func Fresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, freshKey{}, true)
+}
+
+// IsFresh reports whether ctx is of Fresh: a backend that keeps what it
+// read must not answer from it.
+func IsFresh(ctx context.Context) bool {
+	v, _ := ctx.Value(freshKey{}).(bool)
+	return v
+}
