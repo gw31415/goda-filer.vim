@@ -368,18 +368,56 @@ back to the buffer before `:edit dir`.
   without `replace`, and left alone).
 
 ```lua
+-- Directories (nvim ., :edit dir) open in goda-filer, not netrw.
 vim.g.loaded_netrwPlugin = 1
+-- .zip and .sqfs open as folders, through rclone's archive backend
+-- (needs the rclonefs plugin and rclone's archive backend).
+vim.g.loaded_zipPlugin = 1
+
+local function filer_spec(file)
+  local path = vim.fn.fnamemodify(file, ':p')
+  if vim.fn.isdirectory(path) == 1 then
+    return 'local:' .. path
+  end
+  local ext = (path:match('%.(%w+)$') or ''):lower()
+  local archive = ext == 'zip' or ext == 'sqfs'
+  if archive and vim.fn.filereadable(path) == 1 then
+    return "rclone::archive,remote='" .. path:gsub("'", "''") .. "':"
+  end
+end
+
+local group = vim.api.nvim_create_augroup('goda_filer_hijack', {})
+-- Leave the archive's bytes unread; BufEnter opens it in the filer.
+vim.api.nvim_create_autocmd('BufReadCmd', {
+  group = group,
+  pattern = { '*.zip', '*.ZIP', '*.sqfs', '*.SQFS' },
+  callback = function() end,
+})
+-- Read the filer into the buffer :edit made (replace), so <C-^>
+-- and the jump list still work.
 vim.api.nvim_create_autocmd('BufEnter', {
+  group = group,
   callback = function(a)
-    if vim.bo[a.buf].buftype ~= '' or vim.fn.isdirectory(a.file) == 0 then return end
+    if vim.bo[a.buf].buftype ~= '' or a.file == '' then
+      return
+    end
+    local spec = filer_spec(a.file)
+    if not spec then
+      return
+    end
     vim.schedule(function()
       if vim.api.nvim_get_current_buf() == a.buf then
-        require('goda_filer').open('local:' .. vim.fn.fnamemodify(a.file, ':p'), { replace = a.buf })
+        require('goda_filer').open(spec, { replace = a.buf })
       end
     end)
   end,
 })
 ```
+
+The archive part needs the rclonefs plugin with rclone's `archive`
+backend imported (`plugins/rclonefs/README.md`); without it, leave out
+the archive lines. This is the setup of the README's demo, taken from the
+author's dotfiles; `demo/vim/vimrc` has the directory part for Vim.
 
 ## Not bundled
 
@@ -387,7 +425,7 @@ Not in goda-filer; write them in your own config if needed (see
 `design.md` for why):
 
 - **Default file manager:** opening directories (`:edit .`) with
-  goda-filer. The `replace` example above.
+  goda-filer, and archives as directories. The `replace` example above.
 - **A key to open:** `nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>`.
 
 ## Lazy loading

@@ -78,6 +78,63 @@ Neovim の設定の `after/ftplugin/goda_filer.lua` にそのまま貼れば動�
 
 </details>
 
+※ `nvim .` やディレクトリを netrw の代わりにファイラで開くこと、`.zip` をフォルダとして開くことも、ユーザーの設定です。goda-filer 自身は `:edit ディレクトリ` を横取りしません。
+
+<details>
+<summary>動画中の、ディレクトリと zip をファイラで開く設定</summary>
+
+```lua
+-- init.lua
+-- Directories (nvim ., :edit dir) open in goda-filer, not netrw.
+vim.g.loaded_netrwPlugin = 1
+-- .zip and .sqfs open as folders, through rclone's archive backend
+-- (needs the rclonefs plugin and rclone's archive backend).
+vim.g.loaded_zipPlugin = 1
+
+local function filer_spec(file)
+  local path = vim.fn.fnamemodify(file, ':p')
+  if vim.fn.isdirectory(path) == 1 then
+    return 'local:' .. path
+  end
+  local ext = (path:match('%.(%w+)$') or ''):lower()
+  local archive = ext == 'zip' or ext == 'sqfs'
+  if archive and vim.fn.filereadable(path) == 1 then
+    return "rclone::archive,remote='" .. path:gsub("'", "''") .. "':"
+  end
+end
+
+local group = vim.api.nvim_create_augroup('goda_filer_hijack', {})
+-- Leave the archive's bytes unread; BufEnter opens it in the filer.
+vim.api.nvim_create_autocmd('BufReadCmd', {
+  group = group,
+  pattern = { '*.zip', '*.ZIP', '*.sqfs', '*.SQFS' },
+  callback = function() end,
+})
+-- Read the filer into the buffer :edit made (replace), so <C-^>
+-- and the jump list still work.
+vim.api.nvim_create_autocmd('BufEnter', {
+  group = group,
+  callback = function(a)
+    if vim.bo[a.buf].buftype ~= '' or a.file == '' then
+      return
+    end
+    local spec = filer_spec(a.file)
+    if not spec then
+      return
+    end
+    vim.schedule(function()
+      if vim.api.nvim_get_current_buf() == a.buf then
+        require('goda_filer').open(spec, { replace = a.buf })
+      end
+    end)
+  end,
+})
+```
+
+Neovim の設定の `init.lua` にそのまま貼れば動きます。ディレクトリは既定のビルドのままで開けます。`.zip`・`.sqfs` の部分には [rclonefs](plugins/rclonefs/README.ja.md) と rclone の `archive` バックエンドの import が要ります。足していなければアーカイブの行を外してください。`replace` で `<C-^>` とジャンプリストが残る仕組みは `:help goda-filer-netrw@ja`、Vim での同じ設定は [demo/vim/vimrc](demo/vim/vimrc) にあります。
+
+</details>
+
 ## 特徴
 
 - テキスト編集のようにファイル操作・その他ツリー構造の操作ができる

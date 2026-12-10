@@ -78,6 +78,63 @@ Paste it as is into `after/ftplugin/goda_filer.lua` of your Neovim config. In th
 
 </details>
 
+\* Opening `nvim .` and directories in the filer instead of netrw, and `.zip` files as folders, is also the user's own configuration. goda-filer does not take over `:edit dir` by itself.
+
+<details>
+<summary>Opening directories and zip files in the filer, as in the video</summary>
+
+```lua
+-- init.lua
+-- Directories (nvim ., :edit dir) open in goda-filer, not netrw.
+vim.g.loaded_netrwPlugin = 1
+-- .zip and .sqfs open as folders, through rclone's archive backend
+-- (needs the rclonefs plugin and rclone's archive backend).
+vim.g.loaded_zipPlugin = 1
+
+local function filer_spec(file)
+  local path = vim.fn.fnamemodify(file, ':p')
+  if vim.fn.isdirectory(path) == 1 then
+    return 'local:' .. path
+  end
+  local ext = (path:match('%.(%w+)$') or ''):lower()
+  local archive = ext == 'zip' or ext == 'sqfs'
+  if archive and vim.fn.filereadable(path) == 1 then
+    return "rclone::archive,remote='" .. path:gsub("'", "''") .. "':"
+  end
+end
+
+local group = vim.api.nvim_create_augroup('goda_filer_hijack', {})
+-- Leave the archive's bytes unread; BufEnter opens it in the filer.
+vim.api.nvim_create_autocmd('BufReadCmd', {
+  group = group,
+  pattern = { '*.zip', '*.ZIP', '*.sqfs', '*.SQFS' },
+  callback = function() end,
+})
+-- Read the filer into the buffer :edit made (replace), so <C-^>
+-- and the jump list still work.
+vim.api.nvim_create_autocmd('BufEnter', {
+  group = group,
+  callback = function(a)
+    if vim.bo[a.buf].buftype ~= '' or a.file == '' then
+      return
+    end
+    local spec = filer_spec(a.file)
+    if not spec then
+      return
+    end
+    vim.schedule(function()
+      if vim.api.nvim_get_current_buf() == a.buf then
+        require('goda_filer').open(spec, { replace = a.buf })
+      end
+    end)
+  end,
+})
+```
+
+Paste it as is into `init.lua` of your Neovim config. Directories work with the default build. The `.zip` and `.sqfs` part needs [rclonefs](plugins/rclonefs/README.md) with rclone's `archive` backend imported; without it, leave out the archive lines. See `:help goda-filer-netrw` for how `replace` keeps `<C-^>` and the jump list, and [demo/vim/vimrc](demo/vim/vimrc) for the same in Vim.
+
+</details>
+
 ## Features
 
 - Work on files, and on other trees, by editing text
