@@ -1255,3 +1255,149 @@ func TestNestMovedHostDeletes(t *testing.T) {
 	}
 	eq(t, list(t, dirA), []string{"f.txt", "sub/", "sub/g.txt"})
 }
+
+// A copy of a directory that has in it the root of a host the save
+// deletes is of the directory as it is: made before the edit. A move of
+// it, and a deletion in a buffer of the root, are refused.
+func TestNestGoneInside(t *testing.T) {
+	base, dest := t.TempDir(), t.TempDir()
+	clone := filepath.Join(base, "top", "clone")
+	tree(t, clone, "f.txt", "sub/g.txt")
+	start := func() (*filer.Session, *buf, *buf) {
+		es := &editShelf{shelf: &shelf{nests: map[string]string{"a": "local:" + clone}}}
+		es.remove = func(p string) { os.RemoveAll(strings.TrimPrefix(es.nests[p], "local:")) }
+		s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+			"local": local.Opener(),
+			"shelf": shelfOpener(es),
+		}})
+		if _, err := s.Open(ctx, 1, "shelf:"); err != nil {
+			t.Fatal(err)
+		}
+		b := &buf{t: t, s: s, n: 1}
+		b.render()
+		return s, b, open(t, s, 2, base)
+	}
+
+	s, b, p := start()
+	d := open(t, s, 3, dest)
+	d.add(strings.TrimLeft(p.lines[p.find("top/")], " "))
+	b.del("a/")
+	pl, err := s.Plan(ctx, []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: p.lines, Visible: p.visible},
+		{Buf: 3, Lines: d.lines, Visible: d.visible},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Apply(ctx, pl.ID)
+	if err != nil || !r.OK {
+		for _, op := range r.Ops {
+			t.Logf("%s %s -> %s: %s %s", op.Kind, op.Src, op.Dst, op.Status, op.Error)
+		}
+		t.Fatalf("apply: %v", err)
+	}
+	eq(t, list(t, dest), []string{"top/", "top/clone/", "top/clone/f.txt", "top/clone/sub/", "top/clone/sub/g.txt"})
+	if _, err := os.Stat(clone); !os.IsNotExist(err) {
+		t.Errorf("the edit did not remove the clone: %v", err)
+	}
+
+	refused := func(s *filer.Session, what string, edits []filer.Edit, buf int) {
+		t.Helper()
+		_, err := s.Plan(ctx, edits)
+		var pe *filer.ProblemsError
+		if !errors.As(err, &pe) || !slices.ContainsFunc(pe.Problems, func(p filer.Problem) bool { return p.Code == "nest-gone" && p.Buf == buf }) {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	tree(t, clone, "f.txt", "sub/g.txt")
+	s, b, p = start()
+	p.set(p.find("top/"), p.id("top/")+"moved/")
+	b.del("a/")
+	refused(s, "a move of a directory with the root in it", []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: p.lines, Visible: p.visible},
+	}, 2)
+
+	s, b, _ = start()
+	in := open(t, s, 3, clone)
+	in.del("f.txt")
+	b.del("a/")
+	refused(s, "a deletion in a buffer of the root", []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 3, Lines: in.lines, Visible: in.visible},
+	}, 3)
+	eq(t, list(t, clone), []string{"f.txt", "sub/", "sub/g.txt"})
+}
+
+// editLocalShelf is a localShelf saved as a whole (as editShelf is).
+type editLocalShelf struct {
+	localShelf
+	remove func(p string)
+}
+
+func (e editLocalShelf) Check(c context.Context, ed backend.Edit, quick bool) ([]backend.Change, []backend.Problem) {
+	return (&editShelf{}).Check(c, ed, quick)
+}
+
+func (e editLocalShelf) Apply(_ context.Context, ed backend.Edit) error {
+	for _, p := range ed.Gone {
+		e.remove(p)
+	}
+	return nil
+}
+
+// A root no domain can be told of (two serve the local files) is known
+// by its local directory: a file moved out of it through one of them is
+// copied aside before the edit deletes it.
+func TestNestGoneTwoLocals(t *testing.T) {
+	dir, dest := t.TempDir(), t.TempDir()
+	tree(t, dir, "f.txt")
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"files": local.Opener(),
+		"more":  local.Opener(),
+		"shelf": shelfOpener(editLocalShelf{newLocalShelf(map[string]string{"a": dir}), func(string) { os.RemoveAll(dir) }}),
+	}})
+	w := &nestWorld{s: s}
+	b := w.open(t, 1, "shelf:")
+	in := w.open(t, 2, "more:"+filepath.ToSlash(dir))
+	d := w.open(t, 3, "files:"+filepath.ToSlash(dest))
+	d.add(strings.TrimLeft(in.lines[in.find("f.txt")], " "))
+	in.del("f.txt")
+	b.del("a/")
+	pl, err := s.Plan(ctx, []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: in.lines, Visible: in.visible},
+		{Buf: 3, Lines: d.lines, Visible: d.visible},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Apply(ctx, pl.ID)
+	if err != nil || !r.OK {
+		for _, op := range r.Ops {
+			t.Logf("%s %s -> %s: %s %s", op.Kind, op.Src, op.Dst, op.Status, op.Error)
+		}
+		t.Fatalf("apply: %v", err)
+	}
+	eq(t, list(t, dest), []string{"f.txt"})
+	if content(t, filepath.Join(dest, "f.txt")) != "content of f.txt" {
+		t.Error("not the same content")
+	}
+}
+
+// Two hosts of one root, one cut with its lines: a line deleted under
+// the other is deleted (the root stays, held by it), not dropped with the
+// host gone.
+func TestNestTwoHostsOneLeaves(t *testing.T) {
+	s, es, b, dirA, _ := openEditShelf(t)
+	es.nests["b"] = "local:" + dirA
+	b.render()
+	b.expand("a/")
+	b.expand("b/")
+	i := b.find("a/")
+	b.lines = slices.Delete(b.lines, i, i+3)
+	b.del("f.txt")
+	save(t, s, b)
+	eq(t, list(t, dirA), []string{"sub/", "sub/g.txt"})
+}

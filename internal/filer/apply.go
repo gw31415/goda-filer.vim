@@ -112,13 +112,14 @@ func (r *run) do(p *Plan) error {
 	// directory they are in). And first, what an Editor's edit (step 3)
 	// deletes, with the root a deleted host holds perhaps: a line of step
 	// 4 that copies or moves it is served from a copy made now, where it
-	// goes (aside).
+	// goes (aside). So is a copy of what has in it something step 3
+	// deletes, or to another backend something deleted.
 	var aside []*Op
 	for _, op := range p.Ops {
 		if op.pl == nil || op.edit != nil || op.node == nil || (op.Kind != "copy" && op.Kind != "move") {
 			continue
 		}
-		if r.destroyed(op.node, map[int]bool{}) {
+		if r.destroyed(op.node, map[int]bool{}) || (op.Kind == "copy" && r.goneIn(op)) {
 			if brought(op, aside) {
 				r.brought[op.pl] = true
 			} else if err := r.aside(op); err != nil {
@@ -331,7 +332,7 @@ func (r *run) destroyed(n *Node, seen map[int]bool) bool {
 		return true
 	}
 	for _, g := range r.plan.gone {
-		if n.Key == g.key && backend.Within(n.Path, g.dir) {
+		if r.s.inGone(g, n.Key, n.Path) {
 			return true
 		}
 	}
@@ -343,6 +344,37 @@ func (r *run) destroyed(n *Node, seen map[int]bool) bool {
 		h, t := r.s.nodes[id], r.s.nodes[ns.root]
 		if h != nil && t != nil && t.Key == n.Key && backend.Within(n.Path, t.Path) && r.destroyed(h, seen) {
 			return true
+		}
+	}
+	return false
+}
+
+// goneIn: step 3 deletes something in what op copies (an Editor's edit,
+// the root of a host deleted, or, the copy going to another backend, a
+// delete: within one, the copy is made beside it first). The copy is of
+// the entry as it is now.
+func (r *run) goneIn(op *Op) bool {
+	n := op.node
+	in := func(key, p string) bool { return key == n.Key && backend.Within(p, n.Path) && p != n.Path }
+	for _, o := range r.plan.Ops {
+		if j := o.edit; j != nil && j.key == n.Key {
+			for _, g := range j.edit.Gone {
+				if in(j.key, g) {
+					return true
+				}
+			}
+		}
+	}
+	for _, g := range r.plan.gone {
+		if r.s.holdsGone(g, n) {
+			return true
+		}
+	}
+	if op.pl.key != n.Key {
+		for _, d := range r.plan.deletes {
+			if in(d.node.Key, d.node.Path) {
+				return true
+			}
 		}
 	}
 	return false
@@ -735,7 +767,7 @@ func (r *run) removeTree(k, p string) error {
 	if err != nil {
 		return err
 	}
-	if e.Type == backend.Dir {
+	if _, holds, _ := r.s.holds(b, p); e.Type == backend.Dir && !holds {
 		es, err := b.List(r.ctx, p)
 		if err != nil {
 			return err
