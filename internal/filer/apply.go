@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/gw31415/goda-filer.vim/backend"
 )
 
@@ -104,7 +106,7 @@ func (r *run) do(p *Plan) error {
 	// is deleted), to a hidden name beside them (or beside the deleted
 	// directory they are in).
 	for _, op := range p.Ops {
-		if op.Kind != "copy" || op.node.Key != op.pl.view.Key || !s.canWrite(op.node.Key) {
+		if op.Kind != "copy" || op.node.Key != op.pl.view.Key || !s.canWrite(op.node.Key) || untouched(p, op) {
 			continue
 		}
 		at := op.node
@@ -246,6 +248,36 @@ func (r *run) do(p *Plan) error {
 	return nil
 }
 
+// untouched: nothing else of the plan changes what op copies (the entry,
+// what it is in or what is in it) or makes something there, and its copy
+// is not made inside it: it is copied straight to its place in step 4, not
+// to a hidden name first and then moved (on a remote that cannot move on
+// the server, a second copy).
+func untouched(p *Plan, op *Op) bool {
+	n := op.node
+	overlaps := func(key, path string) bool {
+		return key == n.Key && (backend.Within(path, n.Path) || backend.Within(n.Path, path))
+	}
+	if backend.Within(op.pl.final, n.Path) {
+		return false
+	}
+	for _, o := range p.Ops {
+		if o == op {
+			continue
+		}
+		if o.edit != nil && o.edit.key == n.Key {
+			return false
+		}
+		if o.Kind != "copy" && o.node != nil && overlaps(o.node.Key, o.node.Path) {
+			return false
+		}
+		if o.pl != nil && overlaps(o.pl.view.Key, o.pl.final) {
+			return false
+		}
+	}
+	return true
+}
+
 // stage returns a free hidden name in dir.
 func (r *run) stage(key, dir string) (string, error) {
 	b := r.s.backends[key]
@@ -362,16 +394,32 @@ func (r *run) move(k1, p1, k2, p2 string) error {
 }
 
 // copyTree copies (k1, p1) to (k2, p2), a file or a directory with its
-// contents.
+// contents. The files of a directory are copied copyJobs at a time (the
+// directories one after the other, each before what is in it).
 func (r *run) copyTree(k1, p1, k2, p2 string) error {
-	b1, b2 := r.s.backends[k1], r.s.backends[k2]
-	e, err := b1.Stat(r.ctx, p1)
+	g, ctx := errgroup.WithContext(r.ctx)
+	g.SetLimit(copyJobs)
+	err := r.copyIn(ctx, g, k1, p1, k2, p2)
+	if werr := g.Wait(); err == nil {
+		err = werr
+	}
+	return err
+}
+
+// copyJobs is how many files a copy of a directory copies at once.
+const copyJobs = 4
+
+// copyIn copies (k1, p1) to (k2, p2): a directory now, the files in it in
+// g.
+func (r *run) copyIn(ctx context.Context, g *errgroup.Group, k1, p1, k2, p2 string) error {
+	b1 := r.s.backends[k1]
+	e, err := b1.Stat(ctx, p1)
 	if err != nil {
 		return err
 	}
 	if k1 == k2 {
 		if c, ok := backend.As[backend.Copier](b1); ok {
-			err := c.Copy(r.ctx, p1, p2)
+			err := c.Copy(ctx, p1, p2)
 			if !errors.Is(err, backend.ErrNotSupported) {
 				return err
 			}
@@ -381,30 +429,68 @@ func (r *run) copyTree(k1, p1, k2, p2 string) error {
 	if err != nil {
 		return err
 	}
-	switch e.Type {
-	case backend.Dir:
-		if err := w2.Mkdir(r.ctx, p2); err != nil {
+	if e.Type == backend.Dir {
+		if err := w2.Mkdir(ctx, p2); err != nil {
 			return err
 		}
-		es, err := b1.List(r.ctx, p1)
+		es, err := b1.List(ctx, p1)
 		if err != nil {
 			return err
 		}
 		for _, c := range es {
-			if err := r.copyTree(k1, backend.Join(p1, c.Name), k2, backend.Join(p2, c.Name)); err != nil {
+			c1, c2 := backend.Join(p1, c.Name), backend.Join(p2, c.Name)
+			if c.Type == backend.Dir {
+				if err := r.copyIn(ctx, g, k1, c1, k2, c2); err != nil {
+					return err
+				}
+				continue
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			g.Go(func() error { return r.copyOne(ctx, k1, c1, k2, c2) })
+		}
+		return nil
+	}
+	return r.copyEntry(ctx, e, k1, p1, k2, p2)
+}
+
+// copyOne copies the entry (k1, p1) that is not a directory.
+func (r *run) copyOne(ctx context.Context, k1, p1, k2, p2 string) error {
+	b1 := r.s.backends[k1]
+	e, err := b1.Stat(ctx, p1)
+	if err != nil {
+		return err
+	}
+	if k1 == k2 {
+		if c, ok := backend.As[backend.Copier](b1); ok {
+			err := c.Copy(ctx, p1, p2)
+			if !errors.Is(err, backend.ErrNotSupported) {
 				return err
 			}
 		}
-		return nil
+	}
+	return r.copyEntry(ctx, e, k1, p1, k2, p2)
+}
+
+// copyEntry copies e, the entry (k1, p1) that is not a directory, through
+// Open and Put (or as a link).
+func (r *run) copyEntry(ctx context.Context, e backend.Entry, k1, p1, k2, p2 string) error {
+	b1, b2 := r.s.backends[k1], r.s.backends[k2]
+	w2, err := r.writer(k2)
+	if err != nil {
+		return err
+	}
+	switch e.Type {
 	case backend.Symlink:
 		l1, ok1 := backend.As[backend.Linker](b1)
 		l2, ok2 := backend.As[backend.Symlinker](b2)
 		if ok1 && ok2 {
-			t, err := l1.Readlink(r.ctx, p1)
+			t, err := l1.Readlink(ctx, p1)
 			if err != nil {
 				return err
 			}
-			return l2.Symlink(r.ctx, t, p2)
+			return l2.Symlink(ctx, t, p2)
 		}
 		if e.LinkDir {
 			return fmt.Errorf("%s: cannot copy a link to a directory here: %w", r.s.display(k1, p1), backend.ErrNotSupported)
@@ -412,12 +498,12 @@ func (r *run) copyTree(k1, p1, k2, p2 string) error {
 	case backend.Other:
 		return fmt.Errorf("%s: cannot copy a special file: %w", r.s.display(k1, p1), backend.ErrNotSupported)
 	}
-	rc, err := b1.Open(r.ctx, p1)
+	rc, err := b1.Open(ctx, p1)
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
-	_, err = w2.Put(r.ctx, p2, rc, backend.PutHint{Size: e.Size, ModTime: e.ModTime, Mode: e.Mode})
+	_, err = w2.Put(ctx, p2, rc, backend.PutHint{Size: e.Size, ModTime: e.ModTime, Mode: e.Mode})
 	return err
 }
 
