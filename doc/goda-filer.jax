@@ -257,6 +257,31 @@ gitlog: はコミットの件名）。名前は行の後ろに出る。行の文
 は複数行でもよく、行には 1 行目が出る。全体は |goda_filer.label()| と
 |goda_filer.set_label()| で読み書きする。
 
+                                                             *goda-filer-nest*
+項目の中に、別のバックエンドの root を入れ子に持つバックエンドがある（マウン
+トの一覧のマウントは、マウントした元の spec）。その項目はディレクトリとして開
+け閉めでき、開くとその場に相手の root の中身が出る。相手の root は初めて開く
+ときに開き、開けなければ理由をその行に出して閉じたままにする（ほかの行はその
+まま）。開くのはディレクトリを読むのと同じく裏で行い、時間がかかれば読み込み
+中と出す（|goda-filer-loading|）。上にすでに出ている root はもう一度開かない
+（循環）。
+|<Plug>(goda-filer-expand-recursive)| と |<Plug>(goda-filer-expand-all)| は、
+カーソル行の項目のほかは入れ子を開かない。
+
+入れ子の中の行は相手のバックエンドの行で、ふつうの行と同じく作成・リネーム・
+移動・削除ができ、保存するとほかの行と一つのプランになる。入れ子とその外、二
+つの入れ子、別のバッファの間で行を移すと、ふつうの行と同じ決まりで移動になる
+（バックエンドが違えばコピーと削除）。読み取り専用のバックエンドの入れ子は読
+み取り専用。行がラベルのバックエンドや、自分で保存するバックエンドの入れ子は
+見せるだけで、そのバッファで編集する。入れ子の項目そのものはそのバックエンド
+のもので、消すとそのバックエンドが消し方を決める（入れ子の中身を一つずつ消し
+はしない）。入れ子の項目を、それが持つ root の中へ移す・コピーすることはでき
+ない（自分の中への移動と同じ）。
+
+|<Plug>(goda-filer-open)| で入ると相手の root を開く。バッファの名前は項目の
+spec のままで、|<Plug>(goda-filer-parent)| は項目の親に戻る。入れ子で見た
+root をその spec で開いたときも、親は項目の親になる。
+
                                                            *goda-filer-indent*
 ファイラの 'indentexpr'（indent/goda_filer.vim）は、開いたディレクトリの行で
 |o| して足した行をその中に入れる。|O| とほかの行での |o| は 'autoindent' の
@@ -456,9 +481,10 @@ info([{buf}])
                                                           *goda_filer.entry()*
 entry([{buf} [, {lnum}]])
 	{lnum} 行目（既定はカーソル行）の項目: {id, spec, domain, key, path,
-	name, type, dir, local_path, label, enter, lnum}。type は "file"・
-	"dir"・"symlink"・"other"。enter は、その項目に入ると開く別のバックエ
-	ンドの spec（|<Plug>(goda-filer-open)| の行き先）。
+	name, type, dir, local_path, label, enter, nest, lnum}。type は
+	"file"・"dir"・"symlink"・"other"。enter は、その項目に入ると開く別の
+	バックエンドの spec（|<Plug>(goda-filer-open)| の行き先）。nest は、
+	その項目が入れ子に持つ root の spec（|goda-filer-nest|）。
 	まだ項目でない行（保存前の新しい行）では nil。保存の実行中、バッファ
 	を読んでいる間と、Go の側が止まった直後の 1 回は nil とエラーを返す
 	（バッファを読み直すので、その行は別の項目かもしれない）。

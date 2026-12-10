@@ -65,6 +65,13 @@ between them is the user's: rewrite the domain and `goda_filer#open()`.
 From either, `(goda-filer-parent)` above the root goes back to the commit
 list with the cursor on that commit.
 
+The commit keeps its own change lines and enters the tree as a jump
+(`Neighbor.Enter`), not a nest (`backend.Nester`, `plugins.md`): the
+rewrite edits the change lines as the log's own (moved between commits,
+dropped), and nesting the read-only `gitdiff` or `gittree` there would take
+them away. The whole tree is another view of the commit, not what the
+commit holds in the log.
+
 ```text
 old/
   d.txt     D

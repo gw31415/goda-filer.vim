@@ -108,3 +108,9 @@ sign column marks, and chose to make it feel natural as a file operation
 rather than to copy GinStatus. Lines must not jump to another group when
 staged; that is why the status is the editable label and the name is
 decoration.
+
+The status nests nothing and has no `Neighbor` (2026-12-10, with the nests
+of `plugins.md`): a line is a file of the work tree opened as that file,
+not another backend's root, and the work tree (`local:`) is the same place
+seen whole, not something a status entry holds. Going between the two is
+the user's configuration, as between a commit's tree and its changes.

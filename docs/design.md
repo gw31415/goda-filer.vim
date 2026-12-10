@@ -74,6 +74,22 @@ the greatest common divisor of what those backends can do.
 - Hidden IDs at the start of lines identify entries; changes that rewrite
   them repair them, so a retyped name is a rename.
 
+## Nests
+
+A backend whose entry holds another backend's root (ghq's repository and
+its local files, a mount and what was mounted) nests it in place
+(`backend.Nester`) instead of jumping to it (`Neighbor.Enter`), so the
+user edits both in one buffer and one save (2026-12-10). The spec grammar
+and the buffer names do not change: a nest is a way to show and resolve,
+and the spec of the entry opens the nested root under the entry's name.
+Jumps stay where the other root is another view of the entry rather than
+its contents (gitlog's commit and its whole tree). Details: `plugins.md`.
+Opening the nested root is part of the listing of the expand (or of the
+open, for the entry's spec), so it runs in the background like any
+listing (below): a slow opener never holds the editor. The root's
+listing is the one that pages (`partDir` is the nested root, not the
+entry).
+
 ## Errors and the language server
 
 - Problems with an edit are found on the Go side and published as LSP

@@ -61,6 +61,10 @@ type View struct {
 	Labeled bool
 	// Edited: the backend is a backend.Editor, which saves the buffer.
 	Edited bool
+	// Host: the node of the entry whose nested root the view shows (its
+	// spec was opened: backend.Nester), 0 for none. The view is named by
+	// it, and its parent is the parent of it.
+	Host int
 	// hiddenIn: by directory listed last, how many of its entries are
 	// hidden ones not shown.
 	hiddenIn map[int]int
@@ -172,6 +176,10 @@ type Session struct {
 	// rendering that may show what was read before (ListOpts.Kept). A save
 	// forgets them all.
 	listed map[string][]backend.Entry
+	// The roots nested in the hosts that hold them (backend.Nester), by
+	// host, and the host of each root (nest.go).
+	nests  map[int]nest
+	nestOf map[int]int
 }
 
 // maxListed bounds Session.listed: past it, the listings are forgotten.
@@ -224,6 +232,8 @@ func NewSession(opts Options) *Session {
 		ownMarks:  map[string]map[string]backend.Mark{},
 		late:      map[lateKey]*lateRun{},
 		listed:    map[string][]backend.Entry{},
+		nests:     map[int]nest{},
+		nestOf:    map[int]int{},
 	}
 	return s
 }
@@ -267,13 +277,14 @@ func (s *Session) moved(key, from, key2, to string) {
 		n.Path = to + n.Path[len(from):]
 		if old, ok := s.byPath[pathKey(n.Key, n.Path)]; ok && old != n.ID {
 			delete(s.nodes, old) // a stale node of a path that was replaced
+			s.forgetNests(old)
 		}
 		s.byPath[pathKey(n.Key, n.Path)] = n.ID
 	}
 	// The views of a directory moved show it where it is now (in another
 	// backend, perhaps).
 	for _, v := range s.views {
-		if n, ok := s.nodes[v.Root]; ok && slices.Contains(ns, n) {
+		if n, ok := s.nodes[v.Root]; ok && slices.Contains(ns, n) && v.Host == 0 {
 			v.Spec = s.display(n.Key, n.Path)
 			if v.Key != key2 {
 				if b, ok := s.backends[key2]; ok {
@@ -292,6 +303,7 @@ func (s *Session) removed(key, p string) {
 		if n.Key == key && backend.Within(n.Path, p) {
 			delete(s.byPath, pathKey(n.Key, n.Path))
 			delete(s.nodes, id)
+			s.forgetNests(id)
 		}
 	}
 }
@@ -389,8 +401,19 @@ func (s *Session) Open(ctx context.Context, buf int, spec string) (*View, error)
 	defer s.mu.Unlock()
 	s.backends[r.Key] = r.B
 	root := s.node(r.Key, r.Dir, backend.Dir, e.LinkDir)
-	v := &View{Buf: buf, Spec: spec, Key: r.Key, Root: root.ID, Expanded: map[int]bool{}, Labeled: r.B.Info().Labeled}
-	_, v.Edited = backend.As[backend.Editor](r.B)
+	host := 0
+	if _, ok := s.nestSpec(root); ok {
+		// The entry holds the root of another backend: the view is of
+		// that root, named by the entry.
+		t, err := s.openNest(ctx, root, true)
+		if err != nil {
+			return nil, err
+		}
+		host, root = root.ID, t
+	}
+	b := s.backends[root.Key]
+	v := &View{Buf: buf, Spec: spec, Key: root.Key, Root: root.ID, Expanded: map[int]bool{}, Labeled: b.Info().Labeled, Host: host}
+	_, v.Edited = backend.As[backend.Editor](b)
 	s.views[buf] = v
 	return v, nil
 }
@@ -429,6 +452,13 @@ type Line struct {
 	// Label: the whole label of the entry, in a labeled view (its line
 	// shows the first line).
 	Label string `json:"label,omitempty"`
+	// Labeled: the text of the line is the label of the entry (its
+	// backend's Info.Labeled), else its name. The lines of a view are all
+	// alike but those under a nest, which are of the backend nested.
+	Labeled bool `json:"labeled"`
+	// Nest: the entry holds the root of another backend (backend.Nester),
+	// whose entries are the lines under it.
+	Nest bool `json:"nest,omitempty"`
 }
 
 // LineText is the text of a line of an entry.
@@ -649,9 +679,11 @@ type listing struct {
 }
 
 // render lists dir (a node) at depth, and the expanded directories in it
-// (every directory in it, deep). Called with s.mu held; it unlocks around
-// the backend calls.
-func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out *[]Line, l *listing) error {
+// (every directory in it, deep). above are the directories it is in, on the
+// way from the root of the view (the roots nested among them): a nested
+// root shown among them already is not opened again. Called with s.mu
+// held; it unlocks around the backend calls.
+func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out *[]Line, l *listing, above []*Node) error {
 	// Interrupted (<C-c>): stop going deeper.
 	if err := ctx.Err(); err != nil {
 		return err
@@ -704,7 +736,8 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	if err != nil {
 		return err
 	}
-	if !b.Info().Ordered {
+	info := b.Info()
+	if !info.Ordered {
 		backend.Sort(es)
 	}
 	if !kept {
@@ -719,6 +752,7 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	if v.badNames == nil {
 		v.badNames = map[int]int{}
 	}
+	above = append(slices.Clip(above), dir)
 	hidden, bad := 0, 0
 	defer func() { v.hiddenIn[dir.ID], v.badNames[dir.ID] = hidden, bad }()
 	for _, e := range es {
@@ -732,24 +766,45 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 			continue
 		}
 		n := s.nodes[line.ID]
+		nests := line.Nest
 		// A deep expand opens directories, not links to them (a link can
-		// lead back up: a cycle).
-		if l.deep && n.Type == backend.Dir {
+		// lead back up: a cycle), nor the roots of other backends nested.
+		if l.deep && n.Type == backend.Dir && !nests {
 			v.Expanded[n.ID] = true
 		}
 		line.Mark = marks[e.Name]
-		open := n.isDir() && v.Expanded[n.ID]
+		open := (n.isDir() || nests) && v.Expanded[n.ID]
 		line.Expanded = open
 		*out = append(*out, line)
-		if open {
-			at := len(*out) - 1
-			if err := s.render(ctx, v, n, depth+1, out, l); err != nil {
-				// A directory that cannot be read is shown closed.
+		if !open {
+			continue
+		}
+		at := len(*out) - 1
+		in := n
+		if nests {
+			t, err := s.openNest(ctx, n, true)
+			if err == nil && cycle(t, above) {
+				err = fmt.Errorf("%s: %w", s.display(t.Key, t.Path), errCycle)
+			}
+			if err != nil {
+				// Said on its line; the rest is shown.
 				delete(v.Expanded, n.ID)
 				(*out)[at].Expanded = false
-			} else {
-				(*out)[at].Hidden = v.hiddenIn[n.ID]
+				(*out)[at].Mark = nestMark(err)
+				continue
 			}
+			in = t
+		}
+		if err := s.render(ctx, v, in, depth+1, out, l, append(slices.Clip(above), n)); err != nil {
+			// A directory that cannot be read is shown closed.
+			delete(v.Expanded, n.ID)
+			(*out)[at].Expanded = false
+			if nests {
+				(*out)[at].Mark = nestMark(err)
+			}
+		} else {
+			v.hiddenIn[n.ID] = v.hiddenIn[in.ID]
+			(*out)[at].Hidden = v.hiddenIn[n.ID]
 		}
 	}
 	return nil
@@ -761,7 +816,8 @@ func goodName(name string) bool {
 }
 
 // line is the line of the entry e of the directory p (of the backend key)
-// at depth, as v shows it (no mark, not open); ok false when v does not
+// at depth, as v shows it (no mark, not open; a nest as a directory, the
+// text a label when the backend's are); ok false when v does not
 // show it: a dot file hidden, or a name a line cannot hold. Called with
 // s.mu held.
 func (s *Session) line(v *View, key, p string, depth int, e backend.Entry) (Line, bool) {
@@ -770,15 +826,21 @@ func (s *Session) line(v *View, key, p string, depth int, e backend.Entry) (Line
 	}
 	n := s.node(key, backend.Join(p, e.Name), e.Type, e.LinkDir)
 	n.Label = e.Label
-	text := LineText(depth, n.ID, e.Name, n.isDir())
-	if v.Labeled {
+	_, nests := s.nestSpec(n)
+	labeled := s.backends[key].Info().Labeled
+	text := LineText(depth, n.ID, e.Name, n.isDir() || nests)
+	if labeled {
 		text = LabelText(depth, n.ID, e.Label)
 	}
-	return Line{
-		Text: text, ID: n.ID, Depth: depth, Label: e.Label,
+	l := Line{
+		Text: text, ID: n.ID, Depth: depth, Label: e.Label, Labeled: labeled, Nest: nests,
 		Name: e.Name, Type: e.Type.String(), LinkDir: e.LinkDir, Target: e.Target,
 		Exec: e.Type == backend.File && e.Mode&0o111 != 0,
-	}, true
+	}
+	if nests {
+		l.Type = "dir"
+	}
+	return l, true
 }
 
 // lateDeadline: until when a listing that starts now waits for the late
@@ -814,7 +876,7 @@ func (s *Session) RenderWith(ctx context.Context, buf int, st State, o ListOpts)
 	}
 	lines = []Line{}
 	l := &listing{ListOpts: o, deadline: s.lateDeadline(), partDir: root.ID}
-	if err := s.render(ctx, v, root, 0, &lines, l); err != nil {
+	if err := s.render(ctx, v, root, 0, &lines, l, s.aboveRoot(v)); err != nil {
 		return nil, false, err
 	}
 	return lines, l.kept, nil
@@ -839,20 +901,69 @@ func (s *Session) ExpandWith(ctx context.Context, buf, id, depth int, st State, 
 	}
 	v.set(st)
 	n, ok := s.nodes[id]
-	if !ok || n.Key != v.Key {
+	if !ok {
 		return nil, false, fmt.Errorf("unknown entry %d", id)
 	}
-	if !n.isDir() {
+	_, nests := s.nestSpec(n)
+	if !n.isDir() && !nests {
 		return nil, false, fmt.Errorf("%s is not a directory", s.display(n.Key, n.Path))
+	}
+	in := n
+	if nests {
+		// The root it holds, opened now (the first time; in the
+		// background, as the listing is).
+		t, err := s.openNest(ctx, n, true)
+		if err == nil && cycle(t, s.containers(v, n)) {
+			err = fmt.Errorf("%s: %w", s.display(t.Key, t.Path), errCycle)
+		}
+		if err != nil {
+			delete(v.Expanded, id)
+			return nil, false, err
+		}
+		in = t
 	}
 	v.Expanded[id] = true
 	lines = []Line{}
-	l := &listing{ListOpts: o, deadline: s.lateDeadline(), deep: deep, partDir: n.ID}
-	if err := s.render(ctx, v, n, depth, &lines, l); err != nil {
+	l := &listing{ListOpts: o, deadline: s.lateDeadline(), deep: deep, partDir: in.ID}
+	if err := s.render(ctx, v, in, depth, &lines, l, s.containers(v, n)); err != nil {
 		delete(v.Expanded, id)
 		return nil, false, err
 	}
+	v.hiddenIn[id] = v.hiddenIn[in.ID]
 	return lines, l.kept, nil
+}
+
+// aboveRoot: the root of v, for the cycles of the nests (render). Locked.
+func (s *Session) aboveRoot(v *View) []*Node {
+	var out []*Node
+	if h, ok := s.nodes[v.Host]; ok {
+		out = append(out, h)
+	}
+	if r, ok := s.nodes[v.Root]; ok {
+		out = append(out, r)
+	}
+	return out
+}
+
+// containers: the root of v and the directories that n is in below it, as
+// the view shows them (a nested root in the entry that holds it), with n.
+// Locked.
+func (s *Session) containers(v *View, n *Node) []*Node {
+	out := s.aboveRoot(v)
+	seen := map[int]bool{}
+	for c := n; c != nil && c.ID != v.Root && !seen[c.ID]; {
+		seen[c.ID] = true
+		out = append(out, c)
+		if h := s.hostOf(c.ID); h != nil {
+			c = h
+			continue
+		}
+		if c.Path == "" {
+			break
+		}
+		c = s.lookup(c.Key, backend.Parent(c.Path))
+	}
+	return out
 }
 
 // HiddenIn is how many entries of the directory id, as buf listed it
@@ -884,6 +995,10 @@ type EntryInfo struct {
 	// Enter: the spec the entry opens, entered, in place of itself
 	// (backend.Neighbor).
 	Enter string `json:"enter,omitempty"`
+	// Nest: the spec of the root the entry holds, shown under it
+	// (backend.Nester). The entry is a directory; its Spec, opened, is
+	// that root.
+	Nest string `json:"nest,omitempty"`
 }
 
 // splitKey splits the key of a root ("domain:" + the backend's key).
@@ -931,6 +1046,12 @@ func (s *Session) entry(id int) (EntryInfo, error) {
 			info.Enter = spec
 		}
 	}
+	if spec, ok := s.nestSpec(n); ok {
+		info.Nest, info.Dir = spec, true
+		if info.Type != "dir" {
+			info.Type = "dir"
+		}
+	}
 	if l, ok := backend.As[backend.Localizer](b); ok {
 		if p, ok := l.LocalPath(n.Path); ok {
 			info.LocalPath = p
@@ -951,8 +1072,13 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	b := s.backends[v.Key]
 	bi := b.Info()
 	domain, key := splitKey(n.Key)
+	spec := s.display(n.Key, n.Path)
+	if h, ok := s.nodes[v.Host]; ok {
+		// Opened as the entry that holds it: named by the entry.
+		spec = s.display(h.Key, h.Path)
+	}
 	info := map[string]any{
-		"spec":    s.display(n.Key, n.Path),
+		"spec":    spec,
 		"domain":  domain,
 		"key":     key,
 		"path":    n.Path,
@@ -966,17 +1092,15 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 		"read_only": !s.canWrite(v.Key) || (v.Labeled && !v.Edited),
 		"labeled":   v.Labeled,
 	}
-	if n.Path != "" {
-		info["parent"] = s.display(n.Key, backend.Parent(n.Path))
-		// The name of the root in its parent, for the cursor there.
-		info["parent_name"] = backend.Base(n.Path)
+	// The parent, and the name of the root in it, for the cursor there:
+	// for a root nested in an entry (opened through it, or seen nested),
+	// the parent of the entry.
+	parent := n
+	if h, ok := s.nodes[v.Host]; ok {
+		parent = h
 	}
-	if nb, ok := backend.As[backend.Neighbor](b); ok {
-		if n.Path == "" {
-			if spec, name, ok := nb.Parent(); ok {
-				info["parent"], info["parent_name"] = spec, name
-			}
-		}
+	if spec, name, ok := s.parentOf(parent); ok {
+		info["parent"], info["parent_name"] = spec, name
 	}
 	if l, ok := backend.As[backend.Localizer](b); ok {
 		if p, ok := l.LocalPath(n.Path); ok {

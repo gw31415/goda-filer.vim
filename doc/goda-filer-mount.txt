@@ -99,10 +99,13 @@ MOUNTS                                                     *goda-filer-mounts*
 "mounts:" opens the list of mounts, those of every Neovim included. The
 text of a line is the spec of the mounted root; after it come when it will
 be unmounted ("nvim <pid>", "10m0s", "unmount") and "in use" when it is
-used. Entering a line opens the spec that was mounted. Deleting a line and
-saving unmounts it (even with open files). Lines cannot be added, rewritten
-or moved. The list does not read itself again; read it with
-|<Plug>(goda-filer-refresh)| or |:edit|.
+used. A line holds the root of the spec that was mounted, nested
+(|goda-filer-nest|): opened, it shows what is in that spec (not in the
+mounted directory) in place, edited and saved as in any buffer. Entering a
+line opens that root, whose parent is the list again. Deleting a line and
+saving unmounts it (even with open files; what is nested is not deleted).
+Lines cannot be added, rewritten or moved. The list does not read itself
+again; read it with |<Plug>(goda-filer-refresh)| or |:edit|.
 
 ==============================================================================
 AUTOCMDS                                             *goda-filer-mount-events*

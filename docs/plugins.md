@@ -58,7 +58,7 @@ func main() {
 | `gitstatus.Opener()`              | `plugins/gitstatus` | the Git change list; the line text is the two status letters (`M.`, `.M`, `??` …); editing them stages, unstages, discards (`gitstatus.md`)                                                        |
 | `gitlog.Domains{…}.Openers()`     | `plugins/gitlog`    | Git history: the commit list (editing rewrites history), a commit's whole tree, only the files a commit changed (`gitlog.md`)                                                                      |
 | `mount.Run(backends, trashes...)` | `plugins/mount`     | not a backend; called before `host.Main` (does not return when started as the mount process). Makes the binary a mount server so entries without a local path open in OS applications (`mount.md`) |
-| `mount.ListOpener()`              | `plugins/mount`     | the mount list; delete a line and save to unmount; entering a line opens the mounted spec (`mount.md`)                                                                                             |
+| `mount.ListOpener()`              | `plugins/mount`     | the mount list; delete a line and save to unmount; a line nests the mounted spec (`mount.md`)                                                                                                      |
 
 To write a backend, implement `backend.Opener`. `OpenRoot(ctx, path)`
 receives the path after the domain and returns `backend.Root{B, Key, Dir}`.
@@ -90,6 +90,7 @@ only. A read-only backend writes only the four methods.
 | `Completer`                              | the texts a new line can take (`Complete(ctx, dir, text)`: the directory of the line, its text up to the cursor; `more` asks the editor to ask again); the built-in language server's completion of new lines (`behavior.md`)                                                                                                         |
 | `Neighbor`                               | entries or the root lead to another backend's root (spec). `Enter(p)` returns the spec to open instead when entering that entry and `ok` (`(goda-filer-open)`, `<CR>` by default); `Parent()` returns the spec of the root's parent, the entry's name there and `ok` (`(goda-filer-parent)` goes there with the cursor on that entry) |
 | `Pager`                                  | lists a directory in parts as they come (`ListPages(ctx, dir, page)`); a pending listing of the filer shows each part (`design.md`). Without it the filer waits for `List`; a mount always uses `List`                                                                                                                                |
+| `Nester`                                 | a directory holds another backend's root in place: `Nest(p)` returns its spec and `ok`; the root's entries are shown under the entry, edited and saved with the rest (below)                                                                                                                                                    |
 
 `Info` states the backend's nature: `ReadOnly` (cannot write), `Cheap`
 (changes are cheap to undo by hand, as local files; feeds `simple` of the
@@ -127,6 +128,61 @@ gone, the trash).
 What moving, adding or deleting lines means is the backend's choice.
 `gitstatus` (stage, discard) and `gitlog` (reorder, reword, fixup, move
 changes) are examples. The core never looks into labels.
+
+### Nests (Nester) and jumps (Neighbor)
+
+An entry that leads to another backend's root does it one of two ways.
+
+- A nest (`backend.Nester`): the entry is a directory whose contents are
+  the root of `Nest(p)` (a mount and what was mounted, a ghq repository
+  and its local files). Expanding the entry opens the root (lazily, the
+  first time; then kept per host node while `Nest(p)` gives the same spec)
+  and lists it under the entry's line, in the same buffer. Its lines are
+  nodes of the other backend (their own key and path), so node identity is
+  the same as for any root: the same file seen through a nest and in a
+  buffer of its own is one node, and a line moved between them is a move.
+- A jump (`backend.Neighbor.Enter`): entering the entry replaces the
+  buffer with the other root. Keep it for a root that is another view of
+  the entry rather than what it holds: gitlog's commit enters its whole
+  tree, because what a commit holds in the log is its changes, which the
+  history rewrite edits as the log's own lines (`gitlog.md`). gitstatus
+  has neither: its lines are work-tree files opened as files, and the work
+  tree itself is the same place seen whole (`gitstatus.md`).
+
+How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
+
+- Each parsed line knows the backend and directory it is in (`pline.key`,
+  `cdir`); a line under a host is in the nested root, at any depth. The
+  plan, the identity of lines (moved, carried, copied), the checks and the
+  apply all use that location, so a nest is saved by the same rules as
+  lines across buffers: one plan for every buffer, a move between backends
+  is a copy and a remove (`run.move`), never overwriting.
+- In the buffer of an `Editor` (the mount list, ghq), the Editor gets only
+  its own lines (`Edit.Items`, `Edit.Gone`); the nested lines are planned
+  line by line beside its edit. An entry of the Editor's backend that is
+  still on any line of the buffer (put into a nest: a copy) is not in
+  `Gone`.
+- Nested lines of a `Labeled` backend or of an `Editor` are frozen: shown,
+  refused (`read-only`) if changed, moved or deleted there.
+- A nested node whose host was shown in a saved buffer and is on no line
+  any more is not deleted by itself: the host's backend says what deleting
+  the host does (`goesWithHost`).
+- Copying a host copies what it holds (`run.copyTree` follows the nest);
+  moving or copying a host into its own nested root is `into-itself`.
+- Cycles: a nested root that is (or contains) a container shown above it
+  (the view's root, the directories and nested roots on the way down) is
+  not opened; the host line gets the error as its mark
+  (`DiagnosticError`), as does a root that cannot be opened. `Expand`
+  returns the error (the Lua side notifies). Deep expands do not open
+  hosts.
+- Opening the spec of a host opens the nested root as the view
+  (`View.Host`): the buffer keeps the host's spec as its name
+  (`RootInfo.spec`), and its parent is the host's parent. A root seen
+  nested in the session has that parent too when opened by its own spec
+  (`Session.parentOf`).
+- `Line.labeled` says, per line, whether its text is a label (a nest of a
+  non-labeled backend in a labeled buffer, the mount list, has names);
+  `Line.nest` and `EntryInfo.nest` mark hosts.
 
 ### Marks
 

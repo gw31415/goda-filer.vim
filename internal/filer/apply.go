@@ -108,7 +108,7 @@ func (r *run) do(p *Plan) error {
 	// is deleted), to a hidden name beside them (or beside the deleted
 	// directory they are in).
 	for _, op := range p.Ops {
-		if op.Kind != "copy" || op.node.Key != op.pl.view.Key || !s.canWrite(op.node.Key) || untouched(p, op) {
+		if op.Kind != "copy" || op.node.Key != op.pl.key || !s.canWrite(op.node.Key) || s.nested(op.node.ID) != nil || untouched(p, op) {
 			continue
 		}
 		at := op.node
@@ -183,14 +183,9 @@ func (r *run) do(p *Plan) error {
 		if err := r.ctx.Err(); err != nil {
 			return fail(op, err)
 		}
-		key := pl.view.Key
+		key := pl.key
 		if strings.Contains(pl.name, "/") {
-			parent := pl.view.Root
-			base := s.nodes[parent].Path
-			if pl.parent != nil {
-				base = pl.parent.final
-			}
-			if err := r.mkdirAll(key, backend.Join(base, backend.Parent(pl.name))); err != nil {
+			if err := r.mkdirAll(key, backend.Join(pl.cdir, backend.Parent(pl.name))); err != nil {
 				return fail(op, err)
 			}
 		}
@@ -273,7 +268,7 @@ func untouched(p *Plan, op *Op) bool {
 		if o.Kind != "copy" && o.node != nil && overlaps(o.node.Key, o.node.Path) {
 			return false
 		}
-		if o.pl != nil && overlaps(o.pl.view.Key, o.pl.final) {
+		if o.pl != nil && overlaps(o.pl.key, o.pl.final) {
 			return false
 		}
 	}
@@ -397,8 +392,14 @@ func (r *run) move(k1, p1, k2, p2 string) error {
 
 // copyTree copies (k1, p1) to (k2, p2), a file or a directory with its
 // contents. The files of a directory are copied copyJobs at a time (the
-// directories one after the other, each before what is in it).
+// directories one after the other, each before what is in it). The entry
+// of a nest is the root it holds (opened).
 func (r *run) copyTree(k1, p1, k2, p2 string) error {
+	if n := r.s.lookup(k1, p1); n != nil {
+		if t := r.s.nested(n.ID); t != nil {
+			k1, p1 = t.Key, t.Path
+		}
+	}
 	g, ctx := errgroup.WithContext(r.ctx)
 	g.SetLimit(copyJobs)
 	err := r.copyIn(ctx, g, k1, p1, k2, p2)

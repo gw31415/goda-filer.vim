@@ -111,11 +111,12 @@ func (s *Session) Complete(ctx context.Context, doc string, lines []string, lnum
 	return cs, col, col + len(strings.TrimRight(line[col:], " \t")), more, true
 }
 
-// newLineDir is the backend.Completer of the buffer of doc, and the
-// directory of its new line lnum (of the indent): the path of the nearest
-// line above it of an entry (a directory), as read, else of the root,
-// joined with the names of the new directories between them. ok is false
-// for a line under a file.
+// newLineDir is the backend.Completer of the directory of the new line
+// lnum of the buffer of doc (of the indent), and that directory: the path
+// of the nearest line above it of an entry (a directory; for the entry of
+// a nest, the root it holds, of the backend nested), as read, else of the
+// root, joined with the names of the new directories between them. ok is
+// false for a line under a file, and in a backend that cannot be saved.
 func (s *Session) newLineDir(doc string, lines []string, lnum, indent int) (c backend.Completer, dir string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -124,20 +125,11 @@ func (s *Session) newLineDir(doc string, lines []string, lnum, indent int) (c ba
 	if !found || v == nil {
 		return nil, "", false
 	}
-	b := s.backends[v.Key]
 	root := s.nodes[v.Root]
-	if b == nil || root == nil {
+	if root == nil {
 		return nil, "", false
 	}
-	if c, ok = backend.As[backend.Completer](b); !ok {
-		return nil, "", false
-	}
-	if _, w := backend.Writable(b); !w {
-		if _, e := backend.As[backend.Editor](b); !e || b.Info().ReadOnly {
-			return nil, "", false
-		}
-	}
-	base := root.Path
+	key, base := v.Key, root.Path
 	var names []string
 	want := indent
 	for i := lnum - 1; i >= 0 && want > 0; i-- {
@@ -151,16 +143,37 @@ func (s *Session) newLineDir(doc string, lines []string, lnum, indent int) (c ba
 		want = ind
 		if id != 0 {
 			n, known := s.nodes[id]
-			if !known || n.Key != v.Key || !n.isDir() {
+			if !known {
 				return nil, "", false
 			}
-			base = n.Path
+			if _, nests := s.nestSpec(n); nests {
+				t := s.nested(id)
+				if t == nil {
+					return nil, "", false // not open
+				}
+				n = t
+			} else if !n.isDir() {
+				return nil, "", false
+			}
+			key, base = n.Key, n.Path
 			break
 		}
 		if !isDir {
 			return nil, "", false // under a new file
 		}
 		names = append([]string{name}, names...)
+	}
+	b := s.backends[key]
+	if b == nil {
+		return nil, "", false
+	}
+	if c, ok = backend.As[backend.Completer](b); !ok {
+		return nil, "", false
+	}
+	if _, w := backend.Writable(b); !w {
+		if _, e := backend.As[backend.Editor](b); !e || b.Info().ReadOnly || key != v.Key {
+			return nil, "", false
+		}
 	}
 	return c, backend.Join(append([]string{base}, names...)...), true
 }

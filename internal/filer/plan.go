@@ -125,6 +125,9 @@ type editedView struct {
 func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	a := &analysis{}
 	var ps problems
+	var frozen []*pline
+	onLine := map[int]bool{}   // the entries on a line of any buffer
+	shownAll := map[int]bool{} // the entries the saved buffers showed
 	views := map[int]*View{}
 	visible := map[int]map[int]bool{} // buf -> IDs of its base
 	for _, e := range edits {
@@ -140,6 +143,7 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		visible[e.Buf] = map[int]bool{}
 		for _, id := range e.Visible {
 			visible[e.Buf][id] = true
+			shownAll[id] = true
 		}
 		a.bufs = append(a.bufs, e.Buf)
 		root := s.nodes[v.Root]
@@ -147,47 +151,66 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 			ps.atBuf(e.Buf, "gone", v.Spec+" is gone")
 			continue
 		}
-		if v.Edited {
-			labels := map[int]string{}
-			for _, l := range e.Labels {
-				labels[l.ID] = l.Text
+		if v.Labeled && !v.Edited {
+			// Its lines are labels, which only an Editor saves.
+			ps.atBuf(e.Buf, "read-only", v.Spec+": "+backend.ErrReadOnly.Error())
+			delete(visible, e.Buf)
+			continue
+		}
+		labels := map[int]string{}
+		for _, l := range e.Labels {
+			labels[l.ID] = l.Text
+		}
+		pls := s.parseLines(v, e.Lines, labels, &ps)
+		on := map[int]bool{}
+		var own []*pline
+		for _, pl := range pls {
+			on[pl.id] = true
+			onLine[pl.id] = true
+			switch {
+			case pl.edited:
+				own = append(own, pl)
+			case pl.frozen:
+				frozen = append(frozen, pl)
+			default:
+				a.lines = append(a.lines, pl)
 			}
-			ev := &editedView{view: v, lines: s.parseEdited(v, e.Lines, labels, &ps)}
+		}
+		ids := slices.Clone(e.Visible)
+		sort.Ints(ids)
+		if v.Edited {
+			ev := &editedView{view: v, lines: own}
 			for _, o := range a.edited {
 				if o.view.Key == v.Key {
 					ps.atBuf(e.Buf, "views-differ", v.Spec+" is changed in two buffers: save one of them")
 				}
 			}
-			on := map[int]bool{}
-			for _, pl := range ev.lines {
-				on[pl.id] = true
-			}
-			ids := slices.Clone(e.Visible)
-			sort.Ints(ids)
 			for _, id := range ids {
 				if n, ok := s.nodes[id]; ok && !on[id] && n.Key == v.Key {
 					ev.gone = append(ev.gone, n)
 				}
 			}
 			a.edited = append(a.edited, ev)
-			delete(visible, e.Buf)
-			continue
 		}
-		if v.Labeled {
-			// Its lines are labels, which only an Editor saves.
-			ps.atBuf(e.Buf, "read-only", v.Spec+": "+backend.ErrReadOnly.Error())
-			delete(visible, e.Buf)
-			continue
-		}
-		pls := s.parseBuffer(v, e.Lines, &ps)
-		for _, pl := range pls {
-			parent := root.Path
-			if pl.parent != nil {
-				parent = pl.parent.final
+		// The entries the view's Editor saves, and those nested from a
+		// backend that is not saved line by line, are not seen line by
+		// line: the second kind stays.
+		for _, id := range ids {
+			n, ok := s.nodes[id]
+			if !ok {
+				continue
 			}
-			pl.final = backend.Join(parent, pl.name)
+			b := s.backends[n.Key]
+			switch {
+			case v.Edited && n.Key == v.Key:
+				delete(visible[e.Buf], id)
+			case n.Key != v.Key && (b.Info().Labeled || isEditor(b)):
+				delete(visible[e.Buf], id)
+				if !on[id] {
+					ps.atBuf(e.Buf, "read-only", fmt.Sprintf("%s is %s here: it is deleted in a buffer of its own, not where it is nested", s.display(n.Key, n.Path), backend.ErrReadOnly))
+				}
+			}
 		}
-		a.lines = append(a.lines, pls...)
 	}
 
 	shown := map[int]bool{}
@@ -203,7 +226,7 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 			return false
 		}
 		i := ident[pl.id]
-		return i != nil && i.view.Key == pl.view.Key && i.final == pl.final
+		return i != nil && i.key == pl.key && i.final == pl.final
 	}
 	for _, pl := range a.lines {
 		switch {
@@ -233,6 +256,14 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 			}
 		}
 	}
+	// What is nested in an entry that is on no line any more goes with
+	// it: the entry's backend says what deleting it does (the root it
+	// holds is not its own).
+	for id, n := range gone {
+		if s.goesWithHost(n, shownAll, onLine) {
+			delete(gone, id)
+		}
+	}
 	a.gone = gone
 	// A new line that names such an entry (the same place, a directory or
 	// not alike) is that entry: a line typed again, not a delete and a
@@ -242,7 +273,7 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 			continue
 		}
 		match := func(id int, n *Node) bool {
-			return n.Key == pl.view.Key && n.Path == pl.final && n.isDir() == pl.dir
+			return n.Key == pl.key && n.Path == pl.final && n.isDir() == pl.dir
 		}
 		for id, n := range gone {
 			if match(id, n) {
@@ -295,7 +326,26 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		}
 		a.lines = append(a.lines, ev.lines...)
 	}
+	// The lines only shown here stay where they are.
+	for _, pl := range frozen {
+		if pl.id != 0 {
+			pl.kind = kStay
+		}
+		a.lines = append(a.lines, pl)
+	}
 	return a, ps
+}
+
+// goesWithHost: n is in the root nested in an entry that a saved buffer
+// showed and that is on no line (deleted).
+func (s *Session) goesWithHost(n *Node, shown, onLine map[int]bool) bool {
+	for h, ns := range s.nests {
+		t := s.nodes[ns.root]
+		if t != nil && t.Key == n.Key && backend.Within(n.Path, t.Path) && shown[h] && !onLine[h] && s.nested(h) == t {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
@@ -317,10 +367,10 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		p.Ops = append(p.Ops, ops...)
 	}
 	for _, pl := range p.lines {
-		if pl.edited {
+		if pl.edited || pl.frozen {
 			continue
 		}
-		op := &Op{pl: pl, Dir: pl.dir, Dst: s.display(pl.view.Key, pl.final)}
+		op := &Op{pl: pl, Dir: pl.dir, Dst: s.display(pl.key, pl.final)}
 		switch pl.kind {
 		case kNew:
 			op.Kind = "create"
@@ -339,17 +389,24 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 					ps.at(pl, "read-only", err.Error())
 				}
 			}
+			if _, nests := s.nestSpec(op.node); nests {
+				// What it holds is what is copied: opened now, if it
+				// was not.
+				if _, err := s.openNest(ctx, op.node, false); err != nil {
+					ps.at(pl, "nest", err.Error())
+				}
+			}
 		}
-		op.DstLocal = s.localPath(pl.view.Key, pl.final)
+		op.DstLocal = s.localPath(pl.key, pl.final)
 		if op.node != nil {
 			op.SrcLocal = s.localPath(op.node.Key, op.node.Path)
 		}
-		if err := s.dirWritable(ctx, pl.view.Key, backend.Parent(pl.final), op.Dst); err != nil {
+		if err := s.dirWritable(ctx, pl.key, backend.Parent(pl.final), op.Dst); err != nil {
 			ps.at(pl, "read-only", err.Error())
 		} else if s.taken(ctx, a, pl, op.node) {
 			ps.at(pl, "exists", op.Dst+" already exists (not shown in the buffers)")
 		}
-		if !s.backends[pl.view.Key].Info().Cheap || (op.node != nil && !s.backends[op.node.Key].Info().Cheap) {
+		if !s.backends[pl.key].Info().Cheap || (op.node != nil && !s.backends[op.node.Key].Info().Cheap) {
 			simple = false
 		}
 		p.Ops = append(p.Ops, op)
@@ -539,14 +596,27 @@ type editJob struct {
 func (s *Session) checkInside(lines []*pline, ps *problems) {
 	taken := map[loc]bool{}
 	for _, pl := range lines {
-		taken[loc{pl.view.Key, pl.final}] = true
+		taken[loc{pl.key, pl.final}] = true
 	}
 	for _, pl := range lines {
-		if pl.kind != kMove || pl.bad {
+		if (pl.kind != kMove && pl.kind != kCopy) || pl.bad {
 			continue
 		}
 		n := s.nodes[pl.id]
-		if n == nil || !n.isDir() || n.Path == "" || n.Key != pl.view.Key {
+		if n == nil {
+			continue
+		}
+		// The entry of a nest, put in the root it holds: copied (or moved)
+		// into itself, as a directory would be.
+		if t := s.nested(n.ID); t != nil && t.Key == pl.key && backend.Within(pl.final, t.Path) {
+			verb := "move"
+			if pl.kind == kCopy {
+				verb = "copy"
+			}
+			ps.at(pl, "into-itself", fmt.Sprintf("cannot %s %s into itself (%s, in %s, which it holds)", verb, s.display(n.Key, n.Path), s.display(pl.key, pl.final), s.display(t.Key, t.Path)))
+			continue
+		}
+		if pl.kind != kMove || !n.isDir() || n.Path == "" || n.Key != pl.key {
 			continue
 		}
 		if pl.final != n.Path && backend.Within(pl.final, n.Path) && !taken[loc{n.Key, n.Path}] {
@@ -563,13 +633,10 @@ func (s *Session) carried(pl *pline) bool {
 		return false
 	}
 	n := s.nodes[pl.id]
-	if n.Key != pl.view.Key || pl.name != backend.Base(n.Path) {
+	if n.Key != pl.key || pl.name != backend.Base(n.Path) {
 		return false
 	}
-	parent := pl.view.Root
-	if pl.parent != nil {
-		parent = pl.parent.id
-	}
+	parent := pl.cnode
 	return parent != 0 && s.parentID(n) == parent
 }
 
@@ -585,11 +652,11 @@ func (s *Session) carried(pl *pline) bool {
 func (s *Session) identities(lines []*pline, shown map[int]bool) map[int]*pline {
 	ident := map[int]*pline{}
 	real := func(pl *pline) bool {
-		if pl == nil {
-			return true // the root of the view
+		if pl == nil || pl.host {
+			return true // the root of the view, or a root nested
 		}
 		i := ident[pl.id]
-		return pl.id != 0 && i != nil && i.view.Key == pl.view.Key && i.final == pl.final
+		return pl.id != 0 && i != nil && i.key == pl.key && i.final == pl.final
 	}
 	for {
 		changed := false
@@ -706,7 +773,7 @@ func (s *Session) checkFinals(lines []*pline, ps *problems) {
 		at := map[string][]*pline{}
 		var keys []string
 		for _, pl := range ls {
-			k := pathKey(pl.view.Key, pl.final)
+			k := pathKey(pl.key, pl.final)
 			same := false
 			for _, o := range at[k] {
 				if o.id != 0 && o.id == pl.id && o.buf != pl.buf {
@@ -765,7 +832,7 @@ func (s *Session) checkFinals(lines []*pline, ps *problems) {
 					others = append(others, o)
 				}
 			}
-			p := ps.at(pl, "duplicate", fmt.Sprintf("two lines are %s: this one and %s", s.display(pl.view.Key, pl.final), joinWhere(others, pl)))
+			p := ps.at(pl, "duplicate", fmt.Sprintf("two lines are %s: this one and %s", s.display(pl.key, pl.final), joinWhere(others, pl)))
 			for _, o := range others {
 				p.Related = append(p.Related, relatedOf(o, "the same path"))
 			}
@@ -782,10 +849,10 @@ func (s *Session) checkFinals(lines []*pline, ps *problems) {
 // directory not open, hidden, or made since), and does not leave it in the
 // save. self is the entry moved or copied there. It asks the backend.
 func (s *Session) taken(ctx context.Context, a *analysis, pl *pline, self *Node) bool {
-	key, p := pl.view.Key, pl.final
+	key, p := pl.key, pl.final
 	leaves := func(n *Node) bool {
 		if i := a.ident[n.ID]; i != nil {
-			return i.view.Key != n.Key || i.final != n.Path
+			return i.key != n.Key || i.final != n.Path
 		}
 		return a.gone[n.ID] != nil
 	}

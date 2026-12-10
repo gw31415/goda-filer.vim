@@ -270,6 +270,33 @@ it while you edit. A label may have several lines; the line shows the first.
 Read and write the whole label with |goda_filer.label()| and
 |goda_filer.set_label()|.
 
+                                                             *goda-filer-nest*
+Some backends hold the root of another backend in an entry, nested (a mount
+of the list of mounts: the spec that was mounted). The entry opens and
+closes as a directory, and opened, shows what is in that root in place. The
+root is opened the first time the entry is, and when it cannot be, why is
+said on the line, which stays closed (the other lines are shown). It is
+opened in the background, as a directory is read: a slow one says it is
+being read (|goda-filer-loading|). A root shown above already is not opened
+again (a cycle).
+|<Plug>(goda-filer-expand-recursive)| and |<Plug>(goda-filer-expand-all)|
+open no nest but the entry on the cursor line itself.
+
+The lines in a nest are lines of the other backend: they are created,
+renamed, moved and deleted as any line, and saved in one plan with the
+rest. A line moved between a nest and what is around it, two nests, or
+another buffer, is a move by the same rules as any line (a copy and a
+delete between two backends). A nest of a read-only backend is read-only.
+A nest of a backend whose lines are labels, or which saves its buffers
+itself, is only shown: edit it in a buffer of its own. The entry itself is
+its backend's: deleted, that backend says what it does (what is nested is
+not deleted line by line). An entry cannot be moved or copied into the root
+it holds (as a directory into itself).
+
+|<Plug>(goda-filer-open)| enters the root. The buffer is named by the spec
+of the entry, and |<Plug>(goda-filer-parent)| goes back to the parent of
+the entry. So does the root seen in a nest, opened by its own spec.
+
                                                            *goda-filer-indent*
 The 'indentexpr' of the filer (indent/goda_filer.vim) puts a line added with
 |o| on the line of an opened directory inside that directory. |O|, and |o|
@@ -478,10 +505,11 @@ info([{buf}])
                                                           *goda_filer.entry()*
 entry([{buf} [, {lnum}]])
 	The entry on line {lnum} (the cursor line by default): {id, spec,
-	domain, key, path, name, type, dir, local_path, label, enter, lnum}.
-	type is "file", "dir", "symlink" or "other". enter is the spec of
-	another backend that entering the entry opens (where
-	|<Plug>(goda-filer-open)| goes).
+	domain, key, path, name, type, dir, local_path, label, enter, nest,
+	lnum}. type is "file", "dir", "symlink" or "other". enter is the spec
+	of another backend that entering the entry opens (where
+	|<Plug>(goda-filer-open)| goes). nest is the spec of the root the
+	entry holds (|goda-filer-nest|).
 	nil on a line that is not an entry yet (a new line before the save).
 	While a save runs, while the buffer is being read, and once right
 	after the Go side stopped, it returns nil and an error (the buffer is
