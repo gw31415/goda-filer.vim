@@ -198,10 +198,18 @@ func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spe
 	// Through the cache: an application reads and writes where it likes,
 	// and an open file is "in use" (VFS.Busy), read only or not.
 	vopt.CacheMode = vfscommon.CacheModeFull
-	vopt.DirCacheTime = fs.Duration(5 * time.Second)
+	// Freshness over silence: a mount is a window on a tree that the filer
+	// and other tools also change, so directory listings and attributes
+	// are re-read after a second, changes are not polled for, and a closed
+	// file is written back at once instead of after the default delay.
+	vopt.DirCacheTime = fs.Duration(time.Second)
+	vopt.PollInterval = fs.Duration(0)
+	vopt.WriteBack = fs.Duration(0)
+	vopt.ReadAhead = fs.SizeSuffix(1024 * 1024)
 	vopt.ReadOnly = readOnly(r.B)
 	mopt := mountlib.Opt
 	mopt.VolumeName = "goda-filer"
+	mopt.AttrTimeout = fs.Duration(time.Second)
 	mp := filepath.Join(state, mountDir)
 	if err := os.Mkdir(mp, 0o700); err != nil {
 		return err
