@@ -237,7 +237,9 @@ Read and write the whole label with |goda_filer.label()| and
 
                                                              *goda-filer-nest*
 Some backends hold the root of another backend in an entry, nested (a mount
-of the list of mounts: the spec that was mounted). The entry opens and
+of the list of mounts: the spec that was mounted; a repository of a ghq
+backend: its clone, a local directory, from the backend of the local files
+whatever its domain, so it needs no configuration). The entry opens and
 closes as a directory, and opened, shows what is in that root in place. The
 root is opened the first time the entry is, and when it cannot be, why is
 said on the line, which stays closed (the other lines are shown). A root

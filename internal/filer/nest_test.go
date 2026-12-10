@@ -1096,3 +1096,80 @@ func TestNestParentCycle(t *testing.T) {
 		}
 	}
 }
+
+// localShelf is a shelf whose directories hold local directories
+// (backend.LocalNester, and no Nester): it names no domain.
+type localShelf struct {
+	sh   *shelf
+	dirs map[string]string
+}
+
+func newLocalShelf(dirs map[string]string) localShelf {
+	sh := &shelf{nests: map[string]string{}}
+	for name := range dirs {
+		sh.nests[name] = ""
+	}
+	return localShelf{sh: sh, dirs: dirs}
+}
+
+func (s localShelf) Info() backend.Info { return s.sh.Info() }
+func (s localShelf) Stat(c context.Context, p string) (backend.Entry, error) {
+	return s.sh.Stat(c, p)
+}
+func (s localShelf) List(c context.Context, p string) ([]backend.Entry, error) {
+	return s.sh.List(c, p)
+}
+func (s localShelf) Open(c context.Context, p string) (io.ReadCloser, error) {
+	return s.sh.Open(c, p)
+}
+func (s localShelf) NestLocal(p string) (string, bool) {
+	d, ok := s.dirs[p]
+	return d, ok
+}
+
+// A LocalNester's directory holds a local directory, nested from the
+// LocalOpener of the options under whatever domain it is given; with
+// none, the line says so and stays closed.
+func TestNestLocal(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "f.txt")
+	ls := newLocalShelf(map[string]string{"a": dir})
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"files": local.Opener(),
+		"plain": plainOpener(), // opens local paths too, but is no LocalOpener
+		"shelf": shelfOpener(ls),
+	}})
+	w := &nestWorld{s: s}
+	b := w.open(t, 1, "shelf:")
+	host, err := s.Entry(b.idOf("a/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host.Nest != "files:"+filepath.ToSlash(dir) || !host.Dir {
+		t.Errorf("host = %+v", host)
+	}
+	b.expand("a/")
+	eq(t, b.shown(), []string{"a/", "  f.txt"})
+	e, _ := s.Entry(b.idOf("f.txt"))
+	if e.Domain != "files" || e.Spec != "files:"+filepath.ToSlash(filepath.Join(dir, "f.txt")) {
+		t.Errorf("nested entry = %+v", e)
+	}
+
+	s2 := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"plain": plainOpener(),
+		"shelf": shelfOpener(ls),
+	}})
+	w2 := &nestWorld{s: s2}
+	b2 := w2.open(t, 1, "shelf:")
+	id := b2.idOf("a/")
+	if _, err := s2.Expand(ctx, 1, id, 1, filer.State{}, false); err == nil || !strings.Contains(err.Error(), "local") {
+		t.Errorf("expanded with no local opener: %v", err)
+	}
+	lines, err := s2.Render(ctx, 1, filer.State{Expanded: []int{id}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 1 || lines[0].Expanded || lines[0].Mark.Group != "DiagnosticError" {
+		t.Errorf("lines = %+v", lines)
+	}
+}

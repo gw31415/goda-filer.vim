@@ -590,11 +590,7 @@ func (r *run) copyFrom(k1 string, b1 backend.Backend, p1, k2, p2 string, path []
 // and it is an error when it cannot be: the copy fails, rather than
 // make an empty directory where the root should be.
 func (r *run) held(b backend.Backend, p string) (backend.Root, bool, error) {
-	nb, ok := backend.As[backend.Nester](b)
-	if !ok {
-		return backend.Root{}, false, nil
-	}
-	spec, ok := nb.Nest(p)
+	spec, ok := r.s.holds(b, p)
 	if !ok {
 		return backend.Root{}, false, nil
 	}
@@ -610,11 +606,6 @@ func (r *run) held(b backend.Backend, p string) (backend.Root, bool, error) {
 	}
 	r.roots[spec] = root
 	return root, true, nil
-}
-
-func isNester(b backend.Backend) bool {
-	_, ok := backend.As[backend.Nester](b)
-	return ok
 }
 
 // removeTree removes (k, p) with its contents, for good. The entry of a

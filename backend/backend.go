@@ -8,9 +8,10 @@
 // Writer, which changes it (a backend without one is read-only); Mover,
 // Copier, Purger, Linker, Symlinker and Localizer, which the filer uses in place of
 // the methods of Writer when a backend has them; Editor, which saves the
-// buffers of the backend itself; SelfMarker, Guide, Neighbor and Nester,
-// which tell about the entries (Nester: the roots of other backends that
-// they hold in place); Completer, which helps to write the new lines. A
+// buffers of the backend itself; SelfMarker, Guide, Neighbor, Nester and
+// LocalNester, which tell about the entries (Nester: the roots of other
+// backends that they hold in place; LocalNester: the local directories
+// they hold so); Completer, which helps to write the new lines. A
 // backend is opened by an Opener, registered with a domain by the
 // configuration module, and so are the trash and the marks of other
 // plugins (package plugins).
@@ -493,6 +494,18 @@ type Nester interface {
 	// Nest is the spec of the root that the directory p holds, ok false
 	// for none (p is a directory of its own).
 	Nest(p string) (spec string, ok bool)
+}
+
+// LocalNester is a backend whose directories hold directories of the local
+// file system in place, as a Nester's hold roots (a repository its clone):
+// the directory p holds the local directory NestLocal(p), which the filer
+// opens by the LocalOpener of its options, whatever domain that is
+// registered with. Everything else is as for a Nester (the local
+// directory is the root it holds). A backend is one or the other.
+type LocalNester interface {
+	// NestLocal is the local directory (an absolute path) that the
+	// directory p holds, ok false for none (p is a directory of its own).
+	NestLocal(p string) (dir string, ok bool)
 }
 
 // Join joins path elements into a backend path ("" stays out).

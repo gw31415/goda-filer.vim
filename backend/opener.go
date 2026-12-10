@@ -26,3 +26,14 @@ type OpenerFunc func(ctx context.Context, path string) (Root, error)
 func (f OpenerFunc) OpenRoot(ctx context.Context, path string) (Root, error) {
 	return f(ctx, path)
 }
+
+// LocalOpener is the Opener of the local file system itself (package
+// local), in whatever domain it is registered. The filer opens by it the
+// local directories that the entries of a LocalNester hold, so that such a
+// backend never names the domain of the local files.
+type LocalOpener interface {
+	Opener
+	// LocalRoot is the path of the spec of the local directory dir (an
+	// absolute path) in this domain, ok false where it does not serve dir.
+	LocalRoot(dir string) (path string, ok bool)
+}

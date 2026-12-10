@@ -23,14 +23,57 @@ type nest struct {
 // errCycle: the root of a nest is shown above it already.
 var errCycle = errors.New("shown above already: not opened again (a cycle)")
 
-// nestSpec is the spec of the root that the node n holds (backend.Nester).
-// Locked.
+// nestSpec is the spec of the root that the node n holds (backend.Nester,
+// backend.LocalNester). Locked.
 func (s *Session) nestSpec(n *Node) (string, bool) {
-	nb, ok := backend.As[backend.Nester](s.backends[n.Key])
+	return s.holds(s.backends[n.Key], n.Path)
+}
+
+// holds is the spec of the root that the entry p of b holds: a Nester's
+// spec, or the spec of the local directory of a LocalNester, in the domain
+// of the LocalOpener of the options (noLocal when none is given: the entry
+// holds a root that cannot be opened).
+func (s *Session) holds(b backend.Backend, p string) (string, bool) {
+	if nb, ok := backend.As[backend.Nester](b); ok {
+		return nb.Nest(p)
+	}
+	ln, ok := backend.As[backend.LocalNester](b)
 	if !ok {
 		return "", false
 	}
-	return nb.Nest(n.Path)
+	dir, ok := ln.NestLocal(p)
+	if !ok {
+		return "", false
+	}
+	return s.localSpec(dir), true
+}
+
+// noLocal is the spec of a local directory where the options give no
+// backend.LocalOpener (heldRoot says so).
+const noLocal = ""
+
+// localSpec is the spec of the local directory dir: in the domain of the
+// first LocalOpener of the options (by name) that serves it, noLocal when
+// none does.
+func (s *Session) localSpec(dir string) string {
+	for _, d := range s.opts.domainNames() {
+		if lo, ok := s.opts.Backends[d].(backend.LocalOpener); ok {
+			if p, ok := lo.LocalRoot(dir); ok {
+				return d + ":" + p
+			}
+		}
+	}
+	return noLocal
+}
+
+// isNester: the entries of b may hold roots (backend.Nester,
+// backend.LocalNester).
+func isNester(b backend.Backend) bool {
+	if _, ok := backend.As[backend.Nester](b); ok {
+		return true
+	}
+	_, ok := backend.As[backend.LocalNester](b)
+	return ok
 }
 
 // nested is the root the node id holds, when it was opened (nil else).
@@ -89,6 +132,9 @@ func (s *Session) openNest(ctx context.Context, n *Node, unlock bool) (*Node, er
 // link to one), else an error. The nests of the session and the copies of
 // a save (run.held) open their roots by it. Called with s.mu held.
 func (s *Session) heldRoot(ctx context.Context, spec string) (backend.Root, backend.Entry, error) {
+	if spec == noLocal {
+		return backend.Root{}, backend.Entry{}, errors.New("a local directory, and no backend of the local files is given (local.Opener)")
+	}
 	r, err := s.openRoot(ctx, spec)
 	if err != nil {
 		return backend.Root{}, backend.Entry{}, err

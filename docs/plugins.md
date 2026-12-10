@@ -90,6 +90,7 @@ only. A read-only backend writes only the four methods.
 | `Completer`                              | the texts a new line can take (`Complete(ctx, dir, text)`: the directory of the line, its text up to the cursor; `more` asks the editor to ask again); the built-in language server's completion of new lines (`behavior.md`)                                                                                                         |
 | `Neighbor`                               | entries or the root lead to another backend's root (spec). `Enter(p)` returns the spec to open instead when entering that entry and `ok` (`(goda-filer-open)`, `<CR>` by default); `Parent()` returns the spec of the root's parent, the entry's name there and `ok` (`(goda-filer-parent)` goes there with the cursor on that entry) |
 | `Nester`                                 | a directory holds another backend's root in place: `Nest(p)` returns its spec and `ok`; the root's entries are shown under the entry, edited and saved with the rest (below)                                                                                                                                                    |
+| `LocalNester`                            | as `Nester`, for a directory that holds a local directory: `NestLocal(p)` returns its absolute path and `ok`; the core opens it with the `LocalOpener` of the options, so the backend never names the domain of the local files (below)                                                                                         |
 
 `Info` states the backend's nature: `ReadOnly` (cannot write), `Cheap`
 (changes are cheap to undo by hand, as local files; feeds `simple` of the
@@ -140,6 +141,15 @@ An entry that leads to another backend's root does it one of two ways.
   nodes of the other backend (their own key and path), so node identity is
   the same as for any root: the same file seen through a nest and in a
   buffer of its own is one node, and a line moved between them is a move.
+- A local nest (`backend.LocalNester`): the same, for a directory whose
+  contents are a local directory (a ghq repository and its clone).
+  `NestLocal(p)` gives the absolute path only, and the core builds the
+  spec: the domain is that of the opener of the options that is a
+  `backend.LocalOpener` (`local.Opener()`, under whatever name it is
+  registered; the first by name that serves the path, `LocalRoot(dir)`).
+  Without one, the entry holds a root that cannot be opened, and its line
+  says so. A plugin so needs no argument naming the domain of the local
+  files, and a user no configuration for it.
 - A jump (`backend.Neighbor.Enter`): entering the entry replaces the
   buffer with the other root. Keep it for a root that is another view of
   the entry rather than what it holds: gitlog's commit enters its whole
