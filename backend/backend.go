@@ -9,7 +9,8 @@
 // Copier, Purger, Linker, Symlinker and Localizer, which the filer uses in place of
 // the methods of Writer when a backend has them; Editor, which saves the
 // buffers of the backend itself; SelfMarker, Guide and Neighbor, which tell
-// about the entries; Completer, which helps to write the new lines. A
+// about the entries; Completer, which helps to write the new lines; Pager,
+// which lists a directory a part at a time. A
 // backend is opened by an Opener, registered with a domain by the
 // configuration module, and so are the trash and the marks of other
 // plugins (package plugins).
@@ -28,6 +29,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -458,6 +460,46 @@ type Neighbor interface {
 	// log above the tree of a commit), and the name of the entry there
 	// that leads here.
 	Parent() (spec, name string, ok bool)
+}
+
+// Pager is a backend that lists a directory in parts, as they come (a
+// remote that answers a large directory a page at a time): the filer
+// shows each part as it comes, and the whole once the listing is done.
+// Without one, the filer waits for List.
+type Pager interface {
+	// ListPages lists the directory dir, as List does, calling page with
+	// each part of its entries as it comes (in no special order, unless
+	// Info.Ordered: then in the order they are shown). The parts are of
+	// one listing: an entry is in one of them. An error of page stops the
+	// listing, which returns it.
+	ListPages(ctx context.Context, dir string, page func([]Entry) error) error
+}
+
+// ListPages lists dir of b, and returns the whole listing: through its
+// Pager, page called with a copy of each part, else with List (page is
+// not called: there is no part before the whole).
+func ListPages(ctx context.Context, b Backend, dir string, page func([]Entry) error) ([]Entry, error) {
+	pg, ok := As[Pager](b)
+	if !ok {
+		return b.List(ctx, dir)
+	}
+	var (
+		mu  sync.Mutex
+		all []Entry
+	)
+	err := pg.ListPages(ctx, dir, func(es []Entry) error {
+		mu.Lock()
+		defer mu.Unlock()
+		all = append(all, es...)
+		return page(slices.Clone(es))
+	})
+	if err != nil {
+		return nil, err
+	}
+	if all == nil {
+		all = []Entry{}
+	}
+	return all, nil
 }
 
 // Join joins path elements into a backend path ("" stays out).

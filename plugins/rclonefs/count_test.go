@@ -57,6 +57,12 @@ func newCountFs(t *testing.T, root string, delay time.Duration) *countFs {
 			return dm(ctx, src, a, b)
 		}
 	}
+	if lp := ft.ListP; lp != nil {
+		ft.ListP = func(ctx context.Context, dir string, callback fs.ListRCallback) error {
+			wrap("List")
+			return lp(ctx, dir, callback)
+		}
+	}
 	if pu := ft.Purge; pu != nil {
 		ft.Purge = func(ctx context.Context, dir string) error {
 			wrap("Purge")

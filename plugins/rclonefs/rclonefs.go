@@ -205,15 +205,22 @@ func (r *Remote) list(ctx context.Context, dir string) (fs.DirEntries, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.mu.Lock()
-	if r.gen == gen {
-		if len(r.lists) >= maxLists {
-			r.lists = map[string]listing{}
-		}
-		r.lists[dir] = listing{at: time.Now(), es: es}
-	}
-	r.mu.Unlock()
+	r.keep(dir, gen, es)
 	return es, nil
+}
+
+// keep keeps es, the whole listing of dir begun at the generation gen,
+// unless a change was made meanwhile.
+func (r *Remote) keep(dir string, gen uint64, es fs.DirEntries) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.gen != gen {
+		return
+	}
+	if len(r.lists) >= maxLists {
+		r.lists = map[string]listing{}
+	}
+	r.lists[dir] = listing{at: time.Now(), es: es}
 }
 
 // changed drops the listings that a change of the paths ps touches: those
@@ -281,6 +288,51 @@ func (r *Remote) List(ctx context.Context, dir string) ([]backend.Entry, error) 
 	if err != nil {
 		return nil, mapErr(err)
 	}
+	return entries(ctx, es), nil
+}
+
+// ListPages lists dir a part at a time, as the remote answers it (rclone's
+// ListP: drive, onedrive, dropbox, s3 and others page; a remote without
+// ListP, such as sftp and local, answers it at once). A listing kept is
+// one part; a listing is kept once it is whole (not one stopped).
+func (r *Remote) ListPages(ctx context.Context, dir string, page func([]backend.Entry) error) error {
+	if es, ok := r.kept(ctx, dir); ok {
+		return page(entries(ctx, es))
+	}
+	r.mu.Lock()
+	gen := r.gen
+	r.mu.Unlock()
+	var (
+		mu  sync.Mutex
+		all = fs.DirEntries{}
+	)
+	err := listP(ctx, r.f, dir, func(es fs.DirEntries) error {
+		mu.Lock()
+		defer mu.Unlock()
+		all = append(all, es...)
+		return page(entries(ctx, es))
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	r.keep(dir, gen, all)
+	return nil
+}
+
+// listP is listP of rclone's fs/list (v1.76): the remote's ListP, else its
+// List as one part.
+func listP(ctx context.Context, f fs.Fs, dir string, callback fs.ListRCallback) error {
+	if doListP := f.Features().ListP; doListP != nil {
+		return doListP(ctx, dir, callback)
+	}
+	es, err := f.List(ctx, dir)
+	if err != nil {
+		return err
+	}
+	return callback(es)
+}
+
+func entries(ctx context.Context, es fs.DirEntries) []backend.Entry {
 	out := make([]backend.Entry, 0, len(es))
 	for _, e := range es {
 		switch x := e.(type) {
@@ -290,7 +342,7 @@ func (r *Remote) List(ctx context.Context, dir string) ([]backend.Entry, error) 
 			out = append(out, dirEntry(ctx, x))
 		}
 	}
-	return out, nil
+	return out
 }
 
 func (r *Remote) Open(ctx context.Context, p string) (io.ReadCloser, error) {
@@ -473,6 +525,7 @@ func (r *Remote) RemoveAll(ctx context.Context, dir string) error {
 }
 
 var (
+	_ backend.Pager  = (*Remote)(nil)
 	_ backend.Mover  = (*Remote)(nil)
 	_ backend.Copier = (*Remote)(nil)
 	_ backend.Purger = (*Remote)(nil)
