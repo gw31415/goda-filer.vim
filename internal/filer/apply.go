@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"github.com/gw31415/goda-filer.vim/backend"
@@ -33,6 +34,7 @@ type run struct {
 	left    map[loc]bool
 	tag     string
 	n       int
+	roots   map[string]backend.Root // by spec: the roots opened for the copies (held)
 }
 
 // Apply does a plan. It stops at the first failure; the result says what
@@ -357,19 +359,45 @@ func (r *run) move(k1, p1, k2, p2 string) error {
 }
 
 // copyTree copies (k1, p1) to (k2, p2), a file or a directory with its
-// contents. The entry of a nest is the root it holds (opened).
+// contents.
 func (r *run) copyTree(k1, p1, k2, p2 string) error {
-	if n := r.s.lookup(k1, p1); n != nil {
-		if t := r.s.nested(n.ID); t != nil {
-			k1, p1 = t.Key, t.Path
+	return r.copyFrom(k1, r.s.backends[k1], p1, k2, p2, nil)
+}
+
+// copyFrom is copyTree of the entry p1 of the backend b1. An entry that
+// holds a root (backend.Nester) is that root: it is asked of the backend
+// (held), not of the nodes of the session, as a tree that is copied
+// holds entries that were never shown, whose nests were never opened; so
+// it is never copied as the empty directory the backend lists. path is
+// what is being copied on the way down: the entries, and the roots they
+// hold.
+func (r *run) copyFrom(k1 string, b1 backend.Backend, p1, k2, p2 string, path []loc) error {
+	path = append(slices.Clip(path), loc{k1, p1})
+	if root, ok, err := r.held(b1, p1); err != nil {
+		return err
+	} else if ok {
+		// A root that is one of the entries being copied, or that is
+		// above one, holds them: copied, they would be copied again,
+		// without end.
+		for _, c := range path {
+			if c.key == root.Key && backend.Within(c.path, root.Dir) {
+				return fmt.Errorf("cannot copy %s: it holds %s, which holds it already (a cycle)", r.s.display(k1, p1), r.s.display(root.Key, root.Dir))
+			}
 		}
+		path = append(path, loc{root.Key, root.Dir})
+		k1, b1, p1 = root.Key, root.B, root.Dir
 	}
-	b1, b2 := r.s.backends[k1], r.s.backends[k2]
+	if k1 == k2 && backend.Within(p2, p1) {
+		return fmt.Errorf("cannot copy %s into itself (%s)", r.s.display(k1, p1), r.s.display(k2, p2))
+	}
+	b2 := r.s.backends[k2]
 	e, err := b1.Stat(r.ctx, p1)
 	if err != nil {
 		return err
 	}
-	if k1 == k2 {
+	// A directory of a Nester is copied entry by entry: what its entries
+	// hold is not its Copier's to know.
+	if k1 == k2 && (e.Type != backend.Dir || !isNester(b1)) {
 		if c, ok := backend.As[backend.Copier](b1); ok {
 			err := c.Copy(r.ctx, p1, p2)
 			if !errors.Is(err, backend.ErrNotSupported) {
@@ -391,7 +419,7 @@ func (r *run) copyTree(k1, p1, k2, p2 string) error {
 			return err
 		}
 		for _, c := range es {
-			if err := r.copyTree(k1, backend.Join(p1, c.Name), k2, backend.Join(p2, c.Name)); err != nil {
+			if err := r.copyFrom(k1, b1, backend.Join(p1, c.Name), k2, backend.Join(p2, c.Name), path); err != nil {
 				return err
 			}
 		}
@@ -421,7 +449,42 @@ func (r *run) copyTree(k1, p1, k2, p2 string) error {
 	return err
 }
 
-// removeTree removes (k, p) with its contents, for good.
+// held is the root that the entry p of the backend b holds
+// (backend.Nester): ok is false where it holds none. Its root is opened
+// now when its nest was not (kept for the save: one spec, one opening),
+// and it is an error when it cannot be: the copy fails, rather than
+// make an empty directory where the root should be.
+func (r *run) held(b backend.Backend, p string) (backend.Root, bool, error) {
+	nb, ok := backend.As[backend.Nester](b)
+	if !ok {
+		return backend.Root{}, false, nil
+	}
+	spec, ok := nb.Nest(p)
+	if !ok {
+		return backend.Root{}, false, nil
+	}
+	if root, ok := r.roots[spec]; ok {
+		return root, true, nil
+	}
+	root, _, err := r.s.heldRoot(r.ctx, spec)
+	if err != nil {
+		return backend.Root{}, false, err
+	}
+	if r.roots == nil {
+		r.roots = map[string]backend.Root{}
+	}
+	r.roots[spec] = root
+	return root, true, nil
+}
+
+func isNester(b backend.Backend) bool {
+	_, ok := backend.As[backend.Nester](b)
+	return ok
+}
+
+// removeTree removes (k, p) with its contents, for good. The entry of a
+// nest is removed as the entry alone: what it holds is not its backend's
+// (what deleting it does is the backend's own to do).
 func (r *run) removeTree(k, p string) error {
 	b := r.s.backends[k]
 	if pu, ok := backend.As[backend.Purger](b); ok {

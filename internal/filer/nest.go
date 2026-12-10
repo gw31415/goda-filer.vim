@@ -65,16 +65,7 @@ func (s *Session) openNest(ctx context.Context, n *Node, unlock bool) (*Node, er
 	if unlock {
 		s.mu.Unlock()
 	}
-	r, err := s.openRoot(ctx, spec)
-	var e backend.Entry
-	if err == nil {
-		e, err = r.B.Stat(ctx, r.Dir)
-		if err == nil && e.Type != backend.Dir && !e.LinkDir {
-			err = fmt.Errorf("%s: not a directory", spec)
-		} else if err != nil {
-			err = fmt.Errorf("%s: %w", spec, err)
-		}
-	}
+	r, e, err := s.heldRoot(ctx, spec)
 	if unlock {
 		s.mu.Lock()
 	}
@@ -92,6 +83,24 @@ func (s *Session) openNest(ctx context.Context, n *Node, unlock bool) (*Node, er
 	s.nests[id] = nest{spec: spec, root: t.ID}
 	s.nestOf[t.ID] = id
 	return t, nil
+}
+
+// heldRoot is the root a spec holds, opened: it must be a directory (or a
+// link to one), else an error. The nests of the session and the copies of
+// a save (run.held) open their roots by it. Called with s.mu held.
+func (s *Session) heldRoot(ctx context.Context, spec string) (backend.Root, backend.Entry, error) {
+	r, err := s.openRoot(ctx, spec)
+	if err != nil {
+		return backend.Root{}, backend.Entry{}, err
+	}
+	e, err := r.B.Stat(ctx, r.Dir)
+	if err != nil {
+		return backend.Root{}, backend.Entry{}, fmt.Errorf("%s: %w", spec, err)
+	}
+	if e.Type != backend.Dir && !e.LinkDir {
+		return backend.Root{}, backend.Entry{}, fmt.Errorf("%s: not a directory", spec)
+	}
+	return r, e, nil
 }
 
 // cycle: the root t, nested under the containers above (the root of the

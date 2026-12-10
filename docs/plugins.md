@@ -166,8 +166,12 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
 - A nested node whose host was shown in a saved buffer and is on no line
   any more is not deleted by itself: the host's backend says what deleting
   the host does (`goesWithHost`).
-- Copying a host copies what it holds (`run.copyTree` follows the nest);
-  moving or copying a host into its own nested root is `into-itself`.
+- Copying an entry copies what it holds, opened or not: `Nest` is asked
+  of every entry a save copies (a tree holds hosts that were never
+  shown), and the root is opened then when its nest was not. One that
+  cannot be opened fails the copy, never an empty directory. Moving or
+  copying a host into its own nested root is `into-itself`; a copy whose
+  entries hold each other (a cycle) fails too.
 - Cycles: a nested root that is (or contains) a container shown above it
   (the view's root, the directories and nested roots on the way down) is
   not opened; the host line gets the error as its mark

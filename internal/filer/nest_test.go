@@ -543,3 +543,142 @@ func TestNestComplete(t *testing.T) {
 		t.Error("completed the shelf")
 	}
 }
+
+// treeNester is a tree of directories over the local files, as the tree
+// of ghq is (hosts, owners and repositories), whose entries at some paths
+// hold the roots of other backends. A host is a directory with nothing of
+// its own, as a repository and a mount: its List is empty.
+type treeNester struct {
+	*local.FS
+	hosts map[string]string // by path: the spec it holds
+}
+
+func (t treeNester) List(ctx context.Context, dir string) ([]backend.Entry, error) {
+	if _, ok := t.hosts[dir]; ok {
+		return nil, nil
+	}
+	return t.FS.List(ctx, dir)
+}
+
+func (t treeNester) Nest(p string) (string, bool) {
+	spec, ok := t.hosts[p]
+	return spec, ok
+}
+
+// nestTree: a tree (backend.Nester) whose good/ holds r1 and r2 (two
+// local directories), and broken/ r3 and bad, whose root is not there.
+// dest is a local directory to copy into.
+type nestTree struct {
+	s                *filer.Session
+	tree, dirA, dirB string
+	dest             string
+}
+
+func newNestTree(t *testing.T) *nestTree {
+	w := &nestTree{tree: t.TempDir(), dirA: t.TempDir(), dirB: t.TempDir(), dest: t.TempDir()}
+	tree(t, w.dirA, "f.txt", "sub/g.txt")
+	tree(t, w.dirB, "h.txt")
+	tree(t, w.tree, "good/r1/", "good/r2/", "broken/r3/", "broken/bad/")
+	base := backend.Clean(w.tree)
+	hosts := map[string]string{
+		backend.Join(base, "good/r1"):    "local:" + w.dirA,
+		backend.Join(base, "good/r2"):    "local:" + w.dirB,
+		backend.Join(base, "broken/r3"):  "local:" + w.dirB,
+		backend.Join(base, "broken/bad"): "local:" + filepath.Join(w.dirA, "nowhere"),
+	}
+	nester := backend.OpenerFunc(func(ctx context.Context, p string) (backend.Root, error) {
+		if p == "" {
+			p = w.tree
+		}
+		r, err := local.Opener().OpenRoot(ctx, p)
+		if err != nil {
+			return r, err
+		}
+		r.B = treeNester{r.B.(*local.FS), hosts}
+		return r, nil
+	})
+	w.s = filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"local": local.Opener(),
+		"tree":  nester,
+	}})
+	return w
+}
+
+func (w *nestTree) open(t *testing.T, n int) *buf {
+	t.Helper()
+	if _, err := w.s.Open(ctx, n, "tree:"); err != nil {
+		t.Fatal(err)
+	}
+	b := &buf{t: t, s: w.s, n: n}
+	b.render()
+	return b
+}
+
+// A copy copies what each entry holds, opened or not: a directory of a
+// Nester holds hosts whose nests were never opened (never expanded, never
+// listed), and each is the root it holds, not the empty directory its
+// backend lists. One whose root cannot be opened fails the copy, saying
+// which; one copied into the root it holds is refused.
+func TestNestCopyTreeOfHosts(t *testing.T) {
+	w := newNestTree(t)
+	b := w.open(t, 1)
+	eq(t, b.shown(), []string{"broken/", "good/"})
+	// r1 was expanded (its nest is open); r2 never was.
+	b.expand("good/")
+	b.expand("r1/")
+	d := open(t, w.s, 2, w.dest)
+	d.add(strings.TrimLeft(b.lines[b.find("good/")], " "))
+	r := save(t, w.s, d)
+	if len(r.Ops) != 1 || r.Ops[0].Kind != "copy" {
+		t.Fatalf("ops: %+v", r.Ops)
+	}
+	eq(t, list(t, w.dest), []string{
+		"good/", "good/r1/", "good/r1/f.txt", "good/r1/sub/", "good/r1/sub/g.txt",
+		"good/r2/", "good/r2/h.txt",
+	})
+
+	// Within the backend of the tree (a Copier): entry by entry as well.
+	b.add(b.id("good/") + "good2/")
+	save(t, w.s, b)
+	if content(t, filepath.Join(w.tree, "good2/r1/f.txt")) != "content of f.txt" ||
+		content(t, filepath.Join(w.tree, "good2/r2/h.txt")) != "content of h.txt" {
+		t.Errorf("good2: %q", list(t, filepath.Join(w.tree, "good2")))
+	}
+
+	// A host whose root cannot be opened: the copy fails, saying which.
+	b.render()
+	d.render()
+	d.add(strings.TrimLeft(b.lines[b.find("broken/")], " "))
+	r, err := trySave(w.s, d)
+	if err != nil || r.OK || len(r.Ops) != 1 || !strings.Contains(r.Ops[0].Error, "nowhere") {
+		t.Fatalf("copy of broken/: %v, %+v", err, r)
+	}
+
+	// Into the root one of them holds: refused, not copied without end
+	// (the directory made before is left, as after any failed copy).
+	out := filepath.Join(w.dirA, "out")
+	if err := os.Mkdir(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := open(t, w.s, 3, out)
+	o.add(strings.TrimLeft(b.lines[b.find("good/")], " "))
+	r, err = trySave(w.s, o)
+	if err != nil || r.OK || len(r.Ops) != 1 || !strings.Contains(r.Ops[0].Error, "into itself") {
+		t.Fatalf("copy of good/ into its own root: %v, %+v", err, r)
+	}
+	eq(t, list(t, out), []string{"good/"})
+	eq(t, list(t, w.tree), []string{"broken/", "broken/bad/", "broken/r3/", "good/", "good/r1/", "good/r2/", "good2/", "good2/r1/", "good2/r1/f.txt", "good2/r1/sub/", "good2/r1/sub/g.txt", "good2/r2/", "good2/r2/h.txt"})
+}
+
+// Where the entries of a copy hold each other (a cycle through two
+// backends), it fails, not copying without end.
+func TestNestCopyCycle(t *testing.T) {
+	w := newNestWorld(t)
+	b := w.open(t, 1, "shelf:")
+	d := open(t, w.s, 2, t.TempDir())
+	d.add(strings.TrimLeft(b.lines[b.find("other/")], " "))
+	r, err := trySave(w.s, d)
+	if err != nil || r.OK || len(r.Ops) != 1 || !strings.Contains(r.Ops[0].Error, "cycle") {
+		t.Fatalf("copy of other/: %v, %+v", err, r)
+	}
+}

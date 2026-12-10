@@ -472,10 +472,15 @@ type Neighbor interface {
 // in place (nested): the entries of the directory p are those of the root
 // of spec ("domain:path"), shown under its line in the same buffer, the
 // entry still its own (its line, its label and marks, what deleting it
-// does are the backend's). Its List of p is not asked. The lines under it
-// are of the other backend: they are edited and saved as any line is, in
-// one plan with the rest (a line moved between the two is a move between
-// backends: a copy and a remove), and read-only when that backend is.
+// does are the backend's). What it holds is never asked of the backend:
+// neither its List, to show it, nor to copy it (Nest is asked of every
+// entry a save copies, and the root is opened then when its nest was not;
+// one that cannot be opened is an error, never an empty copy). Deleted
+// through a Writer (a backend that is not an Editor), the entry alone
+// goes. The lines under it are of the other backend: they are edited and
+// saved as any line is, in one plan with the rest (a line moved between
+// the two is a move between backends: a copy and a remove), and
+// read-only when that backend is.
 //
 // The root is opened when the entry is first expanded (one that cannot be
 // opened is said on its line, and stays closed), and a root that is shown
