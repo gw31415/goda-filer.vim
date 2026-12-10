@@ -29,15 +29,22 @@ func Base() string {
 // ListOpener opens the list of the mounts (of every Neovim), as a filer
 // buffer: a line is a mount, its text the root spec. Deleting a line and
 // saving unmounts it (open files or not); a line cannot be added or
-// changed (mount with the Lua side). Entering a line opens the root spec
-// itself (what was mounted, not the mounted directory). The spec of the
-// list is "<domain>:", with nothing after it.
+// changed (mount with the Lua side). A line holds the root spec that was
+// mounted (backend.Nester): opened in place, its entries are those of the
+// spec itself (what was mounted, not the mounted directory), edited and
+// saved as in a buffer of their own; entered, it is that root, whose parent
+// is the list again. The spec of the list is "<domain>:", with nothing
+// after it; "<domain>:<name>" is the mount of the line name (entered: what
+// it holds).
 func ListOpener() backend.Opener {
 	return backend.OpenerFunc(func(_ context.Context, p string) (backend.Root, error) {
-		if p != "" {
-			return backend.Root{}, fmt.Errorf("%q: the list of the mounts has no path", p)
+		if p == "" {
+			return backend.Root{B: &list{}}, nil
 		}
-		return backend.Root{B: &list{}}, nil
+		if _, ok := find(p); !ok || strings.Contains(p, "/") {
+			return backend.Root{}, fmt.Errorf("%q: no such mount in the list of the mounts", p)
+		}
+		return backend.Root{B: &list{}, Dir: p}, nil
 	})
 }
 
@@ -130,7 +137,7 @@ func (m mounted) entry() backend.Entry {
 
 func (l *list) List(_ context.Context, dir string) ([]backend.Entry, error) {
 	if dir != "" {
-		// A mount is entered (Enter), not opened in the list.
+		// A mount holds its root (Nest): nothing of its own.
 		return nil, nil
 	}
 	ms := mounts()
@@ -178,16 +185,18 @@ func (l *list) Marks(_ context.Context, dir string, names []string) (map[string]
 	return out, nil
 }
 
-// Enter: the root spec that was mounted.
-func (l *list) Enter(p string) (string, bool) {
+// Nest: a mount holds the root spec that was mounted, in place (not a
+// jump: it is what is in the mount).
+func (l *list) Nest(p string) (string, bool) {
+	if p == "" || strings.Contains(p, "/") {
+		return "", false
+	}
 	m, ok := find(p)
 	if !ok {
 		return "", false
 	}
 	return m.root, true
 }
-
-func (l *list) Parent() (string, string, bool) { return "", "", false }
 
 // Check: a line gone is an unmount; nothing else can be saved.
 func (l *list) Check(_ context.Context, e backend.Edit, _ bool) ([]backend.Change, []backend.Problem) {
@@ -268,5 +277,5 @@ func waitGone(state string, pid int, d time.Duration) bool {
 var (
 	_ backend.Editor     = (*list)(nil)
 	_ backend.SelfMarker = (*list)(nil)
-	_ backend.Neighbor   = (*list)(nil)
+	_ backend.Nester     = (*list)(nil)
 )

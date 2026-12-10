@@ -58,7 +58,7 @@ func main() {
 | `gitstatus.Opener()`              | `plugins/gitstatus` | the Git change list; the line text is the two status letters (`M.`, `.M`, `??` …); editing them stages, unstages, discards (`gitstatus.md`)                                                        |
 | `gitlog.Domains{…}.Openers()`     | `plugins/gitlog`    | Git history: the commit list (editing rewrites history), a commit's whole tree, only the files a commit changed (`gitlog.md`)                                                                      |
 | `mount.Run(backends, trashes...)` | `plugins/mount`     | not a backend; called before `host.Main` (does not return when started as the mount process). Makes the binary a mount server so entries without a local path open in OS applications (`mount.md`) |
-| `mount.ListOpener()`              | `plugins/mount`     | the mount list; delete a line and save to unmount; entering a line opens the mounted spec (`mount.md`)                                                                                             |
+| `mount.ListOpener()`              | `plugins/mount`     | the mount list; delete a line and save to unmount; a line nests the mounted spec (`mount.md`)                                                                                                      |
 
 To write a backend, implement `backend.Opener`. `OpenRoot(ctx, path)`
 receives the path after the domain and returns `backend.Root{B, Key, Dir}`.

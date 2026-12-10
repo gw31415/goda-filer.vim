@@ -261,8 +261,18 @@ func TestList(t *testing.T) {
 	if err != nil || len(es) != 1 || es[0].Name != "abc" || es[0].Label != "local:"+src {
 		t.Fatalf("list: %v %v", es, err)
 	}
-	if got, ok := r.B.(backend.Neighbor).Enter("abc"); !ok || got != "local:"+src {
-		t.Fatalf("enter: %q", got)
+	if got, ok := r.B.(backend.Nester).Nest("abc"); !ok || got != "local:"+src {
+		t.Fatalf("nest: %q", got)
+	}
+	if _, ok := r.B.(backend.Nester).Nest("gone"); ok {
+		t.Fatal("nest of a mount that is not there")
+	}
+	// The spec of a line: the mount, which the filer opens as what it holds.
+	if m, err := ListOpener().OpenRoot(ctx, "abc"); err != nil || m.Dir != "abc" {
+		t.Fatalf("open abc: %+v, %v", m, err)
+	}
+	if _, err := ListOpener().OpenRoot(ctx, "gone"); err == nil {
+		t.Fatal("opened a mount that is not there")
 	}
 	if ms, _ := r.B.(backend.SelfMarker).Marks(ctx, "", []string{"abc"}); ms["abc"].Text != "unmount" {
 		t.Fatalf("marks: %v", ms)

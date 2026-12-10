@@ -101,8 +101,12 @@ Backends: map[string]backend.Opener{
 
 - The line text is the mounted root's spec, followed by when it unmounts
   (`nvim <pid>`, `10m0s`, `unmount`) and `in use` when used.
-- Opening a line (`<CR>`, `(goda-filer-open)`) opens the mounted spec (not
-  the mount point).
+- A line nests the mounted spec (`backend.Nester`, see `plugins.md`):
+  expanding it shows the root of that spec (not the mount point) in place,
+  edited and saved with the rest of the buffer; opening it (`<CR>`,
+  `(goda-filer-open)`) opens that root, whose parent is the list. It used to
+  be a jump (`Neighbor.Enter`); a mount's contents are what is in it, so a
+  nest fits. Deleting the line unmounts; what is nested is not deleted.
 - Delete a line and `:w`: that mount is unmounted (even with open files).
   The confirmation window comes first.
 - Lines cannot be added, rewritten or moved (mounting is done with the Lua
