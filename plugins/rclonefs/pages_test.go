@@ -14,11 +14,15 @@ import (
 	"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 )
 
+var runs int
+
 // pagedFs is a countFs that lists in parts of 2 entries (ListP), as a
 // remote that pages; with paged false, it has no ListP (as sftp).
 func pagedFs(t *testing.T, root string, paged bool) *countFs {
 	t.Helper()
-	c := newCountFs(t, root, 0)
+	// (A root of its own each time: the memory remote outlives a test.)
+	runs++
+	c := newCountFs(t, fmt.Sprintf("%s%d", root, runs), 0)
 	if !paged {
 		c.feat.ListP = nil
 		return c
