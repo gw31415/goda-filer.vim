@@ -2,6 +2,7 @@ package rclonefs_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -39,7 +40,10 @@ func names(t *testing.T, b backend.Backend, dir string) []string {
 
 func TestBackend(t *testing.T) {
 	t.Setenv("RCLONE_CONFIG", filepath.Join(t.TempDir(), "rclone.conf"))
-	r, err := rclonefs.Opener().OpenRoot(ctx, ":memory:bucket/dir")
+	// (A bucket of its own each time: the memory remote outlives a test.)
+	runs++
+	bucket := fmt.Sprintf("bucket%d", runs)
+	r, err := rclonefs.Opener().OpenRoot(ctx, ":memory:"+bucket+"/dir")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +51,7 @@ func TestBackend(t *testing.T) {
 		backend.Backend
 		backend.Writer
 	})
-	if err := b.Mkdir(ctx, "bucket"); err != nil {
+	if err := b.Mkdir(ctx, bucket); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.Mkdir(ctx, r.Dir); err != nil {
@@ -92,11 +96,13 @@ func TestMoveAcrossBackends(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	r, err := rclonefs.Opener().OpenRoot(ctx, ":memory:box")
+	runs++
+	box := fmt.Sprintf("box%d", runs)
+	r, err := rclonefs.Opener().OpenRoot(ctx, ":memory:"+box)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.B.(backend.Writer).Mkdir(ctx, "box"); err != nil {
+	if err := r.B.(backend.Writer).Mkdir(ctx, box); err != nil {
 		t.Fatal(err)
 	}
 	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
@@ -105,7 +111,7 @@ func TestMoveAcrossBackends(t *testing.T) {
 	if _, err := s.Open(ctx, 1, "local:"+dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Open(ctx, 2, "rclone::memory:box"); err != nil {
+	if _, err := s.Open(ctx, 2, "rclone::memory:"+box); err != nil {
 		t.Fatal(err)
 	}
 	l1, err := s.Render(ctx, 1, filer.State{Hidden: true})
@@ -123,7 +129,7 @@ func TestMoveAcrossBackends(t *testing.T) {
 	if err != nil || !res.OK {
 		t.Fatal(err, res.Ops[0])
 	}
-	if got := names(t, r.B, "box"); strings.Join(got, " ") != "f.txt new/" {
+	if got := names(t, r.B, box); strings.Join(got, " ") != "f.txt new/" {
 		t.Fatal(got)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "f.txt")); !os.IsNotExist(err) {

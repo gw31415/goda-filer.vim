@@ -20,9 +20,7 @@ var runs int
 // remote that pages; with paged false, it has no ListP (as sftp).
 func pagedFs(t *testing.T, root string, paged bool) *countFs {
 	t.Helper()
-	// (A root of its own each time: the memory remote outlives a test.)
-	runs++
-	c := newCountFs(t, fmt.Sprintf("%s%d", root, runs), 0)
+	c := newCountFs(t, root, 0)
 	if !paged {
 		c.feat.ListP = nil
 		return c

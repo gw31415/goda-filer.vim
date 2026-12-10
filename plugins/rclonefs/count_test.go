@@ -29,7 +29,18 @@ type countFs struct {
 
 func newCountFs(t *testing.T, root string, delay time.Duration) *countFs {
 	t.Helper()
+	// A root of its own each time: the memory remote outlives a test (and
+	// go test -count=2 runs it again in the same process).
+	runs++
+	if strings.HasSuffix(root, ":") {
+		root += fmt.Sprintf("run%d", runs)
+	} else {
+		root += fmt.Sprintf("-run%d", runs)
+	}
 	f, err := fs.NewFs(ctx, root)
+	if err == nil {
+		err = f.Mkdir(ctx, "")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
