@@ -1129,7 +1129,7 @@ func (s localShelf) NestLocal(p string) (string, bool) {
 
 // A LocalNester's directory holds a local directory, nested from the
 // LocalOpener of the options under whatever domain it is given; with
-// none, the line says so and stays closed.
+// none, or two, the line says so and stays closed.
 func TestNestLocal(t *testing.T) {
 	dir := t.TempDir()
 	tree(t, dir, "f.txt")
@@ -1171,5 +1171,17 @@ func TestNestLocal(t *testing.T) {
 	}
 	if len(lines) != 1 || lines[0].Expanded || lines[0].Mark.Group != "DiagnosticError" {
 		t.Errorf("lines = %+v", lines)
+	}
+
+	// Two domains of the local files: which is meant cannot be told.
+	s3 := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"files": local.Opener(),
+		"more":  local.Opener(),
+		"shelf": shelfOpener(ls),
+	}})
+	w3 := &nestWorld{s: s3}
+	b3 := w3.open(t, 1, "shelf:")
+	if _, err := s3.Expand(ctx, 1, b3.idOf("a/"), 1, filer.State{}, false); err == nil || !strings.Contains(err.Error(), "files, more") {
+		t.Errorf("expanded with two local openers: %v", err)
 	}
 }

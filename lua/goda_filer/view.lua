@@ -120,7 +120,7 @@ function M.decorate(buf, st)
   local lines = host.get_lines(buf, 1)
   -- The root read empty, and nothing typed: say so on its one line.
   if #lines == 1 and lines[1] == '' and st.base and #st.base.lines == 0 then
-    pcall(host.mark_after, buf, ns, 1, { { M.empty_text(st.root and st.root.hidden_count), 'GodaFilerEmpty' } }, 4096)
+    pcall(host.mark_after, buf, ns, 1, { { M.empty_text(st.root and st.root.hidden_count, st.root and st.root.bad_count), 'GodaFilerEmpty' } }, 4096)
   end
   for i, line in ipairs(lines) do
     if util.trim(line) ~= '' then
@@ -218,20 +218,28 @@ function M.decorate(buf, st)
       if p.id and st.base and st.base.empty and st.base.empty[p.id] and not (next and M.parse(next).indent > p.indent) then
         pcall(
           host.mark_below, buf, ns, i,
-          { { string.rep(' ', p.indent + 2) .. M.empty_text(meta and meta.hidden), 'GodaFilerEmpty' } }
+          { { string.rep(' ', p.indent + 2) .. M.empty_text(meta and meta.hidden, meta and meta.bad), 'GodaFilerEmpty' } }
         )
       end
     end
   end
 end
 
--- What an empty directory shows: "(empty)", or how many dot files it has
--- that are not shown.
-function M.empty_text(hidden)
+-- What an empty directory shows: "(empty)", or how many entries it has
+-- that are not shown: dot files (hidden), and those of names that cannot
+-- be shown (bad: two entries of one name, say).
+function M.empty_text(hidden, bad)
+  local parts = {}
   if hidden and hidden > 0 then
-    return ('(%d hidden)'):format(hidden)
+    table.insert(parts, ('%d hidden'):format(hidden))
   end
-  return '(empty)'
+  if bad and bad > 0 then
+    table.insert(parts, ('%d not shown'):format(bad))
+  end
+  if #parts == 0 then
+    return '(empty)'
+  end
+  return '(' .. table.concat(parts, ', ') .. ')'
 end
 
 local pending = {}

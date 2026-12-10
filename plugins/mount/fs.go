@@ -307,6 +307,9 @@ func (f *bfs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object
 		if err := f.w.Remove(ctx, dst); err != nil {
 			return nil, err
 		}
+	} else if !errors.Is(err, iofs.ErrNotExist) {
+		// Not over what cannot be told (two entries of one name, say).
+		return nil, err
 	}
 	if err := mv.Move(ctx, f.path(so.remote), dst); err != nil {
 		return nil, err
@@ -435,6 +438,9 @@ func (o *object) update(ctx context.Context, in io.Reader, src fs.ObjectInfo) er
 			// A file that cannot be written (as the filer has it).
 			return errRefused(fmt.Errorf("%s: %w", o.remote, backend.ErrReadOnly))
 		}
+	} else if !errors.Is(err, iofs.ErrNotExist) {
+		// Not over what cannot be told (two entries of one name, say).
+		return errRefused(err)
 	} else if o.f.readOnly(parentOf(o.remote)) {
 		// Not made in a read-only directory.
 		return errRefused(fmt.Errorf("%s: %w", o.remote, backend.ErrReadOnly))

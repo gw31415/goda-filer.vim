@@ -448,9 +448,13 @@ type Line struct {
 	Expanded bool   `json:"expanded,omitempty"`
 	// Hidden: of an open directory, how many of its entries are dot files
 	// not shown (so that one with only those does not look empty).
-	Hidden int          `json:"hidden,omitempty"`
-	Exec   bool         `json:"exec,omitempty"`
-	Mark   backend.Mark `json:"mark"`
+	Hidden int `json:"hidden,omitempty"`
+	// Bad: of an open directory, how many of its entries are not shown
+	// for their names (badNames), so that one with only those does not
+	// look empty either.
+	Bad  int          `json:"bad,omitempty"`
+	Exec bool         `json:"exec,omitempty"`
+	Mark backend.Mark `json:"mark"`
 	// Label: the whole label of the entry, in a labeled view (its line
 	// shows the first line).
 	Label string `json:"label,omitempty"`
@@ -752,7 +756,9 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 			}
 		} else {
 			v.hiddenIn[n.ID] = v.hiddenIn[in.ID]
+			v.badIn(n.ID, in.ID)
 			(*out)[at].Hidden = v.hiddenIn[n.ID]
+			(*out)[at].Bad = v.badNames[n.ID]
 		}
 	}
 	return nil
@@ -782,6 +788,9 @@ func (s *Session) Render(ctx context.Context, buf int, st State) ([]Line, error)
 	if !ok {
 		return nil, fmt.Errorf("%s is gone", v.Spec)
 	}
+	// Counted again for what is listed now (a directory closed since is
+	// not).
+	v.hiddenIn, v.badNames = nil, nil
 	lines := []Line{}
 	if err := s.render(ctx, v, root, 0, &lines, s.lateDeadline(), false, s.aboveRoot(v)); err != nil {
 		return nil, err
@@ -828,7 +837,19 @@ func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State, deep
 		return nil, err
 	}
 	v.hiddenIn[id] = v.hiddenIn[in.ID]
+	v.badIn(id, in.ID)
 	return lines, nil
+}
+
+// badIn: the count of the names not shown of the root nested in (listed
+// last) given to the line id that holds it, and taken from in, so that
+// badCount counts it once. Locked.
+func (v *View) badIn(id, in int) {
+	if id == in {
+		return
+	}
+	v.badNames[id] = v.badNames[in]
+	delete(v.badNames, in)
 }
 
 // aboveRoot: the root of v, for the cycles of the nests (render). Locked.
@@ -884,15 +905,16 @@ func (s *Session) inView(v *View, n *Node) bool {
 }
 
 // HiddenIn is how many entries of the directory id, as buf listed it
-// last, are dot files not shown.
-func (s *Session) HiddenIn(buf, id int) int {
+// last, are not shown: dot files (hidden), and those of names a line or
+// a path cannot hold (bad, as badNames).
+func (s *Session) HiddenIn(buf, id int) (hidden, bad int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.view(buf)
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	return v.hiddenIn[id]
+	return v.hiddenIn[id], v.badNames[id]
 }
 
 // EntryInfo is what the editor needs to open an entry.
@@ -1002,6 +1024,8 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 		"backend": bi.Name,
 		// How many entries of the root are hidden ones not shown.
 		"hidden_count": v.hiddenIn[v.Root],
+		// How many entries of the root cannot be shown for their names.
+		"bad_count": v.badNames[v.Root],
 		// How many entries of the directories listed cannot be shown for
 		// their names: not UTF-8, or given to two entries.
 		"bad_names": v.badCount(),

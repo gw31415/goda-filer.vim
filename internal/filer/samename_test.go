@@ -79,8 +79,25 @@ func TestSameNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info["bad_names"] != 4 { // two of a.txt, two of x.txt
-		t.Fatalf("bad_names: %v", info["bad_names"])
+	if info["bad_names"] != 4 || info["bad_count"] != 2 { // two of a.txt, two of x.txt
+		t.Fatalf("bad_names, bad_count: %v, %v", info["bad_names"], info["bad_count"])
+	}
+	// d/ holds only the two: it says so, and does not look empty.
+	if hidden, bad := s.HiddenIn(1, b.idOf("d/")); hidden != 0 || bad != 2 {
+		t.Fatalf("d/: hidden %d, bad %d", hidden, bad)
+	}
+	ls, err := s.Render(ctx, 1, filer.State{Hidden: true, Expanded: []int{b.idOf("d/")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ls[0].Name != "d" || ls[0].Bad != 2 {
+		t.Fatalf("d/ line: %+v", ls[0])
+	}
+	// Read again with d/ closed: what it held is no more counted.
+	b.expanded = nil
+	b.render()
+	if info, _ := s.RootInfo(1); info["bad_names"] != 2 {
+		t.Fatalf("bad_names after d/ closed: %v", info["bad_names"])
 	}
 
 	// The others are saved: no line ends where another does.

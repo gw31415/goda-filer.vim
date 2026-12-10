@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	_ "github.com/rclone/rclone/backend/memory"
+	"github.com/rclone/rclone/fstest/mockfs"
+	"github.com/rclone/rclone/fstest/mockobject"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/internal/filer"
@@ -128,5 +130,35 @@ func TestMoveAcrossBackends(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "f.txt")); !os.IsNotExist(err) {
 		t.Fatal("not removed from the local directory")
+	}
+}
+
+// A remote that may hold two files of one name (Google Drive) does nothing
+// by the path of two: it would reach either of them.
+func TestTwins(t *testing.T) {
+	f, err := mockfs.NewFs(ctx, "mock", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Features().DuplicateFiles = true
+	m := f.(*mockfs.Fs)
+	m.AddObject(mockobject.New("a.txt"))
+	m.AddObject(mockobject.New("a.txt"))
+	m.AddObject(mockobject.New("b.txt"))
+	r := rclonefs.New(f)
+	if _, err := r.Stat(ctx, "b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	for what, err := range map[string]error{
+		"stat":   func() error { _, err := r.Stat(ctx, "a.txt"); return err }(),
+		"open":   func() error { _, err := r.Open(ctx, "a.txt"); return err }(),
+		"remove": r.Remove(ctx, "a.txt"),
+		"move":   r.Move(ctx, "a.txt", "c.txt"),
+		"copy":   r.Copy(ctx, "a.txt", "c.txt"),
+		"over":   r.Move(ctx, "b.txt", "a.txt"),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "two entries") {
+			t.Errorf("%s: %v", what, err)
+		}
 	}
 }

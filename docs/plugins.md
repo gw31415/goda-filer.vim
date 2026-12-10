@@ -146,9 +146,10 @@ An entry that leads to another backend's root does it one of two ways.
   `NestLocal(p)` gives the absolute path only, and the core builds the
   spec: the domain is that of the opener of the options that is a
   `backend.LocalOpener` (`local.Opener()`, under whatever name it is
-  registered; the first by name that serves the path, `LocalRoot(dir)`).
-  Without one, the entry holds a root that cannot be opened, and its line
-  says so. A plugin so needs no argument naming the domain of the local
+  registered, that serves the path: `LocalRoot(dir)`). Without one, or
+  with more than one (which is meant cannot be told), the entry holds a
+  root that cannot be opened, and its line says so. An opener that wraps
+  `local.Opener()` is found only if it is a `backend.LocalOpener` itself. A plugin so needs no argument naming the domain of the local
   files, and a user no configuration for it.
 - A jump (`backend.Neighbor.Enter`): entering the entry replaces the
   buffer with the other root. Keep it for a root that is another view of

@@ -334,7 +334,8 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"lines": lines, "hidden": p.s.HiddenIn(buf, id)}, nil
+			hidden, bad := p.s.HiddenIn(buf, id)
+			return map[string]any{"lines": lines, "hidden": hidden, "bad": bad}, nil
 		},
 		"close": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var buf int

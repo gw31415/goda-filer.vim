@@ -135,10 +135,11 @@ func (r *run) do(p *Plan) error {
 		if err != nil {
 			return fail(op, err)
 		}
+		l := loc{op.node.Key, st}
 		if err := r.copyTree(op.node.Key, op.node.Path, op.node.Key, st); err != nil {
+			r.leftIfThere(l)
 			return fail(op, err)
 		}
-		l := loc{op.node.Key, st}
 		r.staged[op.pl] = l
 		r.left[l] = true
 	}
@@ -332,13 +333,22 @@ func (r *run) aside(op *Op) error {
 	if err != nil {
 		return err
 	}
+	l := loc{op.pl.key, st}
 	if err := r.copyTree(op.node.Key, op.node.Path, op.pl.key, st); err != nil {
+		r.leftIfThere(l)
 		return err
 	}
-	l := loc{op.pl.key, st}
 	r.staged[op.pl] = l
 	r.left[l] = true
 	return nil
+}
+
+// leftIfThere: a copy to the hidden name l that failed partway is said to
+// be left there (Result.Left), if it made anything.
+func (r *run) leftIfThere(l loc) {
+	if r.there(l.key, l.path) {
+		r.left[l] = true
+	}
 }
 
 // stageAt is a free hidden name for where pl goes: beside it, or beside
@@ -546,17 +556,18 @@ func (r *run) copyFrom(k1 string, b1 backend.Backend, p1, k2, p2 string, path []
 	}
 	switch e.Type {
 	case backend.Dir:
-		if err := w2.Mkdir(r.ctx, p2); err != nil {
-			return err
-		}
 		es, err := b1.List(r.ctx, p1)
 		if err != nil {
 			return err
 		}
 		// Two entries of one name are one path: the copy would read one
-		// of them twice and leave the other out.
+		// of them twice and leave the other out. Said before anything is
+		// made.
 		for name := range repeated(es) {
 			return fmt.Errorf("%s holds two entries named %q, which a path cannot tell apart: %w", r.s.display(k1, p1), name, backend.ErrNotSupported)
+		}
+		if err := w2.Mkdir(r.ctx, p2); err != nil {
+			return err
 		}
 		for _, c := range es {
 			if err := r.copyFrom(k1, b1, backend.Join(p1, c.Name), k2, backend.Join(p2, c.Name), path); err != nil {
@@ -595,9 +606,12 @@ func (r *run) copyFrom(k1 string, b1 backend.Backend, p1, k2, p2 string, path []
 // and it is an error when it cannot be: the copy fails, rather than
 // make an empty directory where the root should be.
 func (r *run) held(b backend.Backend, p string) (backend.Root, bool, error) {
-	spec, ok := r.s.holds(b, p)
+	spec, ok, err := r.s.holds(b, p)
 	if !ok {
 		return backend.Root{}, false, nil
+	}
+	if err != nil {
+		return backend.Root{}, false, err
 	}
 	if root, ok := r.roots[spec]; ok {
 		return root, true, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 )
@@ -24,46 +25,53 @@ type nest struct {
 var errCycle = errors.New("shown above already: not opened again (a cycle)")
 
 // nestSpec is the spec of the root that the node n holds (backend.Nester,
-// backend.LocalNester). Locked.
+// backend.LocalNester): ok when it holds one, even one whose spec cannot
+// be given (holds says why). Locked.
 func (s *Session) nestSpec(n *Node) (string, bool) {
-	return s.holds(s.backends[n.Key], n.Path)
+	spec, ok, _ := s.holds(s.backends[n.Key], n.Path)
+	return spec, ok
 }
 
 // holds is the spec of the root that the entry p of b holds: a Nester's
 // spec, or the spec of the local directory of a LocalNester, in the domain
-// of the LocalOpener of the options (noLocal when none is given: the entry
-// holds a root that cannot be opened).
-func (s *Session) holds(b backend.Backend, p string) (string, bool) {
+// of the LocalOpener of the options that serves it (localSpec). ok with an
+// error: the entry holds a root that cannot be opened, for that reason.
+func (s *Session) holds(b backend.Backend, p string) (spec string, ok bool, err error) {
 	if nb, ok := backend.As[backend.Nester](b); ok {
-		return nb.Nest(p)
+		spec, ok := nb.Nest(p)
+		return spec, ok, nil
 	}
 	ln, ok := backend.As[backend.LocalNester](b)
 	if !ok {
-		return "", false
+		return "", false, nil
 	}
 	dir, ok := ln.NestLocal(p)
 	if !ok {
-		return "", false
+		return "", false, nil
 	}
-	return s.localSpec(dir), true
+	spec, err = s.localSpec(dir)
+	return spec, true, err
 }
 
-// noLocal is the spec of a local directory where the options give no
-// backend.LocalOpener (heldRoot says so).
-const noLocal = ""
-
 // localSpec is the spec of the local directory dir: in the domain of the
-// first LocalOpener of the options (by name) that serves it, noLocal when
-// none does.
-func (s *Session) localSpec(dir string) string {
+// LocalOpener of the options that serves it. An error when none does, or
+// more than one (which is meant cannot be told).
+func (s *Session) localSpec(dir string) (string, error) {
+	var specs, domains []string
 	for _, d := range s.opts.domainNames() {
 		if lo, ok := s.opts.Backends[d].(backend.LocalOpener); ok {
 			if p, ok := lo.LocalRoot(dir); ok {
-				return d + ":" + p
+				specs, domains = append(specs, d+":"+p), append(domains, d)
 			}
 		}
 	}
-	return noLocal
+	switch len(specs) {
+	case 0:
+		return "", fmt.Errorf("%s is a local directory, and no backend of the local files (local.Opener) is given that serves it", dir)
+	case 1:
+		return specs[0], nil
+	}
+	return "", fmt.Errorf("%s is a local directory served by more than one backend of the local files (%s): give local.Opener one domain", dir, strings.Join(domains, ", "))
 }
 
 // isNester: the entries of b may hold roots (backend.Nester,
@@ -97,9 +105,12 @@ func (s *Session) nested(id int) *Node {
 // unlock, s.mu is let go around the opener and the backend (a listing);
 // else it is held (a plan, a save). Called with s.mu held.
 func (s *Session) openNest(ctx context.Context, n *Node, unlock bool) (*Node, error) {
-	spec, ok := s.nestSpec(n)
+	spec, ok, err := s.holds(s.backends[n.Key], n.Path)
 	if !ok {
 		return nil, fmt.Errorf("%s holds no root", s.display(n.Key, n.Path))
+	}
+	if err != nil {
+		return nil, err
 	}
 	if t := s.nested(n.ID); t != nil {
 		return t, nil
@@ -132,9 +143,6 @@ func (s *Session) openNest(ctx context.Context, n *Node, unlock bool) (*Node, er
 // link to one), else an error. The nests of the session and the copies of
 // a save (run.held) open their roots by it. Called with s.mu held.
 func (s *Session) heldRoot(ctx context.Context, spec string) (backend.Root, backend.Entry, error) {
-	if spec == noLocal {
-		return backend.Root{}, backend.Entry{}, errors.New("a local directory, and no backend of the local files is given (local.Opener)")
-	}
 	r, err := s.openRoot(ctx, spec)
 	if err != nil {
 		return backend.Root{}, backend.Entry{}, err

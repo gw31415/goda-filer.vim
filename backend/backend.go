@@ -261,7 +261,9 @@ type Mover interface {
 
 // Copier copies src to dst within the backend (a file, or a directory with
 // its contents). dst does not exist and its parent does. Without it the
-// filer copies through Open and Put.
+// filer copies through Open and Put. A directory that holds two entries of
+// one name (as Google Drive allows) is refused (ErrNotSupported) unless the
+// copy keeps both, as the filer refuses it: a path cannot tell them apart.
 type Copier interface {
 	Copy(ctx context.Context, src, dst string) error
 }

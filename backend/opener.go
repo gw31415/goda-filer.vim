@@ -30,7 +30,11 @@ func (f OpenerFunc) OpenRoot(ctx context.Context, path string) (Root, error) {
 // LocalOpener is the Opener of the local file system itself (package
 // local), in whatever domain it is registered. The filer opens by it the
 // local directories that the entries of a LocalNester hold, so that such a
-// backend never names the domain of the local files.
+// backend never names the domain of the local files: in the domain of the
+// one LocalOpener that serves the directory (more than one is an error, as
+// the filer cannot tell which is meant). An Opener that wraps one (to open
+// it read-only, say) is found only if it is a LocalOpener itself, giving
+// LocalRoot of the paths it opens.
 type LocalOpener interface {
 	Opener
 	// LocalRoot is the path of the spec of the local directory dir (an
