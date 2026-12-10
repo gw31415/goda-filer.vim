@@ -6,8 +6,11 @@
 -- funcref): every value to and from Vim goes through to_vim() and
 -- from_vim(), so that the plugin sees Lua tables and functions, as in
 -- Neovim. What Vim does not have:
---   - no language server (has_lsp is false): the problems are text
---     properties after their lines;
+--   - no client of language servers (has_lsp is false): a client of the
+--     user's own connects to the server of the filer (User
+--     GodaFilerLspAttach, goda_filer#lsp_info()); without the server
+--     (g:goda_filer_lsp false) the problems are text properties after
+--     their lines;
 --   - the changes of the text are told by lines (listener_add()), not by
 --     bytes: watch_lines() tells which lines changed, came and went, which
 --     is what the hidden IDs are kept by;

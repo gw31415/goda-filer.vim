@@ -581,8 +581,9 @@ local function recolor()
   end
   problems = now
   -- Without the language server (g:goda_filer_lsp false), the problems go
-  -- to vim.diagnostic directly.
-  if not (config.get('lsp') and host.has_lsp) then
+  -- to the editor directly (host.set_diagnostics: vim.diagnostic in
+  -- Neovim, text properties in Vim). With it, only its clients show them.
+  if not config.get('lsp') then
     for buf in pairs(probs) do
       local ds = {}
       for _, p in ipairs(probs[buf]) do
@@ -651,29 +652,93 @@ local function read_event(buf, reason)
   end
 end
 
--- Where the language server listens ({pipe} or {host, port}), false when
--- it cannot be started.
+-- Where the language server listens ({pipe} or {host, port}, and cmd, the
+-- command that relays a client's stdio to it), false when it cannot be
+-- started.
 local lsp_addr
 
--- Attach buf to the language server of the filer (the client
--- "goda-filer", shared by every filer buffer): the problems that keep the
--- edits from being saved are its diagnostics, and it completes and
--- describes the labels. Set it up as any client (vim.diagnostic.config,
--- LspAttach, where client.name tells it). Not with g:goda_filer_lsp false.
-local function attach_lsp(buf)
-  if not (config.get('lsp') and host.has_lsp) or lsp_addr == false then
-    return
+-- The URIs the filer buffers are attached by (attach_lsp), by buffer.
+local lsp_uris = {}
+
+-- The server started, and where it listens (lsp_addr), or nil after a
+-- warning. buf and uri, when given: the server learns the document of buf
+-- (its name now), by which it completes the new lines. The socket is
+-- named by the process of the editor, so it stays where it is when the
+-- Go side is started again.
+local function lsp_server(buf, uri)
+  if lsp_addr == false then
+    return nil
   end
-  -- Each time: the server learns the document of buf (its name now), by
-  -- which it completes the new lines.
-  local ok, addr = pcall(req, 'lsp', buf, host.buf_uri(buf))
+  local ok, addr = pcall(req, 'lsp', buf or 0, uri or '', host.fn.getpid())
   if not ok then
     notify('no language server: ' .. errmsg(addr), host.levels.WARN)
     lsp_addr = false
-    return
+    return nil
   end
   lsp_addr = addr
-  host.lsp_attach(buf, lsp_addr)
+  return addr
+end
+
+-- Attach buf to the language server of the filer: the problems that keep
+-- the edits from being saved are its diagnostics, and it completes and
+-- describes the labels and the new lines. In Neovim the filer connects
+-- the client "goda-filer" (host.lsp_attach); set it up as any client
+-- (vim.diagnostic.config, LspAttach, where client.name tells it). Any
+-- editor: User GodaFilerLspAttach, data {buf, uri, cmd, pipe or host and
+-- port}, for a client of the user's own (the document is uri, the name of
+-- buf, as it is). Not with g:goda_filer_lsp false.
+local function attach_lsp(buf)
+  if not config.get('lsp') then
+    return
+  end
+  local name = host.buf_name(buf)
+  if not util.startswith(name, M._scheme) and M._spec_of_name(name) then
+    -- An old name (goda-filer://{spec}), named the new way right after
+    -- (read_in): its spec may make no URI, which a client cannot take.
+    return
+  end
+  local uri = host.buf_uri(buf)
+  local addr = lsp_server(buf, uri)
+  if not addr then
+    return
+  end
+  host.lsp_attach(buf, addr)
+  lsp_uris[buf] = uri
+  host.fire_user('GodaFilerLspAttach', {
+    buf = buf, uri = uri, cmd = addr.cmd, pipe = addr.pipe, host = addr.host, port = addr.port
+  })
+end
+
+-- Detach buf from the language server (before its name changes, or as it
+-- goes): User GodaFilerLspDetach, data {buf, uri}, the URI it was attached
+-- by.
+local function detach_lsp(buf)
+  host.lsp_detach(buf)
+  local uri = lsp_uris[buf]
+  if uri then
+    lsp_uris[buf] = nil
+    host.fire_user('GodaFilerLspDetach', { buf = buf, uri = uri })
+  end
+end
+
+-- The language server of the filer for a client of the user's own (any
+-- editor): {cmd, pipe or host and port, scheme, filetypes}, the server
+-- started; nil after a warning when it cannot be (or g:goda_filer_lsp is
+-- false). cmd relays the client's stdio to the server; the documents are
+-- the filer buffers, by their names as they are (scheme "goda-filer").
+-- goda_filer#lsp_info() in Vim script.
+function M.lsp_info()
+  if not config.get('lsp') then
+    return nil
+  end
+  local addr = lsp_server()
+  if not addr then
+    return nil
+  end
+  return {
+    cmd = addr.cmd, pipe = addr.pipe, host = addr.host, port = addr.port,
+    scheme = 'goda-filer', filetypes = { 'goda_filer' },
+  }
 end
 
 -- Read the disk again for buf, with the directories of its state open
@@ -925,7 +990,7 @@ local function setup_buffer(buf, again)
       bufs[buf] = nil
       -- (A client stopped later would touch it: vim.lsp of Neovim 0.11
       -- resets the options of every buffer it had, gone or not.)
-      host.lsp_detach(buf)
+      detach_lsp(buf)
       if not saving then
         pcall(req, 'close', buf)
       end
@@ -1067,12 +1132,19 @@ local function buf_named(name)
 end
 
 -- The prefix of the names of the buffers that the filer reads itself
--- (plugin/goda_filer.vim): goda-filer://{spec}.
-M._scheme = 'goda-filer://'
+-- (plugin/goda_filer.vim): goda-filer:///{spec}. The authority is empty,
+-- so that the name is a URI whatever the spec is (rclone:drive:x has no
+-- valid authority) and the clients of the language server, which take the
+-- name as the URI of the document, keep it as it is.
+M._scheme = 'goda-filer:///'
+
+-- What every name of the filer's own starts with, the old ones
+-- (goda-filer://{spec}, before 2026-12) too: the autocommands read both.
+local scheme_prefix = 'goda-filer://'
 
 -- The name of the buffer for target ({spec, dir, local_path, n}: the n-th
 -- buffer of spec, from 1): g:goda_filer_bufname when it gives one, else
--- goda-filer://{spec} (goda-filer://{n}/{spec} from the second: a spec
+-- goda-filer:///{spec} (goda-filer:///{n}/{spec} from the second: a spec
 -- starts with its domain, never with a number, so the name reads back the
 -- one way), or the local path of a file that has one, as :edit would name
 -- it.
@@ -1122,8 +1194,6 @@ end
 -- names (a swap).
 -- :file name in buf, keeping the # of its windows (quiet: no autocommand,
 -- for a name only held for a moment). false when it cannot.
-local detach_lsp = host.lsp_detach
-
 local function set_name(b, name, quiet)
   -- The language server knows a buffer by its name, given when it is
   -- attached (didOpen): detached here, attached again after (attach_lsp).
@@ -1186,13 +1256,14 @@ rename_moved = function (list)
   wipe(gone)
 end
 
--- The spec a name of the filer's own (goda-filer://{spec} or
--- goda-filer://{n}/{spec}) stands for, or nil.
+-- The spec a name of the filer's own (goda-filer:///{spec} or
+-- goda-filer:///{n}/{spec}, or the same with two slashes, as the names
+-- were before) stands for, or nil.
 function M._spec_of_name(name)
-  if not util.startswith(name, M._scheme) then
+  if not util.startswith(name, scheme_prefix) then
     return nil
   end
-  local rest = name:sub(#M._scheme + 1)
+  local rest = name:sub(#scheme_prefix + 1):gsub('^/', '', 1)
   return rest:match('^%d+/(%a.*)$') or rest
 end
 
@@ -1752,7 +1823,7 @@ local open_file
 local function open_file_buffer(spec, local_path)
   local target = { spec = spec, dir = false, local_path = local_path, n = 1 }
   local name = bufname(target)
-  if local_path and not util.startswith(name, M._scheme) then
+  if local_path and not M._spec_of_name(name) then
     host.cmd('edit ' .. host.fn.fnameescape(name))
     return host.current_buf()
   end
@@ -2708,7 +2779,7 @@ end
 -- not one of the filer.
 local function handled_elsewhere(event, name)
   for _, au in ipairs(host.autocmd_patterns(event)) do
-    if not au.buflocal and au.pattern and not util.startswith(au.pattern, M._scheme)
+    if not au.buflocal and au.pattern and not util.startswith(au.pattern, scheme_prefix)
       and host.fn.match(name, host.fn.glob2regpat(au.pattern)) >= 0 then
       return true
     end
@@ -3061,11 +3132,26 @@ function M._read(buf)
       end
     end)
   elseif r.dir then
-    if r.spec ~= spec and buf == host.current_buf() then
-      -- A spec written another way (local:~/src, a / at the end): the
-      -- buffer of the spec as written once, shown again if there is one.
+    local name = host.buf_name(buf)
+    local renamed = r.spec ~= spec or not util.startswith(name, M._scheme)
+      and bufname({ spec = r.spec, dir = true, n = 1 }) ~= name
+    if renamed and buf == host.current_buf() then
+      -- A spec written another way (local:~/src, a / at the end), or a
+      -- name of the old form (goda-filer://{spec}, whose spec may make
+      -- no URI): the buffer of the spec as written once, shown again if
+      -- there is one.
       open_dir(r.spec, { replace = buf })
     else
+      local new = not util.startswith(name, M._scheme) and bufname({ spec = r.spec, dir = true, n = 1 })
+      if new and new ~= name and not buf_named(new) and set_name(buf, new, true) then
+        -- An old name, in a window that is not the current one (a session
+        -- restored): named the new way before it is read. (:file left a
+        -- buffer of the old name, unread.)
+        local old = buf_named(name)
+        if old and old ~= buf and not host.buf_loaded(old) then
+          pcall(host.wipe_buf, old)
+        end
+      end
       open_dir(r.spec, { buf = buf })
     end
   else

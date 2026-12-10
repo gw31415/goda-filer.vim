@@ -1,7 +1,7 @@
 " Internal: the plugin "filer" of the binary built from the configuration.
 
 " Bump with godafiler.ScriptVersion (Go) when the requests change.
-let s:version = 7
+let s:version = 8
 let s:goda = v:null
 let s:root = expand('<sfile>:p:h:h:h:h')
 " The calls of the Lua side (in Vim, made by host.vim).

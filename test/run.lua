@@ -134,7 +134,7 @@ run('open, rename and create', function ()
   write(dir, { 'a.txt', 'sub/x.txt', '.hidden' })
   local buf = filer.open('local:' .. dir)
   check('shown', shown(buf), { 'sub/', 'a.txt' })
-  check('name', vim.api.nvim_buf_get_name(buf), 'goda-filer://local:' .. dir)
+  check('name', vim.api.nvim_buf_get_name(buf), 'goda-filer:///local:' .. dir)
   local i = find(buf, 'a.txt')
   set(buf, i, (line(buf, i):gsub('a%.txt$', 'b.txt')))
   vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'new/' })
@@ -253,7 +253,7 @@ run('an rclone remote', function ()
   -- A file of a remote opens in a buffer of its own, and saves back.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
   act.select()
-  check('file buffer', vim.api.nvim_buf_get_name(0), 'goda-filer://rclone::memory:box/x.txt')
+  check('file buffer', vim.api.nvim_buf_get_name(0), 'goda-filer:///rclone::memory:box/x.txt')
   check('file text', vim.api.nvim_buf_get_lines(0, 0, -1, false), { '' })
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'hello' })
   save()
@@ -275,11 +275,11 @@ run('the names of the buffers: goda-filer://{spec}, and g:goda_filer_bufname', f
   local dir = tmp .. '/router'
   write(dir, { 'a.txt', 'd/c.txt' })
   local b = filer.open('local:' .. dir)
-  check('named', vim.api.nvim_buf_get_name(b), 'goda-filer://local:' .. dir)
+  check('named', vim.api.nvim_buf_get_name(b), 'goda-filer:///local:' .. dir)
   check('shown', shown(b), { 'd/', 'a.txt' })
   check('again: the same buffer', filer.open('local:' .. dir), b)
   local b2 = filer.open('local:' .. dir, { new = true })
-  check('new: another', vim.api.nvim_buf_get_name(b2), 'goda-filer://2/local:' .. dir)
+  check('new: another', vim.api.nvim_buf_get_name(b2), 'goda-filer:///2/local:' .. dir)
   vim.api.nvim_buf_delete(b2, { force = true })
   -- open into a buffer of one's own (a BufReadCmd of the user's).
   local own = vim.api.nvim_create_buf(true, false)
@@ -287,13 +287,47 @@ run('the names of the buffers: goda-filer://{spec}, and g:goda_filer_bufname', f
   check('open into buf', filer.open('local:' .. dir, { buf = own }), own)
   check('again: left as it is', filer.open('local:' .. dir, { buf = own }), own)
   vim.api.nvim_buf_delete(own, { force = true })
-  -- :edit goda-filer://spec opens a directory or a file.
+  -- :edit goda-filer:///spec opens a directory or a file; the old names
+  -- (goda-filer://spec, two slashes) are read too.
   req('write', 'rclone::memory:box/y.txt', 'why\n')
   local dir2 = tmp .. '/router2'
   write(dir2, { 'b.txt' })
   vim.cmd('edit goda-filer://local:' .. dir2)
   check(':edit goda-filer:// (a directory)', shown(vim.api.nvim_get_current_buf()), { 'b.txt' })
-  vim.cmd('edit goda-filer://rclone::memory:box/y.txt')
+  check('the old name: renamed to the new', vim.api.nvim_buf_get_name(0), 'goda-filer:///local:' .. dir2)
+  -- An old name of a directory whose spec makes no URI with two slashes
+  -- (rclone::memory:box), from :vsplit: named the new way before the
+  -- language server knows it.
+  local uris = {}
+  local au = vim.api.nvim_create_autocmd('User', {
+    pattern = 'GodaFilerLspAttach',
+    callback = function (a) table.insert(uris, a.data.uri) end
+  })
+  vim.cmd('vsplit goda-filer://rclone::memory:')
+  vim.wait(500, function () return false end)
+  vim.api.nvim_del_autocmd(au)
+  check(
+    'old name in a split: attached by the new name only',
+    vim.tbl_filter(function (u) return not vim.startswith(u, 'goda-filer:///') end, uris), {}
+  )
+  check('old name in a split: no error', vim.fn.execute('messages'):find('Invalid URI') == nil, true)
+  check('old name in a split: renamed', vim.api.nvim_buf_get_name(0), 'goda-filer:///rclone::memory:')
+  check('no old buffer left', vim.fn.bufexists('goda-filer://rclone::memory:'), 0)
+  vim.cmd('close')
+  -- An old name read in a window that is not the current one (a session
+  -- restored: named, not read).
+  local dir3 = tmp .. '/router3'
+  write(dir3, { 'c.txt' })
+  vim.cmd('noautocmd split ' .. vim.fn.fnameescape('goda-filer://local:' .. dir3))
+  local hid = vim.api.nvim_get_current_buf()
+  vim.cmd('wincmd p')
+  filer._read(hid)
+  check('old name, not current: renamed', vim.api.nvim_buf_get_name(hid), 'goda-filer:///local:' .. dir3)
+  check('old name, not current: read', shown(hid), { 'c.txt' })
+  check('old name, not current: no old buffer', vim.fn.bufexists('goda-filer://local:' .. dir3), 0)
+  vim.cmd('wincmd p')
+  vim.cmd('close')
+  vim.cmd('edit goda-filer:///rclone::memory:box/y.txt')
   check(':edit goda-filer:// (a file)', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'why' })
   check('no undo past the read', vim.fn.undotree().seq_last, 0)
   -- A local file: its path, relative.
@@ -720,7 +754,7 @@ run('leaving a buffer with edits keeps them', function ()
   set(buf, 1, (line(buf, 1):gsub('x$', 'y')))
   sync(buf)
   act.parent()
-  check('parent', vim.api.nvim_buf_get_name(0), 'goda-filer://local:' .. dir)
+  check('parent', vim.api.nvim_buf_get_name(0), 'goda-filer:///local:' .. dir)
   check('kept', shown(buf), { 'y' })
   save()
   check('saved from the parent', ls(dir), { 'sub/', 'sub/y' })
@@ -863,7 +897,7 @@ run('no user command or map; open by the function with a domain', function ()
   local dir = tmp .. '/entry'
   write(dir, { 'a.txt' })
   vim.fn['goda_filer#open']('local:' .. dir)
-  check('function', vim.api.nvim_buf_get_name(0), 'goda-filer://local:' .. dir)
+  check('function', vim.api.nvim_buf_get_name(0), 'goda-filer:///local:' .. dir)
   check('function shown', shown(vim.api.nvim_get_current_buf()), { 'a.txt' })
   -- A spec without a domain, or with one nobody registered, opens nothing.
   local before = vim.api.nvim_get_current_buf()
@@ -872,7 +906,7 @@ run('no user command or map; open by the function with a domain', function ()
   check('left as it was', vim.api.nvim_get_current_buf(), before)
   -- The name is the canonical spec.
   vim.fn['goda_filer#open']('local:' .. dir .. '/./')
-  check('canonical', vim.api.nvim_buf_get_name(0), 'goda-filer://local:' .. dir)
+  check('canonical', vim.api.nvim_buf_get_name(0), 'goda-filer:///local:' .. dir)
 end)
 
 run('a move inside the filer reads the same buffer; open() makes another', function ()
@@ -887,14 +921,14 @@ run('a move inside the filer reads the same buffer; open() makes another', funct
   local function count()
     local n = 0
     for _, info in ipairs(vim.fn.getbufinfo()) do
-      if vim.startswith(info.name, 'goda-filer://local:' .. r) then
+      if vim.startswith(info.name, 'goda-filer:///local:' .. r) then
         n = n + 1
       end
     end
     return n
   end
   local function name(buf)
-    return (vim.api.nvim_buf_get_name(buf):gsub('^goda%-filer://', ''))
+    return (vim.api.nvim_buf_get_name(buf):gsub('^goda%-filer:///?', ''))
   end
   local function enter(dir)
     vim.api.nvim_win_set_cursor(0, { find(0, dir .. '/'), 0 })
@@ -962,7 +996,7 @@ run('open() in place of the buffer of a directory keeps the window\'s #', functi
   local stand = hijack(r .. '/d')
   local buf = vim.api.nvim_get_current_buf()
   check('read in the stand-in', buf, stand)
-  check('named by the config', vim.api.nvim_buf_get_name(buf), 'goda-filer://local:' .. r .. '/d')
+  check('named by the config', vim.api.nvim_buf_get_name(buf), 'goda-filer:///local:' .. r .. '/d')
   check('shows d', shown(buf), { 'a.txt' })
   check('# is the file', vim.fn.bufnr('#'), fbuf)
   local olds = vim.tbl_filter(function (b)
@@ -1141,6 +1175,66 @@ run('problems, from the language server', function ()
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
+-- A language client of the user's own: User GodaFilerLspAttach and
+-- goda_filer#lsp_info() tell the command that relays its stdio to the
+-- server, and the document is the buffer's name as it is (a URI, whatever
+-- the spec). In Neovim, such a client gets the diagnostics too.
+run('a client of your own: GodaFilerLspAttach, lsp_info() and the relay', function ()
+  local dir = tmp .. '/ownclient'
+  write(dir, { 'a', 'b' })
+  local got, gone = {}, {}
+  local au = vim.api.nvim_create_autocmd('User', {
+    pattern = 'GodaFilerLspAttach',
+    callback = function (a) table.insert(got, a.data) end
+  })
+  local au2 = vim.api.nvim_create_autocmd('User', {
+    pattern = 'GodaFilerLspDetach',
+    callback = function (a) table.insert(gone, a.data) end
+  })
+  local buf = filer.open('local:' .. dir)
+  local name = vim.api.nvim_buf_get_name(buf)
+  check('name', name, 'goda-filer:///local:' .. dir)
+  check('attach event', #got >= 1 and got[#got].buf == buf and got[#got].uri == name, true)
+  local cmd = got[#got] and got[#got].cmd or {}
+  check('relay', { #cmd, cmd[2], (cmd[3] or ''):match('^%a+:') }, { 3, 'goda-filer-lsp', 'unix:' })
+  check('socket by the editor', (cmd[3] or ''):match('/lsp%-e' .. vim.fn.getpid() .. '%.sock$') ~= nil, true)
+  local info = vim.fn['goda_filer#lsp_info']()
+  check('lsp_info', { info.cmd, info.scheme, info.filetypes }, { cmd, 'goda-filer', { 'goda_filer' } })
+  check('lsp_info: the socket', info.pipe, (cmd[3] or ''):sub(6))
+  if vim.lsp and vim.lsp.start then
+    -- A client started with cmd, as a client of Vim would be.
+    local id = vim.lsp.start({ name = 'mine', cmd = cmd }, { bufnr = buf })
+    check('started', vim.wait(3000, function ()
+      local c = vim.lsp.get_client_by_id(id)
+      return c ~= nil and c.initialized == true
+    end), true)
+    set(buf, find(buf, 'b'), (line(buf, find(buf, 'b')):gsub('b$', 'a')))
+    changed(buf)
+    local ns = vim.lsp.diagnostic.get_namespace(id)
+    check('its diagnostics', vim.wait(3000, function ()
+      return #vim.diagnostic.get(buf, { namespace = ns }) == 2
+    end), true)
+    vim.lsp.get_client_by_id(id):stop(true)
+  else
+    -- Vim: a client of channels in LSP mode (test/vim/lsp_client.vim).
+    vim.cmd('source ' .. vim.fn.fnameescape(os.getenv('GODA_FILER_ROOT') .. '/test/vim/lsp_client.vim'))
+    vim.fn.LspTestStart(cmd, buf, name)
+    check('started', vim.wait(3000, function () return vim.g.lsp_test_ready == 1 end), true)
+    set(buf, find(buf, 'b'), (line(buf, find(buf, 'b')):gsub('b$', 'a')))
+    changed(buf)
+    vim.fn.LspTestChange(2)
+    check('its diagnostics', vim.wait(3000, function ()
+      local d = vim.g.lsp_test_diags[name]
+      return d ~= nil and #d == 2
+    end), true)
+    vim.fn.LspTestStop()
+  end
+  vim.api.nvim_buf_delete(buf, { force = true })
+  check('detach event', #gone >= 1 and gone[#gone].buf == buf and gone[#gone].uri == name, true)
+  vim.api.nvim_del_autocmd(au)
+  vim.api.nvim_del_autocmd(au2)
+end)
+
 -- Directories start closed; User GodaFilerRead lets the configuration open
 -- them each time the buffer reads the disk.
 run('GodaFilerRead opens what the configuration likes', function ()
@@ -1239,7 +1333,7 @@ run('the history of a Git repository: the log, a tree, its changes', function ()
   -- Opening a commit: its tree, in the same buffer.
   act.open()
   local tree = vim.api.nvim_get_current_buf()
-  check('tree name', vim.api.nvim_buf_get_name(tree), 'goda-filer://gittree:' .. dir .. ':' .. head .. ':')
+  check('tree name', vim.api.nvim_buf_get_name(tree), 'goda-filer:///gittree:' .. dir .. ':' .. head .. ':')
   check('tree', shown(tree), { 'sub/', 'a.txt', 'Makefile' })
   -- The changes only, of the same commit: the domain differs.
   local diff = filer.open('gitdiff:' .. dir .. ':' .. head)
@@ -1249,7 +1343,7 @@ run('the history of a Git repository: the log, a tree, its changes', function ()
   vim.api.nvim_win_set_cursor(0, { find(vim.api.nvim_get_current_buf(), 'a.txt'), 0 })
   act.select()
   check('file', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'changed' })
-  check('file name', vim.api.nvim_buf_get_name(0), 'goda-filer://gittree:' .. dir .. ':' .. head .. ':a.txt')
+  check('file name', vim.api.nvim_buf_get_name(0), 'goda-filer:///gittree:' .. dir .. ':' .. head .. ':a.txt')
   check('file read-only', vim.bo.readonly or not vim.bo.modifiable, true)
   vim.cmd('bwipeout!')
   -- Its filetype is of its path in the tree (the spec has the hash before it).
@@ -1261,7 +1355,7 @@ run('the history of a Git repository: the log, a tree, its changes', function ()
   filer.open('gittree:' .. dir .. ':HEAD~1')
   act.parent()
   local log = vim.api.nvim_get_current_buf()
-  check('parent', vim.api.nvim_buf_get_name(log), 'goda-filer://gitlog:' .. dir .. ':')
+  check('parent', vim.api.nvim_buf_get_name(log), 'goda-filer:///gitlog:' .. dir .. ':')
   check('parent cursor', vim.api.nvim_win_get_cursor(0)[1], 2)
 end)
 
@@ -1559,7 +1653,7 @@ end)
 run('a directory named like a second buffer reads as itself', function ()
   local dir = tmp .. '/dup'
   write(dir, { 'a/x', 'a (2)/y' })
-  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer://local:' .. dir .. '/a (2)'))
+  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer:///local:' .. dir .. '/a (2)'))
   check('spec', filer.info().spec, 'local:' .. dir .. '/a (2)')
   check('shown', shown(0), { 'y' })
   local b = vim.api.nvim_get_current_buf()
@@ -1567,7 +1661,7 @@ run('a directory named like a second buffer reads as itself', function ()
   local b3 = filer.open('local:' .. dir .. '/a', { new = true })
   vim.cmd('enew')
   vim.api.nvim_buf_delete(b3, { force = true })
-  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer://2/local:' .. dir .. '/a'))
+  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer:///2/local:' .. dir .. '/a'))
   check('numbered name reads its spec', filer.info().spec, 'local:' .. dir .. '/a')
   vim.cmd('enew')
   for _, x in ipairs({ b, b2 }) do
@@ -1595,20 +1689,20 @@ run('the goda-filer:// names with :edit, :read and :saveas', function ()
   local dir = tmp .. '/scheme'
   write(dir, { 'a.txt' })
   -- A file with a local path is opened by that path.
-  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer://local:' .. dir .. '/a.txt'))
+  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer:///local:' .. dir .. '/a.txt'))
   vim.wait(500, function () return vim.api.nvim_buf_get_name(0) == dir .. '/a.txt' end)
   check('local file by its path', vim.api.nvim_buf_get_name(0), dir .. '/a.txt')
-  check('no scheme buffer left', vim.fn.bufexists('goda-filer://local:' .. dir .. '/a.txt'), 0)
+  check('no scheme buffer left', vim.fn.bufexists('goda-filer:///local:' .. dir .. '/a.txt'), 0)
   -- A new file of a remote: empty, and :write makes it.
   req('write', 'rclone::memory:sch/keep.txt', 'k\n')
-  vim.cmd('edit goda-filer://rclone::memory:sch/new.txt')
+  vim.cmd('edit goda-filer:///rclone::memory:sch/new.txt')
   check('new: empty', vim.api.nvim_buf_get_lines(0, 0, -1, false), { '' })
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'made' })
   vim.cmd('write')
   check('new: written', req('read', 'rclone::memory:sch/new.txt').text, 'made\n')
   -- :read puts its text below the cursor line.
   vim.cmd('enew')
-  vim.cmd('read goda-filer://rclone::memory:sch/keep.txt')
+  vim.cmd('read goda-filer:///rclone::memory:sch/keep.txt')
   check(':read', vim.api.nvim_buf_get_lines(0, 0, -1, false), { '', 'k' })
   vim.cmd('enew!')
   -- open() returns the error; goda_filer#open() tells it.
@@ -1621,18 +1715,18 @@ run('the goda-filer:// names with :edit, :read and :saveas', function ()
   local _, serr = pcall(vim.cmd, 'saveas ' .. tmp .. '/elsewhere')
   check(':saveas refused', (tostring(serr) .. vim.v.errmsg):find('own name') ~= nil, true)
   check(':saveas: no traceback', tostring(serr):find('traceback') == nil, true)
-  check(':saveas: named back', vim.api.nvim_buf_get_name(fb), 'goda-filer://local:' .. dir)
+  check(':saveas: named back', vim.api.nvim_buf_get_name(fb), 'goda-filer:///local:' .. dir)
   check(':saveas: nothing written', vim.fn.filereadable(tmp .. '/elsewhere'), 0)
   -- A directory written another way: the buffer of its own name.
   vim.cmd('edit ' .. vim.fn.fnameescape(dir .. '/a.txt'))
   local alt = vim.api.nvim_get_current_buf()
-  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer://local:' .. dir .. '/'))
+  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer:///local:' .. dir .. '/'))
   check('same buffer for dir/', vim.api.nvim_get_current_buf(), fb)
-  check('no second name', vim.fn.bufexists('goda-filer://local:' .. dir .. '/'), 0)
+  check('no second name', vim.fn.bufexists('goda-filer:///local:' .. dir .. '/'), 0)
   check('# kept', vim.fn.bufnr('#'), alt)
   vim.api.nvim_buf_delete(fb, { force = true })
-  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer://local:' .. dir .. '/'))
-  check('named as the spec', vim.api.nvim_buf_get_name(0), 'goda-filer://local:' .. dir)
+  vim.cmd('edit ' .. vim.fn.fnameescape('goda-filer:///local:' .. dir .. '/'))
+  check('named as the spec', vim.api.nvim_buf_get_name(0), 'goda-filer:///local:' .. dir)
   check('read', shown(0), { 'a.txt' })
   local again = vim.api.nvim_get_current_buf()
   vim.cmd('enew')
@@ -1646,12 +1740,12 @@ run('a file of a backend keeps its bytes: encoding, BOM, no eol', function ()
   req('write', 'rclone::memory:enc/l1.txt', sj)
   req('write', 'rclone::memory:enc/bom.txt', bom)
   for name, bytes in pairs({ ['l1.txt'] = sj, ['bom.txt'] = bom }) do
-    vim.cmd('edit goda-filer://rclone::memory:enc/' .. name)
+    vim.cmd('edit goda-filer:///rclone::memory:enc/' .. name)
     vim.cmd('write')
     check('bytes kept: ' .. name, req('read', 'rclone::memory:enc/' .. name).text, bytes)
   end
   check('latin1 read', vim.bo.fileencoding ~= '' or true, true)
-  vim.cmd('edit goda-filer://rclone::memory:enc/l1.txt')
+  vim.cmd('edit goda-filer:///rclone::memory:enc/l1.txt')
   check('fileencoding', vim.bo.fileencoding, 'latin1')
   check('fileformat', vim.bo.fileformat, 'dos')
   vim.cmd('enew')
@@ -1698,7 +1792,7 @@ end)
 run('g:goda_filer_bufname that gives one name: new = true says so', function ()
   local dir = tmp .. '/samename'
   write(dir, { 'a' })
-  vim.g.goda_filer_bufname = function (t) return 'goda-filer://' .. t.spec end
+  vim.g.goda_filer_bufname = function (t) return 'goda-filer:///' .. t.spec end
   local b1 = filer.open('local:' .. dir)
   local b2, err = filer.open('local:' .. dir, { new = true })
   vim.g.goda_filer_bufname = nil
@@ -1788,7 +1882,7 @@ run('a file of a backend: :saveas, :file, :write name, ranges, ++enc, a rename i
   local R = 'rclone::memory:fw/'
   req('write', R .. 'a.txt', 'one\ntwo\nthree\n')
   -- :saveas a path: written there, the remote file left alone.
-  vim.cmd('edit goda-filer://' .. R .. 'a.txt')
+  vim.cmd('edit goda-filer:///' .. R .. 'a.txt')
   local b = vim.api.nvim_get_current_buf()
   vim.api.nvim_buf_set_lines(b, 0, 1, false, { 'ONE' })
   local here = tmp .. '/fw-local.txt'
@@ -1804,18 +1898,18 @@ run('a file of a backend: :saveas, :file, :write name, ranges, ++enc, a rename i
   -- :write and :saveas of a goda-filer:// name from an ordinary buffer.
   vim.cmd('file ' .. vim.fn.fnameescape(tmp .. '/fw-scratch.txt'))
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'x', 'y', 'z' })
-  vim.cmd('write goda-filer://' .. R .. 'w.txt')
+  vim.cmd('write goda-filer:///' .. R .. 'w.txt')
   check(':write name: the buffer keeps its name', vim.api.nvim_buf_get_name(0), tmp .. '/fw-scratch.txt')
   check(':write name', req('read', R .. 'w.txt').text, 'x\ny\nz\n')
-  vim.cmd('2,3write! goda-filer://' .. R .. 'w.txt')
+  vim.cmd('2,3write! goda-filer:///' .. R .. 'w.txt')
   check(':2,3write! name', req('read', R .. 'w.txt').text, 'y\nz\n')
-  vim.cmd('1write >> goda-filer://' .. R .. 'w.txt')
+  vim.cmd('1write >> goda-filer:///' .. R .. 'w.txt')
   check(':write >> name', req('read', R .. 'w.txt').text, 'y\nz\nx\n')
   vim.v.errmsg = ''
-  local ok, e = pcall(vim.cmd, 'write goda-filer://' .. R .. 'w.txt')
+  local ok, e = pcall(vim.cmd, 'write goda-filer:///' .. R .. 'w.txt')
   check('E13 without !', ((not ok and tostring(e) or '') .. vim.v.errmsg):find('E13') ~= nil, true)
   check('E13: not written', req('read', R .. 'w.txt').text, 'y\nz\nx\n')
-  vim.cmd('saveas goda-filer://' .. R .. 's.txt')
+  vim.cmd('saveas goda-filer:///' .. R .. 's.txt')
   local sb = vim.api.nvim_get_current_buf()
   check(':saveas name', req('read', R .. 's.txt').text, 'x\ny\nz\n')
   check(':saveas name: the buffer of it', vim.bo[sb].buftype, 'acwrite')
@@ -1828,7 +1922,7 @@ run('a file of a backend: :saveas, :file, :write name, ranges, ++enc, a rename i
   vim.cmd('enew!')
   -- ++enc
   req('write', R .. 'l1.txt', 'caf\233\n')
-  vim.cmd('edit ++enc=latin1 goda-filer://' .. R .. 'l1.txt')
+  vim.cmd('edit ++enc=latin1 goda-filer:///' .. R .. 'l1.txt')
   check('++enc', { vim.bo.fileencoding, vim.api.nvim_get_current_line() }, { 'latin1', 'café' })
   vim.cmd('enew!')
   -- A rename in the filer: the open buffer follows.
@@ -1837,7 +1931,7 @@ run('a file of a backend: :saveas, :file, :write name, ranges, ++enc, a rename i
   local i = find(d, 'a.txt')
   set(d, i, (line(d, i):gsub('a%.txt$', 'moved.txt')))
   save()
-  check('follows', vim.api.nvim_buf_get_name(fb), 'goda-filer://' .. R .. 'moved.txt')
+  check('follows', vim.api.nvim_buf_get_name(fb), 'goda-filer:///' .. R .. 'moved.txt')
   vim.api.nvim_buf_set_lines(fb, 0, 1, false, { 'EDIT' })
   vim.api.nvim_buf_call(fb, function () vim.cmd('write') end)
   check('written to the new name', req('read', R .. 'moved.txt').text, 'EDIT\ntwo\nthree\n')
@@ -1907,20 +2001,20 @@ run(
     vim.cmd('enew!')
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'scratch' })
     vim.v.errmsg = ''
-    local _, e1 = pcall(vim.cmd, 'write goda-filer://' .. R .. 'exist.txt')
+    local _, e1 = pcall(vim.cmd, 'write goda-filer:///' .. R .. 'exist.txt')
     check('unnamed :write name: E13', (tostring(e1) .. vim.v.errmsg):find('E13') ~= nil, true)
     check('unnamed: still unnamed', vim.api.nvim_buf_get_name(0), '')
     check('kept', req('read', R .. 'exist.txt').text, 'PRECIOUS\n')
     vim.cmd('enew!')
     req('write', R .. 'other.txt', 'o\n')
-    vim.cmd('edit goda-filer://' .. R .. 'other.txt')
+    vim.cmd('edit goda-filer:///' .. R .. 'other.txt')
     vim.v.errmsg = ''
-    local _, e2 = pcall(vim.cmd, 'saveas goda-filer://' .. R .. 'exist.txt')
+    local _, e2 = pcall(vim.cmd, 'saveas goda-filer:///' .. R .. 'exist.txt')
     check(':saveas over: E13', (tostring(e2) .. vim.v.errmsg):find('E13') ~= nil, true)
     check(':saveas over: kept', req('read', R .. 'exist.txt').text, 'PRECIOUS\n')
-    check(':saveas over: name kept', vim.api.nvim_buf_get_name(0), 'goda-filer://' .. R .. 'other.txt')
-    check(':saveas over: # is the name tried', vim.fn.bufname('#'), 'goda-filer://' .. R .. 'exist.txt')
-    vim.cmd('saveas! goda-filer://' .. R .. 'exist.txt')
+    check(':saveas over: name kept', vim.api.nvim_buf_get_name(0), 'goda-filer:///' .. R .. 'other.txt')
+    check(':saveas over: # is the name tried', vim.fn.bufname('#'), 'goda-filer:///' .. R .. 'exist.txt')
+    vim.cmd('saveas! goda-filer:///' .. R .. 'exist.txt')
     check(':saveas! then', req('read', R .. 'exist.txt').text, 'o\n')
     vim.cmd('enew!')
     -- A read-only file saved as a path: an ordinary buffer to edit.
@@ -1947,7 +2041,7 @@ run(
     vim.api.nvim_buf_set_lines(rb, -1, -1, false, { l })
     save()
     check('moved', kinds(asked), { 'move' })
-    check('buffer follows', vim.api.nvim_buf_get_name(lb), 'goda-filer://' .. R .. 'a')
+    check('buffer follows', vim.api.nvim_buf_get_name(lb), 'goda-filer:///' .. R .. 'a')
     check('its text', vim.api.nvim_buf_get_lines(lb, 0, -1, false), { 'content of a' })
     vim.cmd('enew!')
     vim.api.nvim_buf_delete(fb, { force = true })
@@ -1963,7 +2057,7 @@ run(
     vim.api.nvim_buf_set_lines(rb, -1, -1, false, { l })
     save()
     check('link: moved', kinds(asked), { 'move' })
-    check('link: buffer follows', vim.api.nvim_buf_get_name(lb), 'goda-filer://' .. R .. 'b')
+    check('link: buffer follows', vim.api.nvim_buf_get_name(lb), 'goda-filer:///' .. R .. 'b')
     vim.cmd('enew!')
     vim.api.nvim_buf_delete(fb, { force = true })
     vim.api.nvim_buf_delete(rb, { force = true })
@@ -2029,19 +2123,19 @@ run('round 6: :file then :write keeps the name; no List left in g:; BufWritePre 
   local R = 'rclone::memory:r6/'
   req('write', R .. 't.txt', 'template\n')
   req('write', R .. 'b.txt', 'other\n')
-  vim.cmd('edit goda-filer://' .. R .. 't.txt')
+  vim.cmd('edit goda-filer:///' .. R .. 't.txt')
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'copy' })
-  vim.cmd('file goda-filer://' .. R .. 'b.txt')
+  vim.cmd('file goda-filer:///' .. R .. 'b.txt')
   vim.wait(50, function () return false end) -- the next command
   local _, e = pcall(vim.cmd, 'write')
   check(':file then :write: E13', (tostring(e) .. vim.v.errmsg):find('E13') ~= nil, true)
-  check(':file then :write: name kept', vim.api.nvim_buf_get_name(0), 'goda-filer://' .. R .. 'b.txt')
+  check(':file then :write: name kept', vim.api.nvim_buf_get_name(0), 'goda-filer:///' .. R .. 'b.txt')
   vim.cmd('write!')
   check(':write! writes the name', req('read', R .. 'b.txt').text, 'copy\n')
   check('template kept', req('read', R .. 't.txt').text, 'template\n')
   vim.cmd('enew!')
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'x' })
-  vim.cmd('file goda-filer://' .. R .. 'b.txt2')
+  vim.cmd('file goda-filer:///' .. R .. 'b.txt2')
   vim.cmd('enew!')
   local ok = pcall(vim.cmd, 'new | bwipeout')
   check('bwipeout still works', ok, true)
@@ -2055,7 +2149,7 @@ run('round 6: :file then :write keeps the name; no List left in g:; BufWritePre 
   local au = vim.api.nvim_create_autocmd(
     'BufWritePre', { pattern = '*.out', callback = function () pre = pre + 1 end }
   )
-  vim.cmd('edit goda-filer://' .. R .. 't.txt')
+  vim.cmd('edit goda-filer:///' .. R .. 't.txt')
   vim.cmd('write ' .. vim.fn.fnameescape(tmp .. '/r6.out'))
   vim.api.nvim_del_autocmd(au)
   check('BufWritePre of the path', pre, 1)
@@ -2199,7 +2293,7 @@ run('round 9: after a stop, :edit works at once; a directory gone is no filer bu
   check(':edit: no error', ok and vim.v.errmsg or tostring(e), '')
   check(':edit: read', vim.tbl_contains(shown(b), 'a'), true)
   vim.fn['goda#stop']('filer')
-  ok, e = pcall(vim.cmd, 'edit goda-filer://local:' .. dir .. '/sub')
+  ok, e = pcall(vim.cmd, 'edit goda-filer:///local:' .. dir .. '/sub')
   check(':edit name: no error', ok, true)
   check(':edit name: read', vim.tbl_contains(shown(vim.api.nvim_get_current_buf()), 'x'), true)
   -- A directory removed, then a stop: its buffer is left as no filer buffer.
@@ -2281,7 +2375,7 @@ run('round 11: a moved directory renames its buffer; a buffer whose directory we
   vim.g.goda_filer_confirm = false
   save()
   vim.g.goda_filer_confirm = true
-  check('moved: name', vim.api.nvim_buf_get_name(d), 'goda-filer://local:' .. dir .. '/d2')
+  check('moved: name', vim.api.nvim_buf_get_name(d), 'goda-filer:///local:' .. dir .. '/d2')
   check('moved: info', filer.info(d).spec, 'local:' .. dir .. '/d2')
   check('moved: one buffer', filer.open('local:' .. dir .. '/d2'), d)
   check('gone: nofile', vim.bo[e].buftype, 'nofile')
@@ -2323,7 +2417,7 @@ run('round 12: several directories moved in one save; a swap', function ()
   save()
   check('swap: files', vim.fn.filereadable(dir .. '/p/b') == 1 and vim.fn.filereadable(dir .. '/q/a') == 1, true)
   local function at(b)
-    return vim.api.nvim_buf_get_name(b):sub(#('goda-filer://local:' .. dir) + 1)
+    return vim.api.nvim_buf_get_name(b):sub(#('goda-filer:///local:' .. dir) + 1)
   end
   check('swap: names', { at(bp), at(bq) }, { '/q', '/p' })
   check('swap: shown', { shown(bp)[1], shown(bq)[1] }, { 'a', 'b' })
@@ -2367,7 +2461,7 @@ run('round 13: a buffer inside a directory renamed in the same save; # kept', fu
     false
   )
   check('renamed', vim.fn.isdirectory(dir .. '/sub2'), 1)
-  check('child named', vim.api.nvim_buf_get_name(child), 'goda-filer://local:' .. dir .. '/sub2')
+  check('child named', vim.api.nvim_buf_get_name(child), 'goda-filer:///local:' .. dir .. '/sub2')
   check('# kept', vim.fn.bufnr('#'), top)
   vim.wait(100, function () return false end)
   vim.cmd('enew')
@@ -2401,7 +2495,7 @@ run('round 15: the language server follows a buffer renamed by <CR> and by a sav
   local i = find(top, 'e/')
   set(top, i, (line(top, i):gsub('e/$', 'e2/')))
   save()
-  check('save: renamed', vim.api.nvim_buf_get_name(e), 'goda-filer://local:' .. dir .. '/e2')
+  check('save: renamed', vim.api.nvim_buf_get_name(e), 'goda-filer:///local:' .. dir .. '/e2')
   vim.api.nvim_buf_set_lines(e, -1, -1, false, { 'x' })
   changed(e)
   check('save: diagnostics', vim.wait(3000, function () return #vim.diagnostic.get(e) == 2 end), true)

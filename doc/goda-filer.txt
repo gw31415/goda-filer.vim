@@ -23,6 +23,7 @@ INTERFACE			|goda-filer-interface|
   AUTOCMDS			  |goda-filer-events|
   HIGHLIGHTS			  |goda-filer-highlights|
 LANGUAGE SERVER			|goda-filer-lsp|
+  Your own language client	  |goda-filer-lsp-clients|
 BUILT-IN PLUGINS		|goda-filer-backends|
   local				  |goda-filer-local|
 CONFIGURATION MODULE		|goda-filer-config|
@@ -100,7 +101,7 @@ Opening                                                      *goda-filer-open*
 
 Open a directory in the current window, the way |:edit| opens a file. >vim
 	:call goda_filer#open('local:' .. getcwd())
-	:edit goda-filer://local:~/src
+	:edit goda-filer:///local:~/src
 <
 Map a key to open it yourself. >vim
 	nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
@@ -259,23 +260,27 @@ its directory is not deleted by a save.
 ------------------------------------------------------------------------------
 Buffer names                                          *goda-filer-buffer-name*
 
-A filer buffer is named "goda-filer://{spec}". A second buffer for the same
-spec ("new" for |goda_filer.open()|) is "goda-filer://2/{spec}", a third
-"goda-filer://3/{spec}" (a spec starts with its domain, so never with a
-digit). The plugin reads these names (|BufReadCmd|), so they work with
-|:edit|, |:split| and sessions (|:mksession|). |:read| reads the contents of
-the file of that name. A spec written another way ("local:~/src", a
-trailing "/") gives the buffer of the spec as the filer writes it. A filer
-buffer saves only under its own name; |:saveas| and ":write {other name}"
-refuse.
+A filer buffer is named "goda-filer:///{spec}". A second buffer for the
+same spec ("new" for |goda_filer.open()|) is "goda-filer:///2/{spec}", a
+third "goda-filer:///3/{spec}" (a spec starts with its domain, so never with
+a digit). The three slashes make the name a URI whatever the spec is
+(language clients take the name of a buffer as the URI of its document;
+|goda-filer-lsp-clients|). The plugin reads these names (|BufReadCmd|), so
+they work with |:edit|, |:split| and sessions (|:mksession|). The names of
+the old form, "goda-filer://{spec}" (two slashes), are read too, and a
+directory gets the buffer of the name of the current form. |:read| reads
+the contents of the file of that name. A spec written another way
+("local:~/src", a trailing "/") gives the buffer of the spec as the filer
+writes it. A filer buffer saves only under its own name; |:saveas| and
+":write {other name}" refuse.
 
 A file of a backend with no local path (a remote file) opens in a buffer
-named "goda-filer://{spec}", and |:write| writes it back. A file that has a
+named "goda-filer:///{spec}", and |:write| writes it back. A file that has a
 local path opens under that path, even from "goda-filer://". Set
 |g:goda_filer_bufname| to change the names.
 
 Commands that write a file take these names from any buffer:
-":write goda-filer://{spec}", ":{range}write", ":write >>", |:saveas| (the
+":write goda-filer:///{spec}", ":{range}write", ":write >>", |:saveas| (the
 buffer becomes an edit of that file). |++opt| (++enc, ++ff) works as for a
 file. |:saveas| or |:file| of a backend file to a path makes it an ordinary
 buffer of that path.
@@ -405,6 +410,20 @@ open_file({spec} [, {opts}])
 	buffer. A name that does not exist yet gives an empty buffer, and
 	|:write| creates it (as |:edit| of a new file does). Returns the
 	buffer, or nil and an error (goda_filer#open_file() shows it).
+
+                                                       *goda_filer#lsp_info()*
+                                                       *goda_filer.lsp_info()*
+goda_filer#lsp_info()
+lsp_info()
+	What a language client of your own needs to connect to the filer's
+	language server (|goda-filer-lsp-clients|): {cmd, pipe (host and port
+	on MS-Windows), scheme, filetypes}. The server is started if it is
+	not yet. cmd is the command (a list) that relays the client's stdin
+	and stdout to the server, pipe is the server's Unix socket, scheme is
+	the scheme of the URIs of the documents ("goda-filer"), and filetypes
+	is the filetype of the filer buffers (["goda_filer"]). nil (v:null in
+	Vim script) when the server cannot be started, and when
+	|g:goda_filer_lsp| is false.
 
                                                         *goda_filer.resolve()*
 resolve({spec})
@@ -606,9 +625,12 @@ g:goda_filer_confirm
 
                                                             *g:goda_filer_lsp*
 g:goda_filer_lsp
-	When true, filer buffers connect to the filer's language server
-	(|goda-filer-lsp|). When false, problems show through
-	|vim.diagnostic| only, with no completion or hover.
+	When true, the filer's language server is started and the filer
+	buffers connect to it (|goda-filer-lsp|). Problems show only as its
+	diagnostics. When false, the language server is not used, and
+	problems are shown by the editor directly (|vim.diagnostic| in
+	Neovim, after the line in Vim), with no completion or hover. The same
+	in both editors.
 	Default: v:true
 
                                                         *g:goda_filer_bufname*
@@ -695,6 +717,22 @@ User GodaFilerSaved
 	(for you to check). Buffers are read again after a save, so the lines
 	of steps that were not done disappear.
 
+                                                          *GodaFilerLspAttach*
+User GodaFilerLspAttach
+	A filer buffer was connected to the language server
+	(|goda-filer-lsp|). data is {buf, uri, cmd, pipe} (on MS-Windows, host
+	and port in place of pipe). uri is the URI of the buffer's document
+	(the name of the buffer as it is); cmd and pipe are as in
+	|goda_filer.lsp_info()|. It comes again for the same buffer: when it
+	is opened, read again, renamed, and when the Go side is started
+	again. Not with |g:goda_filer_lsp| false.
+
+                                                          *GodaFilerLspDetach*
+User GodaFilerLspDetach
+	A filer buffer was disconnected from the language server (before its
+	name changes, and as the buffer goes). data is {buf, uri}, uri the URI
+	it was connected by.
+
 The mount events (|GodaFilerMount|, |GodaFilerUnmount|) are in
 |goda-filer-mount-events|.
 
@@ -730,8 +768,10 @@ The groups of the built-in Git plugins (GodaFilerGit...) are in
 ==============================================================================
 LANGUAGE SERVER                                               *goda-filer-lsp*
 
-The Go side has its own language server. Filer buffers connect to it with
-|vim.lsp.start()| as a client named "goda-filer". Nothing needs setting up.
+The Go side has its own language server. In Neovim, filer buffers connect
+to it with |vim.lsp.start()| as a client named "goda-filer". Nothing needs
+setting up. Vim has no language client: connect one of your own
+(|goda-filer-lsp-clients|).
 
   Diagnostics	Edits that cannot be saved (duplicate, exists, read-only,
 		bad-edit and so on) and warnings, while you edit. exists and
@@ -751,8 +791,67 @@ goda-filer's diagnostics only, use the client's namespace. >lua
 	vim.diagnostic.config({ virtual_text = false },
 	  vim.lsp.diagnostic.get_namespace(c.id))
 <
-Without the connection (|g:goda_filer_lsp| false, or Vim), only the
-problems are shown.
+With |g:goda_filer_lsp| false, the language server is not used, and only
+the problems are shown by the editor directly (|vim.diagnostic| in Neovim,
+after the line in Vim).
+
+------------------------------------------------------------------------------
+Your own language client                              *goda-filer-lsp-clients*
+
+A language client of Vim (or another client in Neovim) connects with the
+command that |goda_filer#lsp_info()| returns. Connected, it gets the
+diagnostics, completion and hover as Neovim does.
+
+  Command	cmd: "{binary} goda-filer-lsp unix:{socket}". It relays the
+		client's stdin and stdout to the server. It waits up to 10
+		seconds for a server that is not listening yet, and ends
+		when either side closes
+  Filetype	"goda_filer"
+  Documents	The filer buffers. The URI is the name of the buffer as it
+		is ("goda-filer:///local:/home/me"; |goda-filer-buffer-name|)
+  Positions	Bytes of UTF-8 (when positionEncodings has "utf-8"), else
+		UTF-16
+  Initialize	Neither initializationOptions nor workspace folders are
+		needed
+
+The client must take the name of the buffer as the URI of the document
+without rewriting it. Most clients of Vim take a buffer whose name has a
+scheme ("goda-filer:///...") for a remote file: they turn its URI into
+"file://", or start no server for it. So in Vim, use coc.nvim. Tried
+(2026-12):
+
+  coc.nvim	connects (add "goda-filer" to additionalSchemes)
+  yegappan/lsp	does not connect (makes the URI "file://", and skips a
+		buffer whose name has a scheme)
+  vim-lsp	does not connect (starts no server for a buffer whose name
+		has a scheme)
+  ALE		does not connect (changes the URI)
+
+For coc.nvim: register the server when a filer buffer is first opened.
+additionalSchemes is needed for coc.nvim to give the server documents of a
+scheme other than "file". >vim
+	autocmd FileType goda_filer ++once call s:goda_filer_coc()
+	function! s:goda_filer_coc() abort
+	  let info = goda_filer#lsp_info()
+	  if info is v:null
+	    return
+	  endif
+	  call coc#config('languageserver.goda-filer', #{
+	        \ command: info.cmd[0], args: info.cmd[1:],
+	        \ filetypes: info.filetypes,
+	        \ additionalSchemes: [info.scheme]})
+	endfunction
+<
+The socket is $TMPDIR/goda-filer-{uid}/lsp-e{pid of the editor}.sock (/tmp
+without $TMPDIR). $TMPDIR is the one of the editor's environment when
+goda.vim started the Go side. Do not build the path on the client's side:
+use cmd or pipe. As it goes by the editor's pid, it stays where it is when
+the Go side is started again (|goda_filer#build()|). The relay ends then,
+and the client starts its server again.
+
+On MS-Windows, the server listens on TCP of 127.0.0.1 (cmd is
+"... goda-filer-lsp tcp:127.0.0.1:{port}"). TCP has no authentication:
+other users of the same machine can connect too.
 
 ==============================================================================
 BUILT-IN PLUGINS                                         *goda-filer-backends*
@@ -856,8 +955,11 @@ VIM                                                           *goda-filer-vim*
 The filer works in Vim too (9.2 or later, with |+lua|; tested with LuaJIT
 and Lua 5.4). Set 'encoding' to "utf-8". Differences from Neovim:
 
-- There is no language client. Problems are shown after the line (as with
-  |g:goda_filer_lsp| false), with no completion or hover.
+- There is no language client. With |g:goda_filer_lsp| true (the default),
+  connect a client of your own to the language server
+  (|goda-filer-lsp-clients|); until then, problems are not shown. When it
+  is false, problems are shown after the line, with no completion or
+  hover.
 - The hidden IDs are concealed by syntax, so they show with 'syntax' off.
 - |ZZ| is not recognized, so |ZZ| in a filer buffer only saves and leaves
   the window open (|goda-filer-save|). |:wq| and |:x| close it.
@@ -875,7 +977,8 @@ and Lua 5.4). Set 'encoding' to "utf-8". Differences from Neovim:
                                                         *g:Goda_filer_bufname*
                                                         *g:Goda_filer_confirm*
 - The data of User events (|goda-filer-events|) reaches only callbacks
-  added with require('goda_filer.host').autocmd().
+  added with require('goda_filer.host').autocmd(). Read what the language
+  server needs with |goda_filer#lsp_info()|.
 - The Lua examples in this help use Neovim's API. In Vim, write them with
   require('goda_filer.host'), which both editors have:
   nvim_buf_get_name() is buf_name(buf), nvim_create_autocmd() is autocmd()

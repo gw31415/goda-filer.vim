@@ -176,7 +176,12 @@ func (s *Server) Serve(l net.Listener) error {
 
 // ServeConn talks to one client on rwc until it exits or rwc closes.
 func (s *Server) ServeConn(rwc io.ReadWriteCloser) {
-	c := &conn{s: s, rwc: rwc, w: rwc, open: map[string]*doc{}, pending: map[string]context.CancelFunc{}}
+	c := &conn{
+		s: s, rwc: rwc, open: map[string]*doc{}, pending: map[string]context.CancelFunc{},
+		out: make(chan []byte, sendQueue), gone: make(chan struct{}),
+		wake: make(chan struct{}, 1), diagOut: map[string][]byte{},
+	}
+	go c.write()
 	s.mu.Lock()
 	s.conns[c] = true
 	s.mu.Unlock()
@@ -189,7 +194,7 @@ func (s *Server) ServeConn(rwc io.ReadWriteCloser) {
 			cancel()
 		}
 		c.mu.Unlock()
-		rwc.Close()
+		c.close()
 	}()
 	r := bufio.NewReader(rwc)
 	for {
@@ -213,7 +218,7 @@ func (s *Server) Close() error {
 		l.Close() // a Unix listener removes its socket
 	}
 	for c := range cs {
-		c.rwc.Close()
+		c.close()
 	}
 	return nil
 }
@@ -238,10 +243,16 @@ func URIFromName(name string) string {
 // escaped (clients escape differently).
 func Key(uri string) string { return key(uri) }
 
-// key is uri with nothing escaped: clients escape differently.
+// key is uri with nothing escaped (clients escape differently), and
+// with no empty authority: "goda-filer:///local:/x" is
+// "goda-filer:/local:/x", as clients that parse it write it back
+// (vscode-uri, coc.nvim).
 func key(uri string) string {
 	if k, err := url.PathUnescape(uri); err == nil {
-		return k
+		uri = k
+	}
+	if m := schemeRe.FindString(uri); m != "" && strings.HasPrefix(uri[len(m):], "///") {
+		uri = m + uri[len(m)+2:]
 	}
 	return uri
 }
@@ -251,14 +262,26 @@ type doc struct {
 	lines []string
 }
 
+// sendQueue is how many answers wait for a client that does not read
+// them: past it, the client is dropped. The diagnostics do not count:
+// only the last of each document waits (publish). Publish is called with
+// the filer held, and must not wait for a client.
+const sendQueue = 1024
+
 type conn struct {
 	s    *Server
 	rwc  io.ReadWriteCloser
-	wmu  sync.Mutex
-	w    io.Writer
+	out  chan []byte   // the messages to send, in order (write)
+	gone chan struct{} // closed with the connection (close)
+	once sync.Once
+	wake chan struct{} // diagOut has some (publish)
 	mu   sync.Mutex
-	utf8 bool
-	open map[string]*doc
+	// The diagnostics not sent yet, the last of each document by its URI,
+	// in the order they came (guarded by mu).
+	diagOut   map[string][]byte
+	diagOrder []string
+	utf8      bool
+	open      map[string]*doc
 	// The completions being answered, by the ID of the request, to give
 	// up at $/cancelRequest.
 	pending map[string]context.CancelFunc
@@ -301,15 +324,60 @@ func read(r *bufio.Reader) (*message, error) {
 	return &m, nil
 }
 
+// send queues v for the client, without waiting: a client that lets
+// sendQueue messages wait is dropped.
 func (c *conn) send(v any) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return
 	}
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	fmt.Fprintf(c.w, "Content-Length: %d\r\n\r\n", len(b))
-	c.w.Write(b)
+	select {
+	case <-c.gone:
+	case c.out <- b:
+	default:
+		c.close()
+	}
+}
+
+// write sends the queued messages until the connection closes.
+func (c *conn) write() {
+	for {
+		select {
+		case <-c.gone:
+			return
+		case b := <-c.out:
+			if !c.put(b) {
+				return
+			}
+		case <-c.wake:
+			c.mu.Lock()
+			order, out := c.diagOrder, c.diagOut
+			c.diagOrder, c.diagOut = nil, map[string][]byte{}
+			c.mu.Unlock()
+			for _, uri := range order {
+				if !c.put(out[uri]) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// put writes one message, and closes the connection when it cannot.
+func (c *conn) put(b []byte) bool {
+	if _, err := fmt.Fprintf(c.rwc, "Content-Length: %d\r\n\r\n%s", len(b), b); err != nil {
+		c.close()
+		return false
+	}
+	return true
+}
+
+// close ends the connection (once): ServeConn returns as its reads fail.
+func (c *conn) close() {
+	c.once.Do(func() {
+		close(c.gone)
+		c.rwc.Close()
+	})
 }
 
 func (c *conn) reply(id json.RawMessage, result any) {
@@ -407,9 +475,16 @@ func (c *conn) handle(m *message) bool {
 			} `json:"textDocument"`
 		}
 		if json.Unmarshal(m.Params, &p) == nil {
+			k := key(p.TextDocument.URI)
 			c.mu.Lock()
-			delete(c.open, key(p.TextDocument.URI))
+			d := c.open[k]
+			delete(c.open, k)
 			c.mu.Unlock()
+			// Its diagnostics go with it: a client keeps them otherwise,
+			// and shows them again when it opens the document read again.
+			if d != nil {
+				c.sendDiags(d.uri, []Diagnostic{})
+			}
 		}
 	case "$/cancelRequest":
 		var p struct {
@@ -461,22 +536,51 @@ func (c *conn) publish(k string, diags []Diagnostic) {
 	uri := d.uri
 	out := make([]Diagnostic, len(diags))
 	copy(out, diags)
-	if !c.utf8 {
-		for i := range out {
+	for i := range out {
+		if !c.utf8 {
 			out[i].Range = utf16Range(d.lines, out[i].Range)
-			if rel := out[i].RelatedInformation; len(rel) > 0 {
-				out[i].RelatedInformation = make([]RelatedInformation, len(rel))
-				for j, ri := range rel {
-					if o := c.open[key(ri.Location.URI)]; o != nil {
+		}
+		// A related line of a document the client has open: by its URI as
+		// the client wrote it, its columns as the client counts them.
+		if rel := out[i].RelatedInformation; len(rel) > 0 {
+			out[i].RelatedInformation = make([]RelatedInformation, len(rel))
+			for j, ri := range rel {
+				if o := c.open[key(ri.Location.URI)]; o != nil {
+					ri.Location.URI = o.uri
+					if !c.utf8 {
 						ri.Location.Range = utf16Range(o.lines, ri.Location.Range)
 					}
-					out[i].RelatedInformation[j] = ri
 				}
+				out[i].RelatedInformation[j] = ri
 			}
 		}
 	}
 	c.mu.Unlock()
-	c.notify("textDocument/publishDiagnostics", map[string]any{"uri": uri, "diagnostics": out})
+	c.sendDiags(uri, out)
+}
+
+// sendDiags queues the diagnostics of the document uri (as the client
+// wrote it) for the client.
+func (c *conn) sendDiags(uri string, out []Diagnostic) {
+	b, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+		"params": map[string]any{"uri": uri, "diagnostics": out},
+	})
+	if err != nil {
+		return
+	}
+	// Only the last diagnostics of a document matter: they replace those
+	// not sent yet, so a client that reads slowly gets fewer, not later.
+	c.mu.Lock()
+	if _, ok := c.diagOut[uri]; !ok {
+		c.diagOrder = append(c.diagOrder, uri)
+	}
+	c.diagOut[uri] = b
+	c.mu.Unlock()
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
 }
 
 func utf16Range(lines []string, r Range) Range {

@@ -35,6 +35,7 @@ goda_filer.history module
 goda_filer.history.rebuild(buf, change, holds)
 goda_filer.info(buf)
 goda_filer.label(buf, lnum)
+goda_filer.lsp_info()
 goda_filer.mount module
 goda_filer.mount.list()
 goda_filer.mount.open(target, opts)

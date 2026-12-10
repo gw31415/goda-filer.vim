@@ -13,7 +13,7 @@ English | [日本語](README.ja.md)
 ## Usage
 
 ```vim
-edit goda-filer://gitstatus:~/src/proj
+edit goda-filer:///gitstatus:~/src/proj
 ```
 
 | Edit            | Result                       |

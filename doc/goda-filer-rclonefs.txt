@@ -79,7 +79,7 @@ Hidden files (|<Plug>(goda-filer-toggle-hidden)|) are names starting with
 ".".
 
 Files have no local path. Opened from the filer, a file becomes a buffer
-named "goda-filer://{spec}" and is written back with |:write|
+named "goda-filer:///{spec}" and is written back with |:write|
 (|goda_filer#open_file()|). To open one in an application of the OS, mount
 it (|goda-filer-mount|). The trash plugin (|goda-filer-trash|) works only on
 entries with a local path, so deleted entries are deleted from the remote

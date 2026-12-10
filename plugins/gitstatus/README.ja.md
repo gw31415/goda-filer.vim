@@ -13,7 +13,7 @@
 ## 使い方
 
 ```vim
-edit goda-filer://gitstatus:~/src/proj
+edit goda-filer:///gitstatus:~/src/proj
 ```
 
 | 編集            | 結果                   |

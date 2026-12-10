@@ -66,7 +66,7 @@ editing and saving model follows [oil.nvim](https://github.com/stevearc/oil.nvim
 - On a failure the save stops there and reports what was done and what was
   not.
 - A file of an rclone remote (no local path) is opened in a buffer named
-  `goda-filer://{spec}`; `:write` writes it back (with `BufWritePre` and
+  `goda-filer:///{spec}`; `:write` writes it back (with `BufWritePre` and
   `BufWritePost`).
 - Nothing the buffers do not show is ever overwritten: a target name that
   exists and is on no line is an error (`exists`). A line put in place of
@@ -232,7 +232,7 @@ save) its undo history is cleared.
 
 No user command and no key to open. Open with
 `goda_filer#open(spec [, opts])` (Lua: `require('goda_filer').open(spec,
-opts)`) or `:edit goda-filer://{spec}`.
+opts)`) or `:edit goda-filer:///{spec}`.
 
 A spec is `{domain}:{path}`; the domain cannot be left out.
 
@@ -313,12 +313,15 @@ buffer, `conceallevel` and `concealcursor` (to hide the IDs) and
 
 ## Buffer names
 
-A directory buffer is `goda-filer://{spec}` (the second buffer of the same
-spec `goda-filer://2/{spec}`; a spec starts with a letter of the domain, so
-digits are unambiguous). A file with no local path (a remote file) is
-`goda-filer://{spec}`; a file with a local path opens by that path, even
-through `goda-filer://`. The plugin's `BufReadCmd` reads `goda-filer://`
-names, so `:edit`, `:split` and sessions (`:mksession`) work.
+A directory buffer is `goda-filer:///{spec}` (the second buffer of the same
+spec `goda-filer:///2/{spec}`; a spec starts with a letter of the domain,
+so digits are unambiguous). The empty authority makes every name a URI,
+which LSP clients take as the document's URI. A file with no local path (a
+remote file) is `goda-filer:///{spec}`; a file with a local path opens by
+that path, even through `goda-filer://`. The plugin's `BufReadCmd` reads
+`goda-filer://` names (both forms), so `:edit`, `:split` and sessions
+(`:mksession`) work; an old-form directory name (`goda-filer://{spec}`)
+gets the buffer of the new name.
 
 `g:goda_filer_bufname` takes a Lua function receiving
 `{spec, dir, local_path, n}` and returning a name (nil: default). A name
@@ -336,12 +339,12 @@ vim.g.goda_filer_bufname = function(t)
 end
 ```
 
-`:read goda-filer://{spec}` reads the file's contents. `:edit` of a remote
+`:read goda-filer:///{spec}` reads the file's contents. `:edit` of a remote
 file that does not exist yet gives an empty buffer that `:write` creates
 (as `:edit` of a new file). A filer buffer is saved under its own name
 only (`:saveas` and `:write {other}` are refused). As file names, these
 names work with the writing commands from any buffer: `:write
-goda-filer://{spec}`, `:{range}write`, `:write >>`, `:saveas` (the buffer
+goda-filer:///{spec}`, `:{range}write`, `:write >>`, `:saveas` (the buffer
 then edits that file), with `++opt`. `:saveas` or `:file` of a backend
 file to a path makes it an ordinary buffer of that path. A backend file
 moved by a save keeps its buffer under the new name; so do directory

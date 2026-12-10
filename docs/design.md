@@ -23,7 +23,7 @@ the greatest common divisor of what those backends can do.
   (`<Plug>` maps, ftplugin, `nmap <buffer>`). Never add an option table of
   keys.
 - **No user commands.** Opening is `goda_filer#open()`,
-  `require('goda_filer').open()` or `:edit goda-filer://{spec}`.
+  `require('goda_filer').open()` or `:edit goda-filer:///{spec}`.
 - **Default keys only where Vim already gives the key that meaning:**
   netrw's `<CR>` and `-`, the `z` fold commands (a directory opens and
   closes like a fold), `gx`. Everything else is a `<Plug>` map without a
@@ -78,12 +78,31 @@ the greatest common divisor of what those backends can do.
 
 - Problems with an edit are found on the Go side and published as LSP
   diagnostics by a language server built into the Go side; the editor side
-  has no diagnostic logic. The author's intent: the user can choose
-  between `vim.diagnostic`, LSP and nothing; default `vim.diagnostic` in
-  Neovim and nothing in Vim. The code today: the LSP client in Neovim
-  (`g:goda_filer_lsp`), and text after the lines in Vim. LSP
-  clients for Vim should connect over a Unix socket, stdio through a file,
-  or TCP, not through Lua.
+  has no diagnostic logic.
+- The author's decision (2026-12-10, Issue #17): the filer supports LSP,
+  the standard protocol, and nothing of its own. The Vim adapter adds no
+  UI (no omnifunc, no hover popup of its own); a Vim user connects a
+  client (coc.nvim, the only one that keeps the `goda-filer:///` URI).
+  `g:goda_filer_lsp` means the same in both editors: true (default) starts
+  the server and the problems go only through it; false is the fallback
+  where the editor shows them itself (`vim.diagnostic` in Neovim, text
+  properties in Vim; the two are equals).
+- A client reaches the server through `<binary> goda-filer-lsp ADDR`, a
+  stdio relay (the server lives in the plugin process, with the filer's
+  state; there is no separate `--stdio` server). `lsp(buf, uri, owner)`
+  returns `{pipe or host/port, cmd}`; the socket is
+  `lsp-e<editor pid>.sock`, so it stays across a restart of the Go side
+  and clients never guess paths (per-session `$TMPDIR` broke guessing).
+  `User GodaFilerLspAttach`/`Detach` and `lsp_info()` hand it to the user.
+- Buffer names are `goda-filer:///{spec}` (empty authority) so that every
+  spec is a valid URI (`rclone:drive:x` is not as an authority). coc.nvim
+  (vscode-uri) sends it back as `goda-filer:/{spec}`; the server's `key()`
+  drops an empty authority so both are one document. The old
+  `goda-filer://{spec}` names are still read, renamed on read, and never
+  attached to the server (their URI may be invalid).
+- The server never waits for a client: it queues per connection and keeps
+  only the last diagnostics per document; a didClose sends empty
+  diagnostics back.
 
 ## Git
 

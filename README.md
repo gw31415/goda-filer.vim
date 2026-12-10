@@ -196,7 +196,7 @@ With other plugin managers, run `:call goda_filer#build()` after installing and 
 
 ### Opening a goda_filer buffer
 
-Call `goda_filer#open`, or use `:edit goda-filer://...`.
+Call `goda_filer#open`, or use `:edit goda-filer:///...`.
 
 1. With `goda_filer#open`
 
@@ -206,12 +206,12 @@ call goda_filer#open('rclone:gdrive:docs')   " An rclone remote (rclonefs)
 call goda_filer#open('gitstatus:~/src/proj') " Git status (gitstatus)
 ```
 
-2. With `:edit goda-filer://...`
+2. With `:edit goda-filer:///...`
 
 ```vim
-edit goda-filer://local:~/src
-edit goda-filer://rclone:gdrive:docs
-edit goda-filer://gitstatus:~/src/proj
+edit goda-filer:///local:~/src
+edit goda-filer:///rclone:gdrive:docs
+edit goda-filer:///gitstatus:~/src/proj
 ```
 
 Domains other than `local:` work once their plugins are added.
@@ -274,6 +274,29 @@ func main() {
 ```
 
 Choose the rclone backends with the `import`s of `main.go`. To add your own backends or icons, see [docs/plugins.md](docs/plugins.md).
+
+### Diagnostics, completion and hover in Vim (coc.nvim)
+
+The diagnostics of edits that cannot be saved, completion and hover come from goda-filer's language server (LSP). In Neovim, goda-filer connects it with the built-in LSP client, with nothing to set up. Vim has no built-in LSP client, so connect it with [coc.nvim](https://github.com/neoclide/coc.nvim).
+
+coc.nvim is needed because it is the only client of Vim that sends the name of a filer buffer (`goda-filer:///local:/home/me`) as the URI of its document as it is. The other clients take a buffer whose name has a scheme for a remote file: they change its URI to `file://` (yegappan/lsp, ALE), or start no server for it (vim-lsp).
+
+```vim
+" Register goda-filer's language server with coc.nvim when a filer buffer is first opened
+autocmd FileType goda_filer ++once call s:goda_filer_coc()
+function! s:goda_filer_coc() abort
+  let info = goda_filer#lsp_info()
+  if info is v:null
+    return
+  endif
+  call coc#config('languageserver.goda-filer', #{
+        \ command: info.cmd[0], args: info.cmd[1:],
+        \ filetypes: info.filetypes,
+        \ additionalSchemes: [info.scheme]})
+endfunction
+```
+
+`additionalSchemes` lets coc.nvim give the server documents of a scheme other than `file`. Without coc.nvim, Vim shows no problems. To see the problems alone, `let g:goda_filer_lsp = v:false` shows them after their lines (with no completion or hover). See `:help goda-filer-lsp-clients`.
 
 ## Documentation
 

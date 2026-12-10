@@ -14,8 +14,8 @@ English | [日本語](README.ja.md)
 ## Usage
 
 ```vim
-edit goda-filer://gitlog:~/src/proj
-edit goda-filer://gittree:~/src/proj:main
+edit goda-filer:///gitlog:~/src/proj
+edit goda-filer:///gittree:~/src/proj:main
 ```
 
 A save always asks first. The HEAD before the rewrite stays in `ORIG_HEAD`, so `git reset --keep ORIG_HEAD` takes you back.

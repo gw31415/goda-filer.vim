@@ -7,10 +7,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,7 +27,7 @@ import (
 )
 
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
-const ScriptVersion = 7
+const ScriptVersion = 8
 
 // Options of the plugin: the Go plugins, declared by the configuration
 // module (config/main.go).
@@ -52,8 +54,14 @@ type plugin struct {
 	lspErr  error
 }
 
-// Plugin is the plugin "filer".
+// Plugin is the plugin "filer". When the binary is started as
+// "<binary> goda-filer-lsp ADDR" (LSPCommand), it is the stdio of a language
+// client, relayed to the language server at ADDR, and it exits there: for
+// the clients that start their server as a command.
 func Plugin(opts Options) sdk.Plugin {
+	if len(os.Args) >= 2 && os.Args[1] == LSPCommand {
+		os.Exit(relayLSP(os.Args[2:]))
+	}
 	p := &plugin{cancels: map[int]context.CancelFunc{}}
 	p.s = filer.NewSession(filer.Options{
 		Backends:    opts.Backends,
@@ -91,33 +99,101 @@ func (p *plugin) diagnostics(bufs []filer.BufProblems) {
 	}
 }
 
-// listen starts the language server, once: on a Unix socket of this
-// process ({pipe}), or on TCP of the loopback on MS-Windows ({host, port}).
-func (p *plugin) listen() (map[string]any, error) {
+// LSPCommand is the first argument of the binary that makes it the relay
+// of a language client to the server (Plugin).
+const LSPCommand = "goda-filer-lsp"
+
+// listen starts the language server, once: on a Unix socket ({pipe}), or
+// on TCP of the loopback on MS-Windows ({host, port}). cmd is the command
+// that relays a client's stdio to it. The socket is named by owner, the
+// process of the editor (this process when 0), so that it stays where it
+// is when the editor starts this process again: the relays of the clients
+// find it there.
+func (p *plugin) listen(owner int) (map[string]any, error) {
 	p.lspOnce.Do(func() {
-		var l net.Listener
+		var (
+			l    net.Listener
+			addr string
+		)
 		if runtime.GOOS == "windows" {
 			l, p.lspErr = net.Listen("tcp", "127.0.0.1:0")
 			if p.lspErr == nil {
 				a := l.Addr().(*net.TCPAddr)
 				p.lspAddr = map[string]any{"host": "127.0.0.1", "port": a.Port}
+				addr = "tcp:" + a.String()
 			}
 		} else {
 			var dir string
 			if dir, p.lspErr = userdir.Make(); p.lspErr == nil {
 				removeDeadSockets(dir)
-				sock := filepath.Join(dir, fmt.Sprintf("lsp-%d.sock", os.Getpid()))
-				l, p.lspErr = lsp.Listen("unix:" + sock)
+				name := fmt.Sprintf("lsp-%d.sock", os.Getpid())
+				if owner > 0 {
+					name = fmt.Sprintf("lsp-e%d.sock", owner)
+				}
+				sock := filepath.Join(dir, name)
+				l, p.lspErr = listenRetry("unix:" + sock)
 				p.lspAddr = map[string]any{"pipe": sock}
+				addr = "unix:" + sock
 			}
 		}
 		if p.lspErr != nil {
 			p.lspAddr = nil
 			return
 		}
+		if exe, err := os.Executable(); err == nil {
+			p.lspAddr["cmd"] = []string{exe, LSPCommand, addr}
+		}
 		go p.lsp.Serve(l)
 	})
 	return p.lspAddr, p.lspErr
+}
+
+// listenRetry is lsp.Listen, tried again for a while when a server
+// listens there: the process of the editor before this one, ending.
+func listenRetry(addr string) (net.Listener, error) {
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		l, err := lsp.Listen(addr)
+		if err == nil || time.Now().After(deadline) {
+			return l, err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// relayLSP relays stdin and stdout to the language server at args[0]
+// (unix:PATH or tcp:HOST:PORT), tried for a while when nobody listens
+// there yet (the editor starting this process again), and returns the
+// exit code: 0 when either side ends.
+func relayLSP(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintf(os.Stderr, "usage: %s %s unix:PATH|tcp:HOST:PORT\n", os.Args[0], LSPCommand)
+		return 2
+	}
+	network, addr, ok := strings.Cut(args[0], ":")
+	if !ok || network != "unix" && network != "tcp" {
+		fmt.Fprintf(os.Stderr, "%s: %q: write it as unix:PATH or tcp:HOST:PORT\n", LSPCommand, args[0])
+		return 2
+	}
+	var (
+		c   net.Conn
+		err error
+	)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		if c, err = net.Dial(network, addr); err == nil || time.Now().After(deadline) {
+			break
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", LSPCommand, err)
+		return 1
+	}
+	defer c.Close()
+	done := make(chan struct{}, 2)
+	go func() { io.Copy(c, os.Stdin); done <- struct{}{} }()
+	go func() { io.Copy(os.Stdout, c); done <- struct{}{} }()
+	<-done
+	return 0
 }
 
 // removeDeadSockets removes the sockets of the language servers of
@@ -359,22 +435,24 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			p.s.Discard(id)
 			return nil, nil
 		},
-		// lsp(buf, uri) -> {pipe} or {host, port}: where the language
-		// server of the filer buffers listens (started at the first call),
-		// for buf, whose document the server knows by uri (its new lines
-		// are completed by it). buf and uri may be left out.
+		// lsp(buf, uri, owner) -> {pipe, cmd} or {host, port, cmd}: where
+		// the language server of the filer buffers listens (started at the
+		// first call), for buf, whose document the server knows by uri (its
+		// new lines are completed by it). cmd relays a client's stdio to it.
+		// owner is the process of the editor, which names the socket (see
+		// listen). All may be left out.
 		"lsp": func(_ context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
-				buf int
-				uri string
+				buf, owner int
+				uri        string
 			)
-			if err := sdk.DecodeArgs(params, sdk.Optional(&buf), sdk.Optional(&uri)); err != nil {
+			if err := sdk.DecodeArgs(params, sdk.Optional(&buf), sdk.Optional(&uri), sdk.Optional(&owner)); err != nil {
 				return nil, err
 			}
 			if buf > 0 && uri != "" {
 				p.s.SetDoc(buf, lsp.Key(uri))
 			}
-			return p.listen()
+			return p.listen(owner)
 		},
 		// read(spec) -> {data, read_only, path}; write(spec, data): a file
 		// of a backend with no local path, in a buffer. data is base64:

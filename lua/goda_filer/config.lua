@@ -12,7 +12,7 @@
 --                             problems with vim.diagnostic only
 --   g:goda_filer_bufname      a function(target) -> name or nil: the name
 --                             of the buffer a spec is opened in (nil: the
---                             default, goda-filer://{spec})
+--                             default, goda-filer:///{spec})
 --
 -- The icons, the trash and the Git status are not options but plugins
 -- (lua/goda_filer/plugin.lua, and the Go package plugins).

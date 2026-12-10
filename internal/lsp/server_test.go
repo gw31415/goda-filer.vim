@@ -182,6 +182,61 @@ func TestURIFromName(t *testing.T) {
 	}
 }
 
+// The same document, however a client writes its URI: escaped or not,
+// and with its empty authority or without it (vscode-uri, coc.nvim).
+func TestKey(t *testing.T) {
+	want := key("goda-filer:///local:/tmp/a b")
+	for _, uri := range []string{
+		"goda-filer:///local:/tmp/a%20b",
+		"goda-filer:/local%3A/tmp/a%20b",
+		"goda-filer:/local:/tmp/a b",
+	} {
+		if got := key(uri); got != want {
+			t.Errorf("%q: %q, want %q", uri, got, want)
+		}
+	}
+	if key("goda-filer://local:/tmp") == key("goda-filer:/tmp") {
+		t.Error("an authority dropped")
+	}
+}
+
+// A client that writes the URI another way (coc.nvim: "goda-filer:/..."
+// for "goda-filer:///...") gets the diagnostics by its own URI, related
+// lines too.
+func TestPublishClientURI(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "c.sock")
+	l, err := Listen("unix:" + sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New("test", nil)
+	go s.Serve(l)
+	defer s.Close()
+	c := dial(t, "unix", sock)
+	c.request("initialize", map[string]any{})
+	mine := "goda-filer:/local%3A/tmp"
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": mine, "text": "/1 a\n/2 a\n"}})
+	name := "goda-filer:///local:/tmp"
+	s.Publish(name, []Diagnostic{{
+		Range: RangeOf(1, 3, 4), Message: "two lines",
+		RelatedInformation: []RelatedInformation{{Location: Location{URI: name, Range: RangeOf(0, 3, 4)}}},
+	}})
+	m := c.read()
+	p := m["params"].(map[string]any)
+	d := p["diagnostics"].([]any)[0].(map[string]any)
+	rel := d["relatedInformation"].([]any)[0].(map[string]any)["location"].(map[string]any)
+	if p["uri"] != mine || rel["uri"] != mine {
+		t.Fatalf("got %v", m)
+	}
+	// Closed: its diagnostics are taken back.
+	c.notify("textDocument/didClose", map[string]any{"textDocument": map[string]any{"uri": mine}})
+	m = c.read()
+	p = m["params"].(map[string]any)
+	if p["uri"] != mine || len(p["diagnostics"].([]any)) != 0 {
+		t.Fatalf("closed: got %v", m)
+	}
+}
+
 // Publish: the diagnostics of a document, with a related line.
 func TestPublish(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "r.sock")
@@ -205,6 +260,49 @@ func TestPublish(t *testing.T) {
 	rel := d["relatedInformation"].([]any)[0].(map[string]any)["location"].(map[string]any)
 	if d["code"] != "duplicate" || d["source"] != "goda-filer" || rel["uri"] != uri || fmt.Sprint(chars(t, m)) != "[3 4]" {
 		t.Fatalf("got %v", m)
+	}
+}
+
+// A client that stops reading does not hold Publish (called with the
+// filer held), and one that reads slowly gets the last diagnostics.
+func TestPublishSlowClient(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	l, err := Listen("unix:" + sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New("test", nil)
+	go s.Serve(l)
+	defer s.Close()
+	uri := "goda-filer:///local:/tmp"
+	open := func() *client {
+		c := dial(t, "unix", sock)
+		c.request("initialize", map[string]any{})
+		c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "text": "/1 a\n"}})
+		c.request("shutdown", nil) // answered after didOpen: it is open
+		return c
+	}
+	open() // never read again
+	fast := open()
+	big := strings.Repeat("x", 4096)
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 4*sendQueue; i++ {
+			s.Publish(uri, []Diagnostic{{Range: RangeOf(0, 0, 1), Message: big}})
+		}
+		s.Publish(uri, nil)
+		close(done)
+	}()
+	for {
+		m := fast.read()
+		if ds, ok := m["params"].(map[string]any)["diagnostics"].([]any); ok && len(ds) == 0 {
+			break
+		}
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Publish waits for the client that does not read")
 	}
 }
 

@@ -5,8 +5,9 @@
 " autoload/goda_filer/internal/host.vim).
 let s:open = "require('goda_filer')._both('open', _A[1], _A[2])"
 let s:open_file = "require('goda_filer')._both('open_file', _A[1], _A[2])"
+let s:lsp_info = "require('goda_filer').lsp_info() or require('goda_filer.host').NIL"
 if !has('nvim')
-  call goda_filer#internal#host#for_vim(s:, ['open', 'open_file'])
+  call goda_filer#internal#host#for_vim(s:, ['open', 'open_file', 'lsp_info'])
 endif
 
 " Build the binary from g:goda_filer#config_dir (by default "goda-filer" in
@@ -19,6 +20,16 @@ endfunction
 " starts it for something else (as lua/goda_filer/mount.lua does).
 function! goda_filer#binary() abort
   return goda_filer#internal#goda#binary()
+endfunction
+
+" The language server of the filer, for a language client of your own:
+" {cmd, pipe (or host and port), scheme, filetypes}, the server started;
+" v:null after a warning when it cannot be, or with g:goda_filer_lsp false.
+" cmd is the command that relays the client's stdio to the server; the
+" documents are the filer buffers, by their names as they are. The same as
+" require('goda_filer').lsp_info() (:help goda-filer-lsp-clients).
+function! goda_filer#lsp_info() abort
+  return luaeval(s:lsp_info)
 endfunction
 
 " Open the directory spec in the current window: "local:/home/me",

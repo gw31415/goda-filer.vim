@@ -14,8 +14,8 @@
 ## 使い方
 
 ```vim
-edit goda-filer://gitlog:~/src/proj
-edit goda-filer://gittree:~/src/proj:main
+edit goda-filer:///gitlog:~/src/proj
+edit goda-filer:///gittree:~/src/proj:main
 ```
 
 保存の前にはいつも確認が出ます。書き換える前の HEAD は `ORIG_HEAD` に残るので、`git reset --keep ORIG_HEAD` で戻せます。

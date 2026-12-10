@@ -18,8 +18,14 @@ In Vim, `plugin/goda_filer.vim` and `autoload/goda_filer.vim` route the
 
 ## Differences from Neovim (user-visible)
 
-- No language client: the problems of a filer buffer are shown after their
-  lines, as with `g:goda_filer_lsp` false, with no completion and no hover.
+- No language client of its own (by decision: LSP only, no UI of the
+  adapter's own). With `g:goda_filer_lsp` true (default) the server runs
+  and the user connects a client: coc.nvim with `additionalSchemes`
+  (`:help goda-filer-lsp-clients`); yegappan/lsp, vim-lsp and ALE treat a
+  name with a scheme as remote and do not connect. With it false, the
+  problems are text properties after their lines (the fallback, as
+  `vim.diagnostic` is in Neovim). `test/vim/lsp_client.vim` is a client
+  of Vim's LSP channels used by the e2e test.
 - The hidden IDs are hidden by the syntax only: with `'syntax'` off they
   show.
 - `ZZ` is not detected (no `on_typed` in the Vim adapter), so `ZZ` in a

@@ -196,7 +196,7 @@ Plug 'gw31415/goda-filer.vim', { 'do': ':call goda_filer#build()' }
 
 ### goda_filer バッファを開く
 
-`goda_filer#open` 関数を呼ぶか、`:edit goda-filer://……` 形式を使います。
+`goda_filer#open` 関数を呼ぶか、`:edit goda-filer:///……` 形式を使います。
 
 1. `goda_filer#open` 関数の場合
 
@@ -206,12 +206,12 @@ call goda_filer#open('rclone:gdrive:docs')   " rclone のリモート（rclonefs
 call goda_filer#open('gitstatus:~/src/proj') " Git の status（gitstatus）
 ```
 
-2. `:edit goda-filer://……` 形式の場合
+2. `:edit goda-filer:///……` 形式の場合
 
 ```vim
-edit goda-filer://local:~/src
-edit goda-filer://rclone:gdrive:docs
-edit goda-filer://gitstatus:~/src/proj
+edit goda-filer:///local:~/src
+edit goda-filer:///rclone:gdrive:docs
+edit goda-filer:///gitstatus:~/src/proj
 ```
 
 `local:` のほかは、そのプラグインを入れたときに使えます。
@@ -274,6 +274,29 @@ func main() {
 ```
 
 使う rclone のバックエンドは `main.go` の `import` で選びます。独自のバックエンドやアイコンの足し方は [docs/plugins.md](docs/plugins.md) を参照してください。
+
+### Vim で診断・補完・ホバーを使う（coc.nvim）
+
+保存できない編集の診断、補完、ホバーは、goda-filer の言語サーバー（LSP）が出します。Neovim では goda-filer が組み込みの LSP クライアントでつなぐので、設定は要りません。Vim には LSP クライアントが組み込まれていないので、[coc.nvim](https://github.com/neoclide/coc.nvim) でつなぎます。
+
+coc.nvim が要るのは、ファイラのバッファの名前（`goda-filer:///local:/home/me`）を、そのまま文書の URI として送れる Vim のクライアントが coc.nvim だけだからです。ほかのクライアントは、名前に scheme が付いたバッファを「リモートのファイル」とみなします。そのため、URI を `file://` に変えてしまう（yegappan/lsp、ALE）か、サーバーを起動しません（vim-lsp）。
+
+```vim
+" ファイラのバッファを初めて開いたときに、goda-filer の言語サーバーを coc.nvim に登録する
+autocmd FileType goda_filer ++once call s:goda_filer_coc()
+function! s:goda_filer_coc() abort
+  let info = goda_filer#lsp_info()
+  if info is v:null
+    return
+  endif
+  call coc#config('languageserver.goda-filer', #{
+        \ command: info.cmd[0], args: info.cmd[1:],
+        \ filetypes: info.filetypes,
+        \ additionalSchemes: [info.scheme]})
+endfunction
+```
+
+`additionalSchemes` は、coc.nvim が `file` 以外の scheme の文書もサーバーに渡すために要ります。coc.nvim がないと、Vim では問題が表示されません。問題だけでも見たいときは `let g:goda_filer_lsp = v:false` にすると、行の後ろに出ます（補完とホバーは使えません）。詳しくは `:help goda-filer-lsp-clients` を参照してください。
 
 ## ドキュメント
 

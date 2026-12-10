@@ -74,7 +74,7 @@ rclone はアーカイブを読むが書かないので、中を変える保存�
 
 隠しファイル（|<Plug>(goda-filer-toggle-hidden)|）は "." で始まる名前。
 
-ファイルにはローカルのパスが無い。ファイラで開くと "goda-filer://{spec}" と
+ファイルにはローカルのパスが無い。ファイラで開くと "goda-filer:///{spec}" と
 いう名前のバッファになり、|:write| で書き戻す（|goda_filer#open_file()|）。
 OS のアプリで開くにはマウントする（|goda-filer-mount|）。ゴミ箱のプラグイン
 （|goda-filer-trash|）はローカルのパスのある項目だけに効くので、消した項目は

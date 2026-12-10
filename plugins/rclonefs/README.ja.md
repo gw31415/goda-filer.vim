@@ -14,9 +14,9 @@
 ## 使い方
 
 ```vim
-edit goda-filer://rclone:gdrive:docs
+edit goda-filer:///rclone:gdrive:docs
 " アーカイブの中（rclone の archive バックエンドを import したとき）
-edit goda-filer://rclone::archive:/home/me/dl/x.zip
+edit goda-filer:///rclone::archive:/home/me/dl/x.zip
 ```
 
 ## 設定

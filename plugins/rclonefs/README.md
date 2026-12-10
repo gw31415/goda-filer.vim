@@ -14,9 +14,9 @@ English | [日本語](README.ja.md)
 ## Usage
 
 ```vim
-edit goda-filer://rclone:gdrive:docs
+edit goda-filer:///rclone:gdrive:docs
 " Inside an archive (with rclone's archive backend imported)
-edit goda-filer://rclone::archive:/home/me/dl/x.zip
+edit goda-filer:///rclone::archive:/home/me/dl/x.zip
 ```
 
 ## Setup

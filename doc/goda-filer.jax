@@ -23,6 +23,7 @@ INTERFACE			|goda-filer-interface|
   AUTOCMDS			  |goda-filer-events|
   HIGHLIGHTS			  |goda-filer-highlights|
 LANGUAGE SERVER			|goda-filer-lsp|
+  自分の言語クライアント	  |goda-filer-lsp-clients|
 BUILT-IN PLUGINS		|goda-filer-backends|
   local				  |goda-filer-local|
 CONFIGURATION MODULE		|goda-filer-config|
@@ -100,7 +101,7 @@ USAGE                                                       *goda-filer-usage*
 
 ディレクトリを今のウィンドウに開く。|:edit| と同じ開き方をする。 >vim
 	:call goda_filer#open('local:' .. getcwd())
-	:edit goda-filer://local:~/src
+	:edit goda-filer:///local:~/src
 <
 開くキーは自分で割り当てる。 >vim
 	nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
@@ -248,22 +249,25 @@ undo は編集だけのもので、保存は undo で戻らない。バッファ
 ------------------------------------------------------------------------------
 バッファの名前                                        *goda-filer-buffer-name*
 
-ファイラのバッファの名前は "goda-filer://{spec}"。同じ spec の 2 つ目のバッ
-ファ（|goda_filer.open()| に "new"）は "goda-filer://2/{spec}"、3 つ目は
-"goda-filer://3/{spec}"（spec は domain から始まるので数字にはならない）。こ
-の名前はプラグインが読む（|BufReadCmd|）ので、|:edit|・|:split|・セッション
-（|:mksession|）で使える。|:read| はその名前のファイルの中身を読む。別の書き
+ファイラのバッファの名前は "goda-filer:///{spec}"。同じ spec の 2 つ目のバッ
+ファ（|goda_filer.open()| に "new"）は "goda-filer:///2/{spec}"、3 つ目は
+"goda-filer:///3/{spec}"（spec は domain から始まるので数字にはならない）。
+スラッシュが 3 つなのは、どの spec でも名前が URI になるようにするため（言語
+クライアントはバッファの名前を文書の URI にする。|goda-filer-lsp-clients|）。
+この名前はプラグインが読む（|BufReadCmd|）ので、|:edit|・|:split|・セッショ
+ン（|:mksession|）で使える。前の形の "goda-filer://{spec}"（スラッシュ 2 つ）
+も読み、ディレクトリは今の形の名前のバッファになる。|:read| はその名前のファイルの中身を読む。別の書き
 方の spec（"local:~/src"、末尾の "/"）は、ファイラが書く形の spec のバッフ
 ァになる。ファイラのバッファは自分の名前でだけ保存する。|:saveas| と
 ":write {別の名前}" は断る。
 
 ローカルのパスの無いバックエンドのファイル（リモートのファイル）は
-"goda-filer://{spec}" という名前のバッファに開き、|:write| で書き戻す。ロー
+"goda-filer:///{spec}" という名前のバッファに開き、|:write| で書き戻す。ロー
 カルのパスのあるファイルは、"goda-filer://" から開いてもそのパスで開く。名
 前を変えるには |g:goda_filer_bufname| を設定する。
 
 この名前は、どのバッファからでも書くコマンドのファイル名に使える。
-":write goda-filer://{spec}"、":{range}write"、":write >>"、|:saveas|（その
+":write goda-filer:///{spec}"、":{range}write"、":write >>"、|:saveas|（その
 バッファはそのファイルの編集になる）。|++opt|（++enc、++ff）もファイルと同
 じに効く。バックエンドのファイルをパスへ |:saveas| や |:file| すると、その
 パスの普通のバッファになる。
@@ -390,6 +394,19 @@ open_file({spec} [, {opts}])
 	む。まだ無い名前は空のバッファになり、|:write| で作る（新しいファイル
 	の |:edit| と同じ）。バッファを返す。失敗したら nil とエラー
 	（goda_filer#open_file() は表示する）。
+
+                                                       *goda_filer#lsp_info()*
+                                                       *goda_filer.lsp_info()*
+goda_filer#lsp_info()
+lsp_info()
+	自分の言語クライアントからファイラの言語サーバーにつなぐための情報
+	（|goda-filer-lsp-clients|）: {cmd, pipe（MS-Windows では host と
+	port）, scheme, filetypes}。サーバーがまだなら起動する。cmd はクライア
+	ントの標準入出力をサーバーへ中継するコマンド（リスト）、pipe はサーバー
+	の Unix ソケット、scheme は文書の URI の scheme（"goda-filer"）、
+	filetypes はファイラのバッファの filetype（["goda_filer"]）。起動でき
+	ないときと |g:goda_filer_lsp| が偽のときは nil（Vim script では
+	v:null）。
 
                                                         *goda_filer.resolve()*
 resolve({spec})
@@ -579,9 +596,11 @@ g:goda_filer_confirm
 
                                                             *g:goda_filer_lsp*
 g:goda_filer_lsp
-	真なら、ファイラのバッファをファイラの言語サーバーにつなぐ
-	（|goda-filer-lsp|）。偽なら問題を |vim.diagnostic| だけで出し、補完と
-	ホバーは無い。
+	真なら、ファイラの言語サーバーを起動してファイラのバッファをつなぐ
+	（|goda-filer-lsp|）。問題は言語サーバーの診断としてだけ出る。偽なら言
+	語サーバーを使わず、問題をエディタに直に出す（Neovim は
+	|vim.diagnostic|、Vim は行の後ろ）。補完とホバーは無い。両方のエディ
+	タで同じ。
 	Default: v:true
 
                                                         *g:goda_filer_bufname*
@@ -665,6 +684,20 @@ User GodaFilerSaved
 	に残した隠れた ".goda-filer-..." の項目（確かめるため）。保存のあと
 	バッファは読み直すので、済まなかった段の行は消える。
 
+                                                          *GodaFilerLspAttach*
+User GodaFilerLspAttach
+	ファイラのバッファを言語サーバーにつないだ（|goda-filer-lsp|）。data
+	は {buf, uri, cmd, pipe}（MS-Windows では pipe の代わりに host と
+	port）。uri はそのバッファの文書の URI（バッファの名前そのもの）、cmd
+	と pipe は |goda_filer.lsp_info()| と同じ。開いたとき・読み直したと
+	き・名前が変わったとき・Go の側を起動し直したときに、同じバッファに何
+	度も来る。|g:goda_filer_lsp| が偽なら来ない。
+
+                                                          *GodaFilerLspDetach*
+User GodaFilerLspDetach
+	ファイラのバッファを言語サーバーから外した（名前が変わる前と、バッフ
+	ァが消えるとき）。data は {buf, uri}。uri はつないでいたときの URI。
+
 マウントのイベント（|GodaFilerMount|、|GodaFilerUnmount|）は
 |goda-filer-mount-events|。
 
@@ -700,8 +733,10 @@ Git の組み込みのプラグインのグループ（GodaFilerGit...）は
 ==============================================================================
 LANGUAGE SERVER                                               *goda-filer-lsp*
 
-Go の側は自前の言語サーバーを持つ。ファイラのバッファは |vim.lsp.start()|
-で "goda-filer" という名前のクライアントとしてつながる。設定は要らない。
+Go の側は自前の言語サーバーを持つ。Neovim では、ファイラのバッファは
+|vim.lsp.start()| で "goda-filer" という名前のクライアントとしてつながる。設
+定は要らない。Vim には言語クライアントが無いので、自分のクライアントをつなぐ
+（|goda-filer-lsp-clients|）。
 
   診断		保存できない編集（duplicate、exists、read-only、bad-edit な
 		ど）と警告を、編集している間に出す。exists と read-only は保
@@ -718,7 +753,63 @@ Go の側は自前の言語サーバーを持つ。ファイラのバッファ�
 	vim.diagnostic.config({ virtual_text = false },
 	  vim.lsp.diagnostic.get_namespace(c.id))
 <
-つながない場合（|g:goda_filer_lsp| が偽、Vim）は、問題だけを出す。
+|g:goda_filer_lsp| が偽なら言語サーバーを使わず、問題だけをエディタに直に出
+す（Neovim は |vim.diagnostic|、Vim は行の後ろ）。
+
+------------------------------------------------------------------------------
+自分の言語クライアント                                *goda-filer-lsp-clients*
+
+Vim の言語クライアント（や Neovim でほかのクライアント）は、
+|goda_filer#lsp_info()| が返すコマンドでつなぐ。つなぐと、診断・補完・ホバー
+が Neovim と同じに出る。
+
+  コマンド	cmd: "{バイナリ} goda-filer-lsp unix:{ソケット}"。クライアン
+		トの標準入出力をサーバーへ中継する。サーバーがまだ待っていな
+		ければ 10 秒まで待ち、どちらかが閉じたら終わる
+  filetype	"goda_filer"
+  文書		ファイラのバッファ。URI はバッファの名前そのもの
+		（"goda-filer:///local:/home/me"。|goda-filer-buffer-name|）
+  文字の位置	UTF-8 のバイト（positionEncodings に "utf-8" があるとき）、
+		なければ UTF-16
+  初期化	initializationOptions もワークスペースのフォルダも要らない
+
+クライアントは、バッファの名前を書き換えずに文書の URI にするものでなければ
+ならない。Vim のクライアントの多くは、名前に scheme の付いたバッファ
+（"goda-filer:///..."）をリモートのファイルとみなし、URI を "file://" に変え
+るか、サーバーを起動しない。そのため、Vim では coc.nvim を使う。試した結果
+（2026-12）:
+
+  coc.nvim	つながる（additionalSchemes に "goda-filer" を足す）
+  yegappan/lsp	つながらない（URI を "file://" にし、scheme の付いた名前の
+		バッファを飛ばす）
+  vim-lsp	つながらない（scheme の付いた名前のバッファではサーバーを起
+		動しない）
+  ALE		つながらない（URI を変える）
+
+coc.nvim の例。ファイラのバッファを初めて開いたときにサーバーを登録する。
+additionalSchemes は、coc.nvim が "file" 以外の scheme の文書もサーバーに渡す
+ために要る。 >vim
+	autocmd FileType goda_filer ++once call s:goda_filer_coc()
+	function! s:goda_filer_coc() abort
+	  let info = goda_filer#lsp_info()
+	  if info is v:null
+	    return
+	  endif
+	  call coc#config('languageserver.goda-filer', #{
+	        \ command: info.cmd[0], args: info.cmd[1:],
+	        \ filetypes: info.filetypes,
+	        \ additionalSchemes: [info.scheme]})
+	endfunction
+<
+ソケットは $TMPDIR/goda-filer-{uid}/lsp-e{エディタの pid}.sock（$TMPDIR が
+無ければ /tmp）。$TMPDIR は goda.vim が Go の側を起動したときの、エディタの
+環境のもの。クライアントの側でパスを組み立てず、cmd か pipe を使う。エディタ
+の pid で決まるので、Go の側を起動し直しても（|goda_filer#build()|）同じ場所
+になる。そのとき中継は一度終わるので、クライアントがサーバーを起動し直す。
+
+MS-Windows ではサーバーは 127.0.0.1 の TCP で待つ（cmd は
+"... goda-filer-lsp tcp:127.0.0.1:{port}"）。TCP には認証が無く、同じマシン
+のほかのユーザーもつなげる。
 
 ==============================================================================
 BUILT-IN PLUGINS                                         *goda-filer-backends*
@@ -820,8 +911,9 @@ VIM                                                           *goda-filer-vim*
 Vim（9.2 以降、|+lua| 付き。LuaJIT と Lua 5.4 で試している）でも動く。
 'encoding' は "utf-8" にする。Neovim との違い:
 
-- 言語クライアントが無い。問題は行の後ろに出し（|g:goda_filer_lsp| が偽のと
-  きと同じ）、補完とホバーは無い。
+- 言語クライアントが無い。|g:goda_filer_lsp| が真（既定）なら、言語サーバー
+  に自分のクライアントをつなぐ（|goda-filer-lsp-clients|）。つなぐまで問題は
+  見えない。偽なら問題は行の後ろに出て、補完とホバーは無い。
 - 隠れた ID は syntax で隠すので、'syntax' を切ると見える。
 - |ZZ| を見分けないので、ファイラのバッファでの |ZZ| は保存だけして、ウィン
   ドウは残る（|goda-filer-save|）。|:wq| と |:x| は閉じる。
@@ -839,7 +931,8 @@ Vim（9.2 以降、|+lua| 付き。LuaJIT と Lua 5.4 で試している）で�
                                                         *g:Goda_filer_bufname*
                                                         *g:Goda_filer_confirm*
 - User のイベント（|goda-filer-events|）のデータは、
-  require('goda_filer.host').autocmd() で足したコールバックにだけ届く。
+  require('goda_filer.host').autocmd() で足したコールバックにだけ届く。言語
+  サーバーの情報は |goda_filer#lsp_info()| で読む。
 - このヘルプの Lua の例は Neovim の API で書いている。Vim では、両方のエディ
   タにある require('goda_filer.host') で書く。nvim_buf_get_name() は
   buf_name(buf)、nvim_create_autocmd() は autocmd()（グループは augroup() の
