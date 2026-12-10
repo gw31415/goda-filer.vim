@@ -1,7 +1,9 @@
 // The binary of the e2e tests: local files and the rclone memory remote
 // (also as "ro", read-only, as "cpl", local files whose new lines are
 // completed, and as "slow", local files that list and write slowly, as a
-// remote far away, a part at a time), the history of a Git repository (gitlog:,
+// remote far away, a part at a time; as "slowopen", the same, slow to open
+// too; as "nest", local files whose directories "*.nest" hold the root
+// "slowopen:" of themselves, nested), the history of a Git repository (gitlog:,
 // gittree:, gitdiff:), and no trash (deletes are for good). It serves the
 // mounts of lua/goda_filer/mount.lua too.
 package main
@@ -37,6 +39,9 @@ func main() {
 			"mounts": mount.ListOpener(),
 			"cpl":    completing(local.Opener()),
 			"slow":   slowly(local.Opener()),
+			// (Not in a test of resolve: it would wait.)
+			"slowopen": openSlowly(slowly(local.Opener())),
+			"nest":     nesting(local.Opener()),
 		},
 		Markers: []plugins.Marker{plugins.Late(lateMarker{})},
 	}
@@ -97,7 +102,45 @@ func (completer) Complete(ctx context.Context, dir, text string) ([]backend.Choi
 var (
 	_ backend.Completer = completer{}
 	_ backend.Pager     = slow{}
+	_ backend.Nester    = nester{}
 )
+
+// openSlowly opens what o opens, after slowDelay (a remote far away).
+func openSlowly(o backend.Opener) backend.Opener {
+	return backend.OpenerFunc(func(ctx context.Context, p string) (backend.Root, error) {
+		if err := wait(ctx); err != nil {
+			return backend.Root{}, err
+		}
+		return o.OpenRoot(ctx, p)
+	})
+}
+
+// nesting opens what o (local files) opens, as a backend whose directories
+// "*.nest" hold the root "slowopen:" of themselves ("missing.nest": a root
+// that cannot be opened).
+func nesting(o backend.Opener) backend.Opener {
+	return backend.OpenerFunc(func(ctx context.Context, p string) (backend.Root, error) {
+		r, err := o.OpenRoot(ctx, p)
+		if err == nil {
+			r.B = nester{r.B}
+		}
+		return r, err
+	})
+}
+
+type nester struct{ backend.Backend }
+
+func (n nester) Unwrap() backend.Backend { return n.Backend }
+
+func (nester) Nest(p string) (string, bool) {
+	switch base := backend.Base(p); {
+	case base == "missing.nest":
+		return "slowopen:/" + p + "/nothing-here", true
+	case strings.HasSuffix(base, ".nest"):
+		return "slowopen:/" + p, true
+	}
+	return "", false
+}
 
 // slowDelay is how long a List, a Put and a Mkdir of "slow" take.
 const slowDelay = 400 * time.Millisecond

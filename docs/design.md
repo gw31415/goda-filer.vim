@@ -88,7 +88,8 @@ Opening the nested root is part of the listing of the expand (or of the
 open, for the entry's spec), so it runs in the background like any
 listing (below): a slow opener never holds the editor. The root's
 listing is the one that pages (`partDir` is the nested root, not the
-entry).
+entry). The e2e test uses `nest:` of test/goda, whose `*.nest`
+directories hold `slowopen:` (slow to open and to list) of themselves.
 
 ## Errors and the language server
 

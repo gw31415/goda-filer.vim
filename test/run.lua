@@ -3005,6 +3005,41 @@ run('the parts of a reading dropped go with it', function ()
   check('nothing left', filer.status().loading, {})
 end)
 
+-- "nest" holds "slowopen:" of each "*.nest" directory, slow to open and to
+-- list (a part at a time).
+run('a nest slow to open is opened in the background', function ()
+  local dir = tmp .. '/nest1'
+  write(dir, { 'box.nest/a', 'box.nest/b', 'missing.nest/', 'top' })
+  local buf = filer.open('nest:' .. dir)
+  check('read', shown(buf), { 'box.nest/', 'missing.nest/', 'top' })
+  watching(function (events, msgs)
+    vim.api.nvim_win_set_cursor(0, { find(buf, 'box.nest/'), 0 })
+    local start = vim.uv.hrtime()
+    act.toggle()
+    check('not waited for', (vim.uv.hrtime() - start) / 1e6 < 350, true)
+    check('pending', loading(), true)
+    check('the lines stay', shown(buf), { 'box.nest/', 'missing.nest/', 'top' })
+    vim.wait(4000, function () return not loading() end, 10)
+    check('nested', shown(buf), { 'box.nest/', '  a', '  b', 'missing.nest/', 'top' })
+    check('events', names_of(events), { 'GodaFilerLoading:expand', 'GodaFilerLoaded:expand' })
+    local e = filer.entry(buf, find(buf, 'box.nest/'))
+    check('its nest', e and e.nest, 'slowopen:' .. dir .. '/box.nest')
+    local a = filer.entry(buf, find(buf, 'a'))
+    check('a line of the nest', a and a.spec, 'slowopen:' .. dir .. '/box.nest/a')
+    -- A root that cannot be opened: said, the line closed.
+    vim.api.nvim_win_set_cursor(0, { find(buf, 'missing.nest/'), 0 })
+    start = vim.uv.hrtime()
+    act.toggle()
+    check('missing: not waited for', (vim.uv.hrtime() - start) / 1e6 < 350, true)
+    vim.wait(4000, function () return not loading() end, 10)
+    check('missing: closed', shown(buf), { 'box.nest/', '  a', '  b', 'missing.nest/', 'top' })
+    check('missing: told', #msgs == 1 and msgs[1]:find('nothing-here', 1, true) ~= nil, true)
+    check('missing: not modified', changed(buf), false)
+  end)
+  vim.cmd('enew!')
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')
