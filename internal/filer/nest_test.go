@@ -1328,6 +1328,18 @@ func TestNestGoneInside(t *testing.T) {
 		{Buf: 3, Lines: in.lines, Visible: in.visible},
 	}, 3)
 	eq(t, list(t, clone), []string{"f.txt", "sub/", "sub/g.txt"})
+
+	// Shown in a buffer above the root: refused there all the same.
+	s, b, p = start()
+	p.expand("top/")
+	p.expand("clone/")
+	p.del("f.txt")
+	b.del("a/")
+	refused(s, "a deletion in the root shown from above", []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: p.lines, Visible: p.visible},
+	}, 2)
+	eq(t, list(t, clone), []string{"f.txt", "sub/", "sub/g.txt"})
 }
 
 // editLocalShelf is a localShelf saved as a whole (as editShelf is).
@@ -1386,18 +1398,24 @@ func TestNestGoneTwoLocals(t *testing.T) {
 	}
 }
 
-// Two hosts of one root, one cut with its lines: a line deleted under
-// the other is deleted (the root stays, held by it), not dropped with the
-// host gone.
-func TestNestTwoHostsOneLeaves(t *testing.T) {
+// Two hosts of one root, the other opened once and closed: cut with the
+// lines under it, a host leaves alone (what was under it is not deleted
+// one by one from the root the other holds).
+func TestNestTwoHostsOtherClosed(t *testing.T) {
 	s, es, b, dirA, _ := openEditShelf(t)
 	es.nests["b"] = "local:" + dirA
 	b.render()
-	b.expand("a/")
 	b.expand("b/")
+	b.expanded = nil
+	b.render()
+	b.expand("a/")
 	i := b.find("a/")
 	b.lines = slices.Delete(b.lines, i, i+3)
-	b.del("f.txt")
-	save(t, s, b)
-	eq(t, list(t, dirA), []string{"sub/", "sub/g.txt"})
+	p, err := s.Plan(ctx, []filer.Edit{{Buf: 1, Lines: b.lines, Visible: b.visible}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, opsOf(p), []string{"edit drop a"})
+	s.Discard(p.ID)
+	eq(t, list(t, dirA), []string{"f.txt", "sub/", "sub/g.txt"})
 }

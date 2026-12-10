@@ -119,7 +119,10 @@ func (r *run) do(p *Plan) error {
 		if op.pl == nil || op.edit != nil || op.node == nil || (op.Kind != "copy" && op.Kind != "move") {
 			continue
 		}
-		if r.destroyed(op.node, map[int]bool{}) || (op.Kind == "copy" && r.goneIn(op)) {
+		// A copy within one backend is made beside its source (not where
+		// it goes: in itself, perhaps), as the next one is.
+		gi := op.Kind == "copy" && r.goneIn(op)
+		if r.destroyed(op.node, map[int]bool{}) || gi && (op.node.Key != op.pl.key || !s.canWrite(op.node.Key) || s.nested(op.node.ID) != nil) {
 			if brought(op, aside) {
 				r.brought[op.pl] = true
 			} else if err := r.aside(op); err != nil {
@@ -129,7 +132,7 @@ func (r *run) do(p *Plan) error {
 			}
 			continue
 		}
-		if op.Kind != "copy" || op.node.Key != op.pl.key || !s.canWrite(op.node.Key) || s.nested(op.node.ID) != nil || untouched(p, op) {
+		if op.Kind != "copy" || op.node.Key != op.pl.key || !s.canWrite(op.node.Key) || s.nested(op.node.ID) != nil || untouched(p, op) && !gi {
 			continue
 		}
 		at := op.node

@@ -382,20 +382,14 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 // the files of the root that was mounted. atPlace: the entries on a line
 // where they are.
 func (s *Session) leftHost(n *Node, shown, atPlace map[int]bool) *Node {
-	var left *Node
 	for h, ns := range s.nests {
-		t := s.nodes[ns.root]
-		if t == nil || t.Key != n.Key || !backend.Within(n.Path, t.Path) {
+		host, t := s.nodes[h], s.nodes[ns.root]
+		if host == nil || t == nil || t.Key != n.Key || !backend.Within(n.Path, t.Path) || !shown[h] || atPlace[h] {
 			continue
 		}
-		if !shown[h] || atPlace[h] {
-			return nil // a host that stays holds it still
-		}
-		if host := s.nodes[h]; host != nil && left == nil {
-			left = host
-		}
+		return host
 	}
-	return left
+	return nil
 }
 
 func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
@@ -404,7 +398,7 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		return nil, err
 	}
 	p := &Plan{lines: a.lines, Bufs: a.bufs, gone: s.goneRoots(ctx, a)}
-	s.checkGoneRoots(a, p.gone, &ps)
+	s.checkGoneRoots(edits, a, p.gone, &ps)
 
 	// The ops, in the order of the lines, then the deletes.
 	simple := true
@@ -1267,18 +1261,23 @@ func (s *Session) goneRoots(ctx context.Context, a *analysis) []goneRoot {
 // checkGoneRoots is checkGoneNests for the roots of goneRoots: a line
 // that goes in one is refused, and a line moved out of a directory one is
 // in (what moves is not what the buffer showed, or no more there), and a
-// buffer of the inside of one that deletes there (what it deletes is gone
-// with the host before).
-func (s *Session) checkGoneRoots(a *analysis, gone []goneRoot, ps *problems) {
+// line deleted in one, or of a directory one is in (what it deletes is
+// gone with the host before), in the buffers that showed it.
+func (s *Session) checkGoneRoots(edits []Edit, a *analysis, gone []goneRoot, ps *problems) {
 	if len(gone) == 0 {
 		return
 	}
-	msg := func(key, p string, g goneRoot) string {
-		at := g.local
+	at := func(g goneRoot) string {
 		if g.key != "" {
-			at = s.display(g.key, g.dir)
+			return s.display(g.key, g.dir)
 		}
-		return fmt.Sprintf("%s is in %s, which %s holds, and this save deletes the line of it: what it holds may go with it. Save the deletion apart, then make this change", s.display(key, p), at, g.host)
+		return g.local
+	}
+	msg := func(key, p string, g goneRoot) string {
+		if s.holdsGone(g, &Node{Key: key, Path: p}) {
+			return fmt.Sprintf("%s has in it %s, which %s holds, and this save deletes the line of it: what it holds may go with it. Save the deletion apart, then make this change", s.display(key, p), at(g), g.host)
+		}
+		return fmt.Sprintf("%s is in %s, which %s holds, and this save deletes the line of it: what it holds may go with it. Save the deletion apart, then make this change", s.display(key, p), at(g), g.host)
 	}
 	for _, pl := range a.lines {
 		if pl.bad || (pl.kind != kNew && pl.kind != kMove && pl.kind != kCopy) {
@@ -1295,23 +1294,19 @@ func (s *Session) checkGoneRoots(a *analysis, gone []goneRoot, ps *problems) {
 			}
 		}
 	}
-	for _, buf := range a.bufs {
-		v, err := s.view(buf)
-		root := (*Node)(nil)
-		if err == nil {
-			root = s.nodes[v.Root]
-		}
-		if root == nil || v.Edited {
-			continue
+	reported := map[int]bool{}
+	for _, n := range a.gone {
+		if editorOf(s.backends[n.Key]) != nil {
+			continue // a line of the Editors' (the host's own, perhaps)
 		}
 		for _, g := range gone {
-			if !s.inGone(g, root.Key, root.Path) {
+			if !s.inGone(g, n.Key, n.Path) && !s.holdsGone(g, n) {
 				continue
 			}
-			for _, n := range a.gone {
-				if n.Key == root.Key && n.Path != root.Path && backend.Within(n.Path, root.Path) {
-					ps.atBuf(buf, "nest-gone", fmt.Sprintf("%s is deleted in this buffer, and it is in the root %s holds, whose line this save deletes: what that holds may be gone before. Save the deletion of %s apart, then this buffer", s.display(n.Key, n.Path), g.host, g.host))
-					break
+			for _, e := range edits {
+				if !reported[e.Buf] && slices.Contains(e.Visible, n.ID) {
+					reported[e.Buf] = true
+					ps.atBuf(e.Buf, "nest-gone", s.display(n.Key, n.Path)+" is deleted in this buffer. "+msg(n.Key, n.Path, g))
 				}
 			}
 			break

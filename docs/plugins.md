@@ -177,8 +177,7 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   refused (`read-only`) if changed, moved or deleted there.
 - A nested node whose host was shown in a saved buffer and left its
   place (its line is gone, or is put elsewhere) is not deleted by itself:
-  it goes with the host, whose backend says what deleting it does. When
-  another host of the same root stays, it is deleted as any line is. The
+  it goes with the host, whose backend says what deleting it does. The
   root is the one the host was opened with, whether
   its spec answers still or not: a mount that ended meanwhile is not a
   reason to delete what was mounted. A host opened once whose spec
@@ -201,8 +200,9 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   refused (`nest-gone`), the nest opened or not: the roots that a deleted
   entry holds, and those held under a deleted directory, are asked of its
   backend (a buffer of the clone opened as a local directory is in one).
-  So is a move of a directory one is in, and a deletion in a buffer of
-  the inside of one. A root is known by its spec and by its local
+  So is a move of a directory one is in, and a deletion of a line in
+  one, or of a directory one is in (refused in the buffers that showed
+  it). A root is known by its spec and by its local
   directory (`Localizer`), so through any domain that serves it. A copy
   of what has such a root in it, or a line the edit deletes, is made
   first too (`aside`): the copy is of the entry as it is.
