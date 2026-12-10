@@ -146,8 +146,9 @@ editor. The decisions, and why:
 
 rclonefs keeps listings for 5 s (dropped by its own writes, for every
 directory above the path too, since a bucket remote makes and removes
-directories implicitly), answers `Stat` from the parent's listing, and
-never trusts a kept listing for a write: `Put` without `Overwrite`,
+directories implicitly; a paged listing only once whole), answers `Stat`
+from the parent's listing, and never trusts a kept listing for a write:
+`Put` without `Overwrite`,
 `Move` and `Copy` ask the remote whether the destination is free (a file
 by `NewObject`, a directory by a fresh listing of its parent, since
 rclone would merge directories). Measured with a counting Fs
@@ -158,6 +159,55 @@ straight to its place (not to a hidden name and moved: two copies on a
 remote that cannot move on the server); directory copies run several
 files at once (rclone `--transfers` within a remote, 4 in the core
 across backends).
+
+### Listings in parts (2026-12-10)
+
+The author asked for a large directory or a slow remote to show what has
+come before the whole is there. The decisions (agreed with the author):
+
+- **An optional capability, not a format special case.** `backend.Pager`
+  (`ListPages(ctx, dir, page)`); a backend without it is listed with `List`
+  as before. `backend.ListPages` takes the Pager through `As`. rclonefs
+  implements it with the remote's `Features().ListP`, else `List` as one
+  part (the unexported `listP` of rclone v1.76's `fs/list`, copied).
+  Only the first directory of a rendering pages (the root opened or read
+  again, the directory expanded): the directories open inside it come with
+  the whole. A FUSE mount keeps using `List` (whole listings).
+- **Parts are only for a listing already pending**, asked with
+  `parts = true` by the Lua side (not by revalidate, which reads behind a
+  buffer the user may edit). The Go side (`parts` in godafiler.go) batches
+  them every 100 ms, sends none before the request answered `{pending}`
+  (so a local listing has none, and in Vim none races the answer: the Lua
+  side still queues them while asking), stops before the final `listed`
+  (which always follows the last part), and sends none for a listing that
+  is no longer the buffer's last. Each part is sorted and each line carries
+  `sort` (Go's `strings.ToLower` of the name), so the Lua side orders lines
+  exactly as `backend.Sort` does; lines already in the buffer use
+  `string.lower` of the name (ASCII only), so a non-ASCII name may land in
+  a slightly wrong place until the whole replaces it. A backend with
+  `Info.Ordered` sends `ordered`: its lines go after the others, as they
+  come.
+- **Tests**: `plugins/rclonefs/pages_test.go` (a Fs with and without
+  ListP, a listing stopped halfway not kept), `godafiler/list_test.go`
+  (parts, none for a quick listing, none after a drop or a close), and the
+  e2e tests on `slow:` of test/goda, whose `ListPages` gives one entry at a
+  time, the last name first, and fails halfway in a directory with an entry
+  `fail-halfway`.
+- **The whole wins.** Part lines are real lines (with IDs, so the syntax
+  and decorations work) but provisional: the buffer stays nomodifiable and
+  `entry()`, `entries()` and the actions refuse, as for any buffer being
+  read. A line whose entry is shown already is not put again (a buffer read
+  again keeps its lines; only new names come in). Open and render replace
+  everything by the whole (`view.reset`); expand and failures take the
+  part lines out first (`drop_partial`).
+- **Out of the undo history.** Lines are put with `undolevels` -1, which
+  drops the history; it is saved first with `:wundo` and put back with
+  `:rundo` once the lines are out again (the text then hashes the same).
+  This matters for expand (the history is kept across opening a directory)
+  and for a failed reading; open and render drop the history anyway.
+- **The cursor stays on its entry**: on each part the cursor of every
+  window of the buffer is moved by the lines put above it, and when the
+  whole comes it is put back on the line of the same ID.
 
 ## Git
 

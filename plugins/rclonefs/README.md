@@ -9,7 +9,7 @@ English | [日本語](README.ja.md)
 - Any storage rclone supports: Google Drive, S3, SFTP, WebDAV and more
 - Uses the remotes you made with `rclone config` as they are
 - Moves and copies between local and remote directories
-- Few calls of the remote (listings kept a few seconds), directories copied several files at once on the server, slow directories read in the background
+- Few calls of the remote (listings kept a few seconds), directories copied several files at once on the server, slow directories read in the background (shown page by page as a remote that pages sends them)
 - Archive files (reading inside zip and squashfs, when rclone's `archive` backend is imported)
 
 ## Usage

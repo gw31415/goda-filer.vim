@@ -108,6 +108,10 @@ can copy there. A copy to or from another backend is done by the filer, 4
 files at once.
 
 A directory that takes longer than 0.1 seconds to read is read in the
-background (|goda-filer-loading|).
+background (|goda-filer-loading|). A remote that answers a listing in pages
+(Google Drive, OneDrive, Dropbox, S3 and others that have rclone's ListP)
+shows the lines of each page as it comes. A remote without ListP, such as
+SFTP or local files, shows them once all are there. A listing is kept only
+once it is whole, never one dropped halfway.
 
  vim:tw=78:ts=8:noet:ft=help:norl:

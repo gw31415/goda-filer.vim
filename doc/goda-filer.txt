@@ -134,8 +134,16 @@ is read:
   nil and an error. A save leaves the buffer out.
 - You may go to other buffers. The buffer gets its lines once they are
   read.
+- A backend that lists a part at a time (Google Drive, S3 and others of
+  |goda-filer-rclonefs|) shows the lines as they come. Each goes where its
+  name puts it (a buffer read again keeps the lines it has), and the cursor
+  stays on its line. Until the directory is read they are provisional, not
+  entries (as above). Once it is read, the whole replaces them; if it cannot
+  be read, they go and the buffer is as it was. Neither is in the undo
+  history.
 - Reading again in the same buffer (another directory opened in it) drops
-  what was being read. So does deleting the buffer.
+  what was being read (and the lines that came of it). So does deleting
+  the buffer.
 User |GodaFilerLoading| and |GodaFilerLoaded| come, and
 |goda_filer.status()| returns the buffers being read, for a 'statusline'.
 

@@ -102,5 +102,9 @@ SPEED                                              *goda-filer-rclonefs-speed*
 4 つずつ並べて複製する。
 
 読むのに 0.1 秒より長くかかるディレクトリは裏で読む（|goda-filer-loading|）。
+一覧をページに分けて返すリモート（Google Drive・OneDrive・Dropbox・S3 など、
+rclone の ListP を持つもの）では、届いたページから行を出す。SFTP やローカル
+など ListP を持たないリモートは、全部そろってから出る。一覧を覚えるのは全部
+そろったときだけで、途中で捨てたものは覚えない。
 
  vim:tw=78:ts=8:noet:ft=help:norl:
