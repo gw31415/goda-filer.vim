@@ -625,6 +625,13 @@ func (b *Log) Readlink(ctx context.Context, p string) (string, error) {
 }
 
 // Enter: a commit, entered, opens its tree.
+//
+// A jump, not a nest (backend.Nester): what a commit holds in the log is
+// the files it changed, its own entries, which editing the log moves
+// between commits and drops (rewrite.go); nested, the changes (gitdiff) or
+// the tree (gittree), which are read-only, would take their place and the
+// rewrite with them. The whole tree is another view of the commit, not
+// what it holds: entered in place of the log, whose parent it is.
 func (b *Log) Enter(p string) (string, bool) {
 	if p == "" || strings.Contains(p, "/") || b.d.Tree == "" {
 		return "", false

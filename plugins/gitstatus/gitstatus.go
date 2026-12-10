@@ -33,6 +33,13 @@
 // The backend colours the letters by status, and gives a directory the
 // number of files in it (backend.SelfMarker); it completes the letters and
 // says what they mean (backend.Guide).
+//
+// It nests nothing (backend.Nester) and leads nowhere (backend.Neighbor):
+// a line is a file of the work tree itself, opened as that file (its local
+// path), not the root of another backend; and the work tree (local:) is the
+// same place seen whole, not what an entry of the status holds, so going
+// between the two is the user's configuration, as between the tree and the
+// changes of a commit (gitlog).
 package gitstatus
 
 import (
