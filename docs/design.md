@@ -104,6 +104,61 @@ the greatest common divisor of what those backends can do.
   only the last diagnostics per document; a didClose sends empty
   diagnostics back.
 
+## Reading in the background (2026-12-10)
+
+The author asked for loading indicators, notifications of long tasks and
+listings updated in the background, because rclone remotes froze the
+editor. The decisions, and why:
+
+- **One mechanism for every backend, in the core.** The Go request `list`
+  (godafiler.go) lists in a goroutine and answers with the result if it is
+  done within the `wait` the Lua side gives (100 ms), else `{pending}`
+  and later `goda_filer#internal#goda#listed`. So a local listing is
+  shown in the same tick as before (no flicker, no change for the e2e
+  tests that read a buffer right after `open()`), and the delay before
+  the indicator needs no timer in the editor. Resolving a spec (`resolve`)
+  and reading a file still wait: the name of the buffer and file vs
+  directory depend on them.
+- **Each listing of a buffer has a number, and the last one wins** on
+  both sides: the Go side cancels the one before and runs the next after
+  it (so the view of the buffer is the last one's), `close` waits for it,
+  and only the last one is notified. In Vim a notification may arrive
+  while the request that started it is still waiting; the Lua side keeps
+  it (`early`).
+- **A buffer being read is `nomodifiable`, left out of `edits()` and of
+  the after-save reload, and its actions refuse** (but `parent`). Its
+  text is not its base while it is read (an unloaded buffer is empty), so
+  saving it would delete everything.
+- **The indicator is virtual text** (`mark_after` in its own namespace),
+  never a line of the buffer: lines are entries (IDs).
+- **Revalidation, not a cache the user edits blindly.** The session keeps
+  the last listing of each directory (`Session.listed`, dropped by every
+  save); a rendering with `Kept` shows it at once, and the Lua side reads
+  the buffer again (`backend.Fresh`) and replaces its lines only when the
+  buffer has no edits and its base did not change meanwhile (`st.gen`);
+  with edits the user is told. A stale listing cannot make a save write
+  over something: the plan's own checks stat the destinations.
+- **The reload after a save stays synchronous** (`:wq` and the renames of buffers depend on it). A
+  save longer than a second is told by `host.notify` at its start and end
+  (not a progress bar: `vim.notify` is what nvim-notify, fidget and noice
+  take in both editors' adapters); the steps go to `User
+  GodaFilerProgress` and `status()` for a statusline.
+
+rclonefs keeps listings for 5 s (dropped by its own writes, for every
+directory above the path too, since a bucket remote makes and removes
+directories implicitly), answers `Stat` from the parent's listing, and
+never trusts a kept listing for a write: `Put` without `Overwrite`,
+`Move` and `Copy` ask the remote whether the destination is free (a file
+by `NewObject`, a directory by a fresh listing of its parent, since
+rclone would merge directories). Measured with a counting Fs
+(`plugins/rclonefs/count_test.go`): opening a directory 5 → 3 calls,
+entering one 5 → 1, a save that renames, copies a directory of 3 files
+and makes a file 73 → 15. A copy no other step of the save touches goes
+straight to its place (not to a hidden name and moved: two copies on a
+remote that cannot move on the server); directory copies run several
+files at once (rclone `--transfers` within a remote, 4 in the core
+across backends).
+
 ## Git
 
 - Git status is a backend to look at changes (`gitstatus:`), not sign

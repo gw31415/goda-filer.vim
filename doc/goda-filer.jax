@@ -106,8 +106,8 @@ USAGE                                                       *goda-filer-usage*
 開くキーは自分で割り当てる。 >vim
 	nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 <
-ディレクトリやファイルを読むときは、|:edit| がファイルを待つのと同じくバッ
-クエンドを待つ（遅いリモートでは Neovim が待つ）。保存は裏で進む
+ディレクトリは裏で読む（|goda-filer-loading|）。ファイルを読むときは、
+|:edit| がファイルを待つのと同じくバックエンドを待つ。保存も裏で進む
 （|goda-filer-save|）。
 
 ファイルも同じウィンドウに開く（netrw と同じ）。分割・タブ・浮動ウィンドウ
@@ -119,6 +119,28 @@ USAGE                                                       *goda-filer-usage*
 ければ新しいバッファに開くので、切り取った行を次のバッファに貼れる。
 |goda_filer.open()| はディレクトリごとに別のバッファで開くので、|CTRL-^| で
 戻れる。
+
+                                                          *goda-filer-loading*
+ディレクトリを開く・読み直す（|:edit|、|<Plug>(goda-filer-refresh)|、隠しフ
+ァイルの切り替え）・その場で開くときは、Go の側が裏で読む。0.1 秒で読めれば
+そのまま出る（ローカルのファイルではちらつかない）。読めなければ、読み終わる
+まで次のようになる。
+- 開いたバッファは空で、"reading {spec}…" と出る。読み直すバッファは前の行
+  のまま "reading again…" と出る。その場で開くディレクトリの行には
+  "reading…" と出る（|hl-GodaFilerLoading|）。
+- そのバッファは変えられない（'nomodifiable'）。|<Plug>(goda-filer-parent)|
+  のほかのマップは何もせず、|goda_filer.entry()| は nil とエラーを返す。保
+  存はそのバッファを含まない。
+- ほかのバッファへ移ってよい。読み終われば、そのバッファに中身が入る。
+- 同じバッファでもう一度読む（別のディレクトリをそこに開く）と前のものは捨
+  てる。バッファを消しても同じ。
+User |GodaFilerLoading| と |GodaFilerLoaded| が起き、|goda_filer.status()|
+が読んでいるバッファを返すので、'statusline' に出せる。
+
+前に読んだディレクトリは、そのとき読んだ一覧ですぐに出し、裏で読み直す。開
+いているバッファを開き直したときも同じ。変わっていれば、バッファに編集が無
+ければ差し替え（|GodaFilerRead| の reason は "reload"）、編集があれば差し替
+えずに知らせる。
 
 ファイラのバッファの filetype は "goda_filer"。ウィンドウには、そのバッファ
 にだけ効く形で 'conceallevel'（2）・'concealcursor' と 'nofoldenable' を設定す
@@ -188,7 +210,10 @@ domain の無い spec や、設定に無い domain の spec はエラーにな�
 集のあるファイラのバッファを全部まとめて 1 つの計画にする。計画は確認のウィ
 ンドウに出て（|g:goda_filer_confirm|、|goda-filer-confirm|）、そのあと裏で
 実行する。実行している間はファイラのバッファを変えられない。
-|goda_filer.cancel()| で次の段の前に止められる。
+|goda_filer.cancel()| で次の段の前に止められる。1 秒より長くかかる保存は、
+始まりと終わりを知らせる（Neovim では |vim.notify()| なので、nvim-notify・
+fidget.nvim・noice.nvim などが受け取れる）。段が済むたびに User
+|GodaFilerProgress| が起きる。
 
 |:wq|・|:x|・|:exit|・|:wqall|・|:xall|・":write | quit"・|ZZ| は、保存が済
 んでからウィンドウを閉じる（Vim を終える）。保存をやめたときは閉じない。次の
@@ -428,14 +453,15 @@ entry([{buf} [, {lnum}]])
 	name, type, dir, local_path, label, enter, lnum}。type は "file"・
 	"dir"・"symlink"・"other"。enter は、その項目に入ると開く別のバックエ
 	ンドの spec（|<Plug>(goda-filer-open)| の行き先）。
-	まだ項目でない行（保存前の新しい行）では nil。保存の実行中と、Go の側
-	が止まった直後の 1 回は nil とエラーを返す（バッファを読み直すので、
-	その行は別の項目かもしれない）。
+	まだ項目でない行（保存前の新しい行）では nil。保存の実行中、バッファ
+	を読んでいる間と、Go の側が止まった直後の 1 回は nil とエラーを返す
+	（バッファを読み直すので、その行は別の項目かもしれない）。
 
                                                         *goda_filer.entries()*
 entries([{buf}])
 	{buf} の全部の行の項目を、entry() と同じ形で行の順に返す。保存の実行
-	中と、Go の側が止まった直後の 1 回は {} とエラー。
+	中、バッファを読んでいる間と、Go の側が止まった直後の 1 回は {} とエ
+	ラー。
 
                                                           *goda_filer.label()*
 label([{buf} [, {lnum}]])
@@ -453,7 +479,8 @@ run({action} [, {buf}])
 	<Plug> のマップ "<Plug>(goda-filer-{action})" の動作を、{buf}（既定は
 	今のバッファ）で実行する。{action} は名前の "-" を "_" にしたもの
 	（run('expand_all')）。知らない名前はエラー。マップと同じく自分のエラ
-	ーを表示し、保存の実行中は何もしない。
+	ーを表示し、保存の実行中と、そのバッファを読んでいる間
+	（|goda-filer-loading|）は何もしない。
 
                                                          *goda_filer.saving()*
                                                          *goda_filer.cancel()*
@@ -461,6 +488,25 @@ saving()
 cancel()
 	保存を実行しているか。その保存を次の段の前に止める（済んだものはその
 	まま）。cancel() は保存が無ければ false を返す。
+
+                                                         *goda_filer#status()*
+                                                         *goda_filer.status()*
+goda_filer#status()
+status()
+	ファイラが裏でしていること: {loading, saving}。loading は読んでいる
+	ファイラのバッファのリスト（|goda-filer-loading|）、saving は保存の実
+	行中だけあり、{done, total}（済んだ段の数と全部の段の数）。
+	'statusline' から呼べる。 >lua
+	function _G.filer_status()
+	  local s = require('goda_filer').status()
+	  if s.saving then
+	    return ('saving %d/%d'):format(s.saving.done, s.saving.total)
+	  end
+	  return #s.loading > 0 and 'reading…' or ''
+	end
+	vim.o.statusline = '%f %{v:lua.filer_status()}'
+<	変わったときに描き直すには、|GodaFilerLoading|・|GodaFilerLoaded|・
+	|GodaFilerProgress| で |:redrawstatus| する。
 
 マウントの関数は |goda-filer-mount-api|。
 
@@ -684,6 +730,25 @@ User GodaFilerSaved
 	に残した隠れた ".goda-filer-..." の項目（確かめるため）。保存のあと
 	バッファは読み直すので、済まなかった段の行は消える。
 
+                                                            *GodaFilerLoading*
+User GodaFilerLoading
+	ファイラのバッファが裏でディレクトリを読み始め、0.1 秒で済まなかった
+	（|goda-filer-loading|）。data は {buf, spec, kind}。kind は "open"
+	（開く）・"render"（読み直す）・"expand"（その場で開く）。
+
+                                                             *GodaFilerLoaded*
+User GodaFilerLoaded
+	|GodaFilerLoading| のあと、読み終わって中身が入った（読めなかった）。
+	data は {buf, spec, kind, ok, error}。ok は読めたか、error は読めなか
+	ったわけ。もう一度読んで捨てたものと、消えたバッファのものには来ない。
+
+                                                           *GodaFilerProgress*
+User GodaFilerProgress
+	保存が始まった、または段が 1 つ済んだ（|goda-filer-save|）。data は
+	{done, total, op}。done は済んだ段の数（始まりは 0）、total は全部の段
+	の数、op は済んだ段（|GodaFilerSaved| の ops と同じ形。始まりには無
+	い）。
+
                                                           *GodaFilerLspAttach*
 User GodaFilerLspAttach
 	ファイラのバッファを言語サーバーにつないだ（|goda-filer-lsp|）。data
@@ -718,6 +783,7 @@ HIGHLIGHTS                                             *goda-filer-highlights*
 *hl-GodaFilerLinkTarget*	Comment		" -> リンク先"
 *hl-GodaFilerExecutable*	Function	実行できるファイル
 *hl-GodaFilerEmpty*		Comment		"(empty)" など
+*hl-GodaFilerLoading*		Comment		読んでいる間の "reading…"
 *hl-GodaFilerLabelName*		Normal		ラベルの後ろの名前
 *hl-GodaFilerNew*		DiffAdd		保存で作る行
 *hl-GodaFilerCopy*		DiffChange	保存で複製する行

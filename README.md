@@ -142,6 +142,7 @@ Paste it as is into `init.lua` of your Neovim config. Directories work with the 
 - Work on files, and on other trees, by editing text
 - Works in both Vim and Neovim
 - Several buffers at once, and a tree view
+- Slow directories read and saves done in the background, without freezing the editor
 - Extensible backends
   - The local file system (the default configuration)
 - Built-in plugins (only trash is in the default; add the others in the [configuration](#configuring-the-goda-filer-plugins))

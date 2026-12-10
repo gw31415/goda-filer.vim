@@ -44,6 +44,10 @@ In Vim, `plugin/goda_filer.vim` and `autoload/goda_filer.vim` route the
   set `g:Goda_filer_bufname` or `g:Goda_filer_confirm` instead of
   `g:goda_filer_bufname` / `g:goda_filer_confirm`, or set those from Lua:
   `require('goda_filer.host').g.goda_filer_bufname = function(t) ... end`.
+- The messages of the filer (a long save started and ended, a directory
+  that changed under a buffer with edits) are `:echomsg` lines (the
+  adapter's `notify`); in Neovim they go to `vim.notify()`. The timer of
+  `host.defer` is `timer_start()`.
 - The data of the User events reaches only callbacks added with
   `require('goda_filer.host').autocmd()`.
 - Lua examples in the help use Neovim's API. In Vim, write them with

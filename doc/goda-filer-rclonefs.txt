@@ -9,6 +9,7 @@ CONTENTS                                        *goda-filer-rclonefs-contents*
 INTRODUCTION		|goda-filer-rclonefs|
 SETUP			|goda-filer-rclonefs-setup|
 USAGE			|goda-filer-rclonefs-usage|
+SPEED			|goda-filer-rclonefs-speed|
 
 ==============================================================================
 INTRODUCTION                                             *goda-filer-rclonefs*
@@ -85,5 +86,28 @@ it (|goda-filer-mount|). The trash plugin (|goda-filer-trash|) works only on
 entries with a local path, so deleted entries are deleted from the remote
 (if the remote has a trash of its own, what happens depends on the rclone
 backend).
+
+==============================================================================
+SPEED                                              *goda-filer-rclonefs-speed*
+
+To ask the remote less, the listing of a directory is kept for 5 seconds.
+Opening a directory checks that it is there in the listing of its parent,
+then lists it; entering a directory in it checks in that listing. A
+listing kept is not used:
+- after a change through the filer inside it (made, moved, removed,
+  written);
+- when reading again with |:edit| or |<Plug>(goda-filer-refresh)| (the
+  remote is always asked).
+A change made elsewhere shows after 5 seconds, or when read again. Whether
+the destination of a write is free is always asked of the remote, not of a
+listing kept, so a file made elsewhere is never written over.
+
+A directory is copied as rclone copy does: its files several at once (as
+many as rclone's --transfers, 4 by default), on the server when the remote
+can copy there. A copy to or from another backend is done by the filer, 4
+files at once.
+
+A directory that takes longer than 0.1 seconds to read is read in the
+background (|goda-filer-loading|).
 
  vim:tw=78:ts=8:noet:ft=help:norl:

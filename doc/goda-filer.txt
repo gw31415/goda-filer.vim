@@ -106,9 +106,9 @@ Open a directory in the current window, the way |:edit| opens a file. >vim
 Map a key to open it yourself. >vim
 	nnoremap <Leader>e <Cmd>call goda_filer#open('local:' .. getcwd())<CR>
 <
-Reading a directory or a file waits for the backend, as |:edit| waits for a
-file (on a slow remote, Neovim waits). Saving runs in the background
-(|goda-filer-save|).
+Directories are read in the background (|goda-filer-loading|). Reading a
+file waits for the backend, as |:edit| waits for a file. Saving runs in the
+background too (|goda-filer-save|).
 
 Files open in the same window too (as in netrw). Splits, tabs and floating
 windows are not handled; combine the filer with Vim's own commands. >vim
@@ -119,6 +119,30 @@ the destination into the same buffer when the buffer has no edits and no
 other window shows it. Otherwise it opens a new buffer, so the lines you cut
 can be put into the next one. |goda_filer.open()| opens each directory in
 its own buffer, so |CTRL-^| goes back.
+
+                                                          *goda-filer-loading*
+Opening a directory, reading it again (|:edit|,
+|<Plug>(goda-filer-refresh)|, hidden files toggled) and opening one in
+place are done by the Go side in the background. What is read within 0.1
+seconds is shown at once (local files do not flicker). Otherwise, until it
+is read:
+- A buffer being opened is empty and says "reading {spec}…". A buffer read
+  again keeps its lines and says "reading again…". The line of a directory
+  opened in place says "reading…" (|hl-GodaFilerLoading|).
+- The buffer cannot be changed ('nomodifiable'). The mappings but
+  |<Plug>(goda-filer-parent)| do nothing, and |goda_filer.entry()| returns
+  nil and an error. A save leaves the buffer out.
+- You may go to other buffers. The buffer gets its lines once they are
+  read.
+- Reading again in the same buffer (another directory opened in it) drops
+  what was being read. So does deleting the buffer.
+User |GodaFilerLoading| and |GodaFilerLoaded| come, and
+|goda_filer.status()| returns the buffers being read, for a 'statusline'.
+
+A directory read before is shown at once from what was read then, and read
+again in the background. So is a buffer that is opened again. When it
+changed, a buffer without edits gets the new lines (|GodaFilerRead| with
+reason "reload"); a buffer with edits keeps them, and you are told.
 
 The filetype of a filer buffer is "goda_filer". The window gets
 'conceallevel' (2), 'concealcursor' and 'nofoldenable', set so that they
@@ -193,7 +217,10 @@ hidden files that are not shown, it shows their count, as in "(2 hidden)".
 of every filer buffer that has some into one plan. The plan is shown in the
 confirm window (|g:goda_filer_confirm|, |goda-filer-confirm|) and then runs
 in the background. While it runs, filer buffers cannot be changed.
-|goda_filer.cancel()| stops it before the next step.
+|goda_filer.cancel()| stops it before the next step. A save that takes
+longer than a second is told when it starts and when it ends (in Neovim by
+|vim.notify()|, which nvim-notify, fidget.nvim, noice.nvim and the like can
+take). User |GodaFilerProgress| comes as each step is done.
 
 |:wq|, |:x|, |:exit|, |:wqall|, |:xall|, ":write | quit" and |ZZ| close the
 window (quit Vim) once the save is done. If you decline the save, nothing
@@ -448,15 +475,15 @@ entry([{buf} [, {lnum}]])
 	another backend that entering the entry opens (where
 	|<Plug>(goda-filer-open)| goes).
 	nil on a line that is not an entry yet (a new line before the save).
-	While a save runs, and once right after the Go side stopped, it
-	returns nil and an error (the buffer is read again, so the line may be
-	another entry).
+	While a save runs, while the buffer is being read, and once right
+	after the Go side stopped, it returns nil and an error (the buffer is
+	read again, so the line may be another entry).
 
                                                         *goda_filer.entries()*
 entries([{buf}])
 	The entries of every line of {buf}, in the form of entry(), in line
-	order. While a save runs, and once right after the Go side stopped,
-	{} and an error.
+	order. While a save runs, while the buffer is being read, and once
+	right after the Go side stopped, {} and an error.
 
                                                           *goda_filer.label()*
 label([{buf} [, {lnum}]])
@@ -475,7 +502,8 @@ run({action} [, {buf}])
 	Run the action of the <Plug> mapping "<Plug>(goda-filer-{action})" in
 	{buf} (the current buffer by default). {action} is the name with "-"
 	as "_" (run('expand_all')). An unknown name is an error. Like the
-	mapping, it shows its own errors and does nothing while a save runs.
+	mapping, it shows its own errors and does nothing while a save runs
+	and while the buffer is being read (|goda-filer-loading|).
 
                                                          *goda_filer.saving()*
                                                          *goda_filer.cancel()*
@@ -483,6 +511,25 @@ saving()
 cancel()
 	Whether a save is running. Stop that save before its next step (what
 	is done stays done). cancel() returns false when there is no save.
+
+                                                         *goda_filer#status()*
+                                                         *goda_filer.status()*
+goda_filer#status()
+status()
+	What the filer is doing in the background: {loading, saving}. loading
+	is the list of the filer buffers being read (|goda-filer-loading|);
+	saving is there only while a save runs: {done, total} (the steps done
+	and all the steps). It can be called from a 'statusline'. >lua
+	function _G.filer_status()
+	  local s = require('goda_filer').status()
+	  if s.saving then
+	    return ('saving %d/%d'):format(s.saving.done, s.saving.total)
+	  end
+	  return #s.loading > 0 and 'reading…' or ''
+	end
+	vim.o.statusline = '%f %{v:lua.filer_status()}'
+<	To draw it again when it changes, |:redrawstatus| on
+	|GodaFilerLoading|, |GodaFilerLoaded| and |GodaFilerProgress|.
 
 The mount functions are in |goda-filer-mount-api|.
 
@@ -717,6 +764,27 @@ User GodaFilerSaved
 	(for you to check). Buffers are read again after a save, so the lines
 	of steps that were not done disappear.
 
+                                                            *GodaFilerLoading*
+User GodaFilerLoading
+	A filer buffer started reading a directory in the background, and it
+	was not done within 0.1 seconds (|goda-filer-loading|). data is {buf,
+	spec, kind}. kind is "open" (opened), "render" (read again) or
+	"expand" (opened in place).
+
+                                                             *GodaFilerLoaded*
+User GodaFilerLoaded
+	After |GodaFilerLoading|, the reading is done and its lines are in
+	(or it could not be read). data is {buf, spec, kind, ok, error}. ok is
+	whether it was read, error why not. It does not come for a reading
+	dropped by another, nor for a buffer that is gone.
+
+                                                           *GodaFilerProgress*
+User GodaFilerProgress
+	A save started, or one of its steps is done (|goda-filer-save|). data
+	is {done, total, op}: the steps done (0 at the start), all the steps,
+	and the step done (as in the ops of |GodaFilerSaved|; none at the
+	start).
+
                                                           *GodaFilerLspAttach*
 User GodaFilerLspAttach
 	A filer buffer was connected to the language server
@@ -753,6 +821,7 @@ Group				Link		Used for ~
 *hl-GodaFilerLinkTarget*	Comment		" -> target"
 *hl-GodaFilerExecutable*	Function	Executable files
 *hl-GodaFilerEmpty*		Comment		"(empty)" and the like
+*hl-GodaFilerLoading*		Comment		"reading…" while being read
 *hl-GodaFilerLabelName*		Normal		The name after a label
 *hl-GodaFilerNew*		DiffAdd		Lines a save creates
 *hl-GodaFilerCopy*		DiffChange	Lines a save copies
