@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,7 +28,7 @@ import (
 )
 
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
-const ScriptVersion = 9
+const ScriptVersion = 10
 
 // Options of the plugin: the Go plugins, declared by the configuration
 // module (config/main.go).
@@ -508,9 +509,11 @@ func (p *plugin) page(ctx context.Context, buf int, st filer.State) (any, error)
 // (Spec in the buffer, as State shows it), "render" (the buffer again) or
 // "expand" (the directory ID at Depth, every directory in it with Deep).
 // Wait: how long, in milliseconds, the request waits for it before it
-// answers that it is pending.
+// answers that it is pending. Parts: once pending, the lines of the
+// directory are sent as they come (see parts).
 type listReq struct {
 	Wait  int         `json:"wait"`
+	Parts bool        `json:"parts"`
 	Kept  bool        `json:"kept"`
 	Fresh bool        `json:"fresh"`
 	Spec  string      `json:"spec"`
@@ -550,12 +553,17 @@ func (p *plugin) listAsync(ctx context.Context, seq, buf int, kind string, r lis
 	if prev != nil {
 		prev.cancel()
 	}
+	var ps *parts
+	if r.Parts {
+		ps = &parts{p: p, seq: seq, buf: buf, l: l}
+	}
 	go func() {
 		if prev != nil {
 			<-prev.done
 		}
-		res, err := p.listNow(lctx, buf, kind, r)
+		res, err := p.listNow(lctx, buf, kind, r, ps)
 		cancel()
+		ps.stop()
 		l.mu.Lock()
 		l.finished, l.res, l.err = true, res, err
 		async := l.async
@@ -586,6 +594,116 @@ func (p *plugin) listAsync(ctx context.Context, seq, buf int, kind string, r lis
 	return map[string]any{"pending": true}
 }
 
+// partEvery is how often the parts of a listing are sent, at most: the
+// lines that came meanwhile go together.
+const partEvery = 100 * time.Millisecond
+
+// parts sends the lines of a listing pending as they come, by
+// goda_filer#internal#goda#listed_part(seq, {lines, ordered}): those that
+// came in partEvery together, none before the request answered that the
+// listing is pending (a quick one has none), none after it is done (its
+// result is sent after the last part), and none once another listing of
+// the buffer was asked. The lines of a part are sorted, with a key
+// (sort: the name in lower case) by which the Lua side puts them in place
+// as backend.Sort orders them.
+type parts struct {
+	p   *plugin
+	seq int
+	buf int
+	l   *load
+
+	send    sync.Mutex // held while a part is sent
+	mu      sync.Mutex
+	lines   []map[string]any
+	ordered bool
+	timer   *time.Timer
+	stopped bool
+}
+
+func (ps *parts) add(lines []filer.Line, ordered bool) {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if ps.stopped {
+		return
+	}
+	ps.ordered = ordered
+	for _, l := range lines {
+		g, err := sdk.Generic(l)
+		m, ok := g.(map[string]any)
+		if err != nil || !ok {
+			continue
+		}
+		m["sort"] = strings.ToLower(l.Name)
+		ps.lines = append(ps.lines, m)
+	}
+	if ps.timer == nil {
+		ps.timer = time.AfterFunc(partEvery, ps.flush)
+	}
+}
+
+// flush sends the lines that came, once the listing is pending.
+func (ps *parts) flush() {
+	ps.send.Lock()
+	defer ps.send.Unlock()
+	ps.mu.Lock()
+	ps.timer = nil
+	if ps.stopped || len(ps.lines) == 0 {
+		ps.mu.Unlock()
+		return
+	}
+	ps.l.mu.Lock()
+	async := ps.l.async
+	ps.l.mu.Unlock()
+	if !async {
+		ps.timer = time.AfterFunc(partEvery, ps.flush)
+		ps.mu.Unlock()
+		return
+	}
+	lines, ordered := ps.lines, ps.ordered
+	ps.lines = nil
+	ps.mu.Unlock()
+	if !ordered {
+		sort.SliceStable(lines, func(i, j int) bool { return partBefore(lines[i], lines[j]) })
+	}
+	ps.p.mu.Lock()
+	last := ps.p.loads[ps.buf] == ps.l
+	ps.p.mu.Unlock()
+	if last {
+		ps.p.notify("goda_filer#internal#goda#listed_part", ps.seq, map[string]any{"lines": lines, "ordered": ordered})
+	}
+}
+
+// partBefore: a before b as backend.Sort orders them.
+func partBefore(a, b map[string]any) bool {
+	dir := func(m map[string]any) bool { return m["type"] == "dir" || m["linkdir"] == true }
+	if da, db := dir(a), dir(b); da != db {
+		return da
+	}
+	ka, kb := a["sort"].(string), b["sort"].(string)
+	if ka != kb {
+		return ka < kb
+	}
+	return a["name"].(string) < b["name"].(string)
+}
+
+// stop sends no more parts (a nil ps does nothing); it returns once a part
+// being sent is.
+func (ps *parts) stop() {
+	if ps == nil {
+		return
+	}
+	ps.send.Lock()
+	defer ps.send.Unlock()
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	ps.stopped = true
+	if ps.timer != nil {
+		ps.timer.Stop()
+		ps.timer = nil
+	}
+	ps.lines = nil
+}
+
 func errText(err error) string {
 	if err == nil {
 		return ""
@@ -593,9 +711,13 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// listNow does the listing r of kind for buf.
-func (p *plugin) listNow(ctx context.Context, buf int, kind string, r listReq) (any, error) {
+// listNow does the listing r of kind for buf, its parts to ps (when not
+// nil).
+func (p *plugin) listNow(ctx context.Context, buf int, kind string, r listReq, ps *parts) (any, error) {
 	o := filer.ListOpts{Kept: r.Kept, Fresh: r.Fresh}
+	if ps != nil {
+		o.Part = ps.add
+	}
 	switch kind {
 	case "open":
 		if _, err := p.s.Open(ctx, buf, r.Spec); err != nil {

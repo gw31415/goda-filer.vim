@@ -1,15 +1,18 @@
 // The binary of the e2e tests: local files and the rclone memory remote
 // (also as "ro", read-only, as "cpl", local files whose new lines are
 // completed, and as "slow", local files that list and write slowly, as a
-// remote far away), the history of a Git repository (gitlog:,
+// remote far away, a part at a time), the history of a Git repository (gitlog:,
 // gittree:, gitdiff:), and no trash (deletes are for good). It serves the
 // mounts of lua/goda_filer/mount.lua too.
 package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -91,7 +94,10 @@ func (completer) Complete(ctx context.Context, dir, text string) ([]backend.Choi
 	return []backend.Choice{{Label: text + "@" + backend.Base(dir), Action: "make it"}}, text == "", nil
 }
 
-var _ backend.Completer = completer{}
+var (
+	_ backend.Completer = completer{}
+	_ backend.Pager     = slow{}
+)
 
 // slowDelay is how long a List, a Put and a Mkdir of "slow" take.
 const slowDelay = 400 * time.Millisecond
@@ -125,6 +131,41 @@ func (s slow) List(ctx context.Context, dir string) ([]backend.Entry, error) {
 		return nil, err
 	}
 	return s.Backend.List(ctx, dir)
+}
+
+// slowPage is how long each part of a listing of "slow" takes after the
+// first.
+const slowPage = 150 * time.Millisecond
+
+// ListPages gives the entries one at a time, the last name first (as a
+// remote that pages, in an order of its own), the first after slowDelay.
+// A directory with an entry "fail-halfway" fails after half of them.
+func (s slow) ListPages(ctx context.Context, dir string, page func([]backend.Entry) error) error {
+	if err := wait(ctx); err != nil {
+		return err
+	}
+	es, err := s.Backend.List(ctx, dir)
+	if err != nil {
+		return err
+	}
+	sort.Slice(es, func(i, j int) bool { return es[i].Name > es[j].Name })
+	fail := slices.ContainsFunc(es, func(e backend.Entry) bool { return e.Name == "fail-halfway" })
+	for i, e := range es {
+		if fail && i == len(es)/2 {
+			return errors.New("failed halfway")
+		}
+		if i > 0 {
+			select {
+			case <-time.After(slowPage):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if err := page([]backend.Entry{e}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s slow) Put(ctx context.Context, p string, r io.Reader, h backend.PutHint) (backend.Entry, error) {

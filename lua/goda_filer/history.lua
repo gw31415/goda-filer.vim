@@ -174,4 +174,41 @@ function M.rebuild(buf, change, holds)
   return out
 end
 
+-- The undo history of buf written aside (:wundo), for changes that drop
+-- it and are taken back (restore puts it back on the same text). nil when
+-- it has none.
+function M.save(buf)
+  return host.buf_call(buf, function ()
+    if host.fn.undotree().seq_last == 0 then
+      return nil
+    end
+    local path = host.fn.tempname()
+    if not pcall(host.cmd, 'silent wundo! ' .. host.fn.fnameescape(path)) then
+      return nil
+    end
+    return path
+  end)
+end
+
+-- Put back the history saved (M.save) of buf, whose text is again what it
+-- was then; nothing when it is not.
+function M.restore(buf, saved)
+  if not saved then
+    return
+  end
+  if host.buf_valid(buf) and host.buf_loaded(buf) then
+    host.buf_call(buf, function ()
+      pcall(host.cmd, 'silent rundo ' .. host.fn.fnameescape(saved))
+    end)
+  end
+  M.forget(saved)
+end
+
+-- Drop a history saved (M.save) not put back.
+function M.forget(saved)
+  if saved then
+    host.fn.delete(saved)
+  end
+end
+
 return M

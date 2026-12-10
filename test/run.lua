@@ -2856,6 +2856,140 @@ run('a long save is told, and its progress', function ()
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
+-- Whether the lines of seen (blank ones left out) are some of all, in
+-- that order.
+local function in_order(seen, all)
+  local k = 1
+  for _, l in ipairs(seen) do
+    if l ~= '' then
+      while all[k] and all[k] ~= l do
+        k = k + 1
+      end
+      if not all[k] then
+        return false
+      end
+      k = k + 1
+    end
+  end
+  return true
+end
+
+local function count(buf)
+  local n = 0
+  for _, l in ipairs(shown(buf)) do
+    if l ~= '' then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+local function cursor_text(buf)
+  return vim.trim(shown(buf)[vim.api.nvim_win_get_cursor(0)[1]])
+end
+
+-- "slow" lists one entry at a time, the last name first: sub/, d, c, b, a.
+run('a slow directory is shown in parts as they come', function ()
+  local dir = tmp .. '/parts1'
+  write(dir, { 'a', 'b', 'c', 'd', 'sub/x' })
+  local all = { 'sub/', 'a', 'b', 'c', 'd' }
+  watching(function (events)
+    local buf = filer.open('slow:' .. dir)
+    vim.wait(3000, function () return count(buf) >= 2 end, 10)
+    check('parts before the whole', loading(), true)
+    check('parts in order', in_order(shown(buf), all), true)
+    check('parts: not modifiable', vim.bo[buf].modifiable, false)
+    check('parts: not modified', vim.bo[buf].modified, false)
+    check('parts: no entry', filer.entry(buf, 1), nil)
+    check('parts: one loading event', names_of(events), { 'GodaFilerLoading:open' })
+    -- The cursor on d stays on it as lines come before it.
+    vim.api.nvim_win_set_cursor(0, { find(buf, 'd'), 0 })
+    vim.wait(3000, function () return count(buf) >= 4 or not loading() end, 10)
+    check('more parts', loading() and count(buf) >= 4, true)
+    check('more parts in order', in_order(shown(buf), all), true)
+    check('the cursor stays', cursor_text(buf), 'd')
+    vim.wait(3000, function () return not loading() end, 10)
+    check('the whole', shown(buf), all)
+    check('the cursor stays after', cursor_text(buf), 'd')
+    check('modifiable', vim.bo[buf].modifiable, true)
+    check('not modified', vim.bo[buf].modified, false)
+    check('events', names_of(events), { 'GodaFilerLoading:open', 'GodaFilerLoaded:open' })
+    -- Read again: the lines there stay, a new one comes where it goes.
+    write(dir, { 'bb' })
+    act.refresh()
+    vim.wait(3000, function () return count(buf) == 6 or not loading() end, 10)
+    check('refresh: parts', loading(), true)
+    check('refresh: the new line in place', shown(buf), { 'sub/', 'a', 'b', 'bb', 'c', 'd' })
+    vim.wait(3000, function () return not loading() end, 10)
+    check('refreshed', shown(buf), { 'sub/', 'a', 'b', 'bb', 'c', 'd' })
+    vim.cmd('enew!')
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+end)
+
+run('a slow directory opened in parts keeps the undo history', function ()
+  local dir = tmp .. '/parts2'
+  write(dir, { 'sub/x', 'sub/y', 'sub/z', 'top' })
+  local buf = filer.open('slow:' .. dir)
+  vim.wait(3000, function () return not loading() end, 10)
+  check('read', shown(buf), { 'sub/', 'top' })
+  vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'new' })
+  sync(buf)
+  check('edited', changed(buf), true)
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'sub/'), 0 })
+  act.toggle()
+  vim.wait(3000, function () return count(buf) >= 4 end, 10)
+  check('a part under it', loading() and shown(buf)[2], '  z')
+  check('the edit there', shown(buf)[#shown(buf)], 'new')
+  check('still modified', vim.bo[buf].modified, true)
+  vim.api.nvim_win_set_cursor(0, { 2, 0 })
+  vim.wait(3000, function () return not loading() end, 10)
+  check('opened', shown(buf), { 'sub/', '  x', '  y', '  z', 'top', 'new' })
+  check('the cursor stays on z', cursor_text(buf), 'z')
+  check('modified', changed(buf), true)
+  undo(buf)
+  check('the edit undone', shown(buf), { 'sub/', '  x', '  y', '  z', 'top' })
+  check('unmodified', changed(buf), false)
+  vim.cmd('enew!')
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
+run('the parts of a reading dropped go with it', function ()
+  local one, two = tmp .. '/parts3a', tmp .. '/parts3b'
+  write(one, { 'a1', 'a2', 'a3', 'a4' })
+  write(two, { 'b1', 'b2' })
+  local buf = filer.open('slow:' .. one)
+  vim.wait(3000, function () return count(buf) >= 1 end, 10)
+  check('a part', loading() and count(buf) >= 1, true)
+  -- Another directory in the same buffer: nothing of the first stays.
+  filer.open('slow:' .. two, { buf = buf })
+  vim.wait(3000, function () return not loading() end, 10)
+  vim.wait(800, function () return false end)
+  check('the last one', shown(buf), { 'b1', 'b2' })
+  -- A refresh that fails halfway (slow: after fail-halfway and b3): the
+  -- parts go, the lines are those before.
+  write(two, { 'b0', 'b3', 'fail-halfway' })
+  watching(function (_, msgs)
+    act.refresh()
+    vim.wait(3000, function () return count(buf) > 2 or not loading() end, 10)
+    check('a new part', loading() and in_order(shown(buf), { 'b1', 'b2', 'b3', 'fail-halfway' }), true)
+    vim.wait(3000, function () return not loading() end, 10)
+    check('as before', shown(buf), { 'b1', 'b2' })
+    check('told', #msgs == 1 and msgs[1]:find('failed halfway', 1, true) ~= nil, true)
+    check('modifiable again', vim.bo[buf].modifiable, true)
+    check('not modified', changed(buf), false)
+  end)
+  -- The buffer gone while it is read.
+  vim.cmd('enew!')
+  vim.api.nvim_buf_delete(buf, { force = true })
+  local gone = filer.open('slow:' .. one)
+  vim.wait(3000, function () return count(gone) >= 1 end, 10)
+  vim.cmd('enew!')
+  vim.api.nvim_buf_delete(gone, { force = true })
+  vim.wait(1000, function () return false end)
+  check('nothing left', filer.status().loading, {})
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

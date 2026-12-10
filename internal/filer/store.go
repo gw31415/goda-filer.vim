@@ -628,6 +628,14 @@ type ListOpts struct {
 	// Fresh: the backends are asked with backend.Fresh (the user reads the
 	// directory again).
 	Fresh bool
+	// Part, when set, is given the lines of the first directory listed
+	// (the root rendered, the directory expanded) a part at a time, as a
+	// backend with a backend.Pager lists it, before the rendering is
+	// done: lines with no mark and none open, sorted within the part.
+	// ordered: they are in the backend's order (Info.Ordered), else in
+	// the filer's (backend.Sort). A listing kept, or of a backend without
+	// a Pager, has no parts.
+	Part func(lines []Line, ordered bool)
 }
 
 // listing is a rendering on its way: its options, and whether it showed
@@ -637,6 +645,7 @@ type listing struct {
 	deadline time.Time
 	deep     bool
 	kept     bool
+	partDir  int // the node whose listing goes to Part
 }
 
 // render lists dir (a node) at depth, and the expanded directories in it
@@ -664,7 +673,28 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		if l.Fresh {
 			lctx = backend.Fresh(ctx)
 		}
-		es, err = b.List(lctx, p)
+		if l.Part != nil && dir.ID == l.partDir {
+			ordered := b.Info().Ordered
+			es, err = backend.ListPages(lctx, b, p, func(part []backend.Entry) error {
+				if !ordered {
+					backend.Sort(part)
+				}
+				s.mu.Lock()
+				lines := make([]Line, 0, len(part))
+				for _, e := range part {
+					if line, ok := s.line(v, key, p, depth, e); ok {
+						lines = append(lines, line)
+					}
+				}
+				s.mu.Unlock()
+				if len(lines) > 0 {
+					l.Part(lines, ordered)
+				}
+				return ctx.Err()
+			})
+		} else {
+			es, err = b.List(lctx, p)
+		}
 	}
 	var marks map[string]backend.Mark
 	if err == nil {
@@ -692,31 +722,22 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	hidden, bad := 0, 0
 	defer func() { v.hiddenIn[dir.ID], v.badNames[dir.ID] = hidden, bad }()
 	for _, e := range es {
-		// A name a line cannot hold (not UTF-8, a newline): left out.
-		if !utf8.ValidString(e.Name) || strings.ContainsAny(e.Name, "\n\r\x00") {
-			bad++
+		line, ok := s.line(v, key, p, depth, e)
+		if !ok {
+			if e.Hidden && !v.ShowHidden && goodName(e.Name) {
+				hidden++
+			} else {
+				bad++
+			}
 			continue
 		}
-		if !v.ShowHidden && e.Hidden {
-			hidden++
-			continue
-		}
-		n := s.node(key, backend.Join(p, e.Name), e.Type, e.LinkDir)
-		n.Label = e.Label
-		text := LineText(depth, n.ID, e.Name, n.isDir())
-		if v.Labeled {
-			text = LabelText(depth, n.ID, e.Label)
-		}
+		n := s.nodes[line.ID]
 		// A deep expand opens directories, not links to them (a link can
 		// lead back up: a cycle).
 		if l.deep && n.Type == backend.Dir {
 			v.Expanded[n.ID] = true
 		}
-		line := Line{
-			Text: text, ID: n.ID, Depth: depth, Label: e.Label,
-			Name: e.Name, Type: e.Type.String(), LinkDir: e.LinkDir, Target: e.Target,
-			Exec: e.Type == backend.File && e.Mode&0o111 != 0, Mark: marks[e.Name],
-		}
+		line.Mark = marks[e.Name]
 		open := n.isDir() && v.Expanded[n.ID]
 		line.Expanded = open
 		*out = append(*out, line)
@@ -732,6 +753,32 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		}
 	}
 	return nil
+}
+
+// goodName: a name a line can hold (UTF-8, no newline).
+func goodName(name string) bool {
+	return utf8.ValidString(name) && !strings.ContainsAny(name, "\n\r\x00")
+}
+
+// line is the line of the entry e of the directory p (of the backend key)
+// at depth, as v shows it (no mark, not open); ok false when v does not
+// show it: a dot file hidden, or a name a line cannot hold. Called with
+// s.mu held.
+func (s *Session) line(v *View, key, p string, depth int, e backend.Entry) (Line, bool) {
+	if !goodName(e.Name) || !v.ShowHidden && e.Hidden {
+		return Line{}, false
+	}
+	n := s.node(key, backend.Join(p, e.Name), e.Type, e.LinkDir)
+	n.Label = e.Label
+	text := LineText(depth, n.ID, e.Name, n.isDir())
+	if v.Labeled {
+		text = LabelText(depth, n.ID, e.Label)
+	}
+	return Line{
+		Text: text, ID: n.ID, Depth: depth, Label: e.Label,
+		Name: e.Name, Type: e.Type.String(), LinkDir: e.LinkDir, Target: e.Target,
+		Exec: e.Type == backend.File && e.Mode&0o111 != 0,
+	}, true
 }
 
 // lateDeadline: until when a listing that starts now waits for the late
@@ -766,7 +813,7 @@ func (s *Session) RenderWith(ctx context.Context, buf int, st State, o ListOpts)
 		return nil, false, fmt.Errorf("%s is gone", v.Spec)
 	}
 	lines = []Line{}
-	l := &listing{ListOpts: o, deadline: s.lateDeadline()}
+	l := &listing{ListOpts: o, deadline: s.lateDeadline(), partDir: root.ID}
 	if err := s.render(ctx, v, root, 0, &lines, l); err != nil {
 		return nil, false, err
 	}
@@ -800,7 +847,7 @@ func (s *Session) ExpandWith(ctx context.Context, buf, id, depth int, st State, 
 	}
 	v.Expanded[id] = true
 	lines = []Line{}
-	l := &listing{ListOpts: o, deadline: s.lateDeadline(), deep: deep}
+	l := &listing{ListOpts: o, deadline: s.lateDeadline(), deep: deep, partDir: n.ID}
 	if err := s.render(ctx, v, n, depth, &lines, l); err != nil {
 		delete(v.Expanded, id)
 		return nil, false, err

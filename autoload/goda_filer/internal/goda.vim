@@ -1,7 +1,7 @@
 " Internal: the plugin "filer" of the binary built from the configuration.
 
 " Bump with godafiler.ScriptVersion (Go) when the requests change.
-let s:version = 9
+let s:version = 10
 let s:goda = v:null
 let s:root = expand('<sfile>:p:h:h:h:h')
 " The calls of the Lua side (in Vim, made by host.vim).
@@ -9,8 +9,9 @@ let s:marks = "require('goda_filer')._marks(_A)"
 let s:applied = "require('goda_filer')._applied(_A[1], _A[2], _A[3])"
 let s:progress = "require('goda_filer')._progress(_A[1], _A[2], _A[3], _A[4])"
 let s:listed = "require('goda_filer')._listed(_A[1], _A[2], _A[3])"
+let s:listed_part = "require('goda_filer')._listed_part(_A[1], _A[2])"
 if !has('nvim')
-  call goda_filer#internal#host#for_vim(s:, ['marks', 'applied', 'progress', 'listed'])
+  call goda_filer#internal#host#for_vim(s:, ['marks', 'applied', 'progress', 'listed', 'listed_part'])
 endif
 
 function! s:goda() abort
@@ -69,6 +70,12 @@ endfunction
 " pending): its result, or an error.
 function! goda_filer#internal#goda#listed(seq, result, error) abort
   call luaeval(s:listed, [a:seq, a:result, a:error])
+endfunction
+
+" A part of a listing pending, as it came: {lines, ordered}. The listing
+" itself comes after its parts, by listed().
+function! goda_filer#internal#goda#listed_part(seq, part) abort
+  call luaeval(s:listed_part, [a:seq, a:part])
 endfunction
 
 " The marks that a late marker of the Go side gave after the listing
