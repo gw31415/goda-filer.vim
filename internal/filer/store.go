@@ -69,7 +69,8 @@ type View struct {
 	// hidden ones not shown.
 	hiddenIn map[int]int
 	// badNames: by directory listed last, how many of its entries are not
-	// shown as their names are not UTF-8 (a line could not name them).
+	// shown for their names: not UTF-8, or given to two entries (a line
+	// could not name them).
 	badNames map[int]int
 }
 
@@ -281,6 +282,15 @@ func (s *Session) moved(key, from, key2, to string) {
 		}
 		s.byPath[pathKey(n.Key, n.Path)] = n.ID
 	}
+	if key != key2 {
+		// An entry that held a root, in another backend now, holds it
+		// no more: what it held is there as its contents.
+		for _, n := range ns {
+			if _, ok := s.nests[n.ID]; ok {
+				s.forgetNests(n.ID)
+			}
+		}
+	}
 	// The views of a directory moved show it where it is now (in another
 	// backend, perhaps).
 	for _, v := range s.views {
@@ -446,9 +456,13 @@ type Line struct {
 	Expanded bool   `json:"expanded,omitempty"`
 	// Hidden: of an open directory, how many of its entries are dot files
 	// not shown (so that one with only those does not look empty).
-	Hidden int          `json:"hidden,omitempty"`
-	Exec   bool         `json:"exec,omitempty"`
-	Mark   backend.Mark `json:"mark"`
+	Hidden int `json:"hidden,omitempty"`
+	// Bad: of an open directory, how many of its entries are not shown
+	// for their names (badNames), so that one with only those does not
+	// look empty either.
+	Bad  int          `json:"bad,omitempty"`
+	Exec bool         `json:"exec,omitempty"`
+	Mark backend.Mark `json:"mark"`
 	// Label: the whole label of the entry, in a labeled view (its line
 	// shows the first line).
 	Label string `json:"label,omitempty"`
@@ -707,6 +721,9 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		}
 		if l.Part != nil && dir.ID == l.partDir {
 			ordered := b.Info().Ordered
+			// Names seen in the parts before: a second entry of one name
+			// is not shown (the whole listing leaves out both, below).
+			seen := map[string]bool{}
 			es, err = backend.ListPages(lctx, b, p, func(part []backend.Entry) error {
 				if !ordered {
 					backend.Sort(part)
@@ -714,6 +731,10 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 				s.mu.Lock()
 				lines := make([]Line, 0, len(part))
 				for _, e := range part {
+					if seen[e.Name] {
+						continue
+					}
+					seen[e.Name] = true
 					if line, ok := s.line(v, key, p, depth, e); ok {
 						lines = append(lines, line)
 					}
@@ -755,7 +776,16 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	above = append(slices.Clip(above), dir)
 	hidden, bad := 0, 0
 	defer func() { v.hiddenIn[dir.ID], v.badNames[dir.ID] = hidden, bad }()
+	twice := repeated(es)
 	for _, e := range es {
+		// A name that a path cannot tell apart from another entry of the
+		// directory (two entries of one name, as Google Drive allows):
+		// left out, as is one a line cannot hold. Every edit is of a
+		// path, and would reach either of the two.
+		if twice[e.Name] {
+			bad++
+			continue
+		}
 		line, ok := s.line(v, key, p, depth, e)
 		if !ok {
 			if e.Hidden && !v.ShowHidden && goodName(e.Name) {
@@ -804,7 +834,9 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 			}
 		} else {
 			v.hiddenIn[n.ID] = v.hiddenIn[in.ID]
+			v.badIn(n.ID, in.ID)
 			(*out)[at].Hidden = v.hiddenIn[n.ID]
+			(*out)[at].Bad = v.badNames[n.ID]
 		}
 	}
 	return nil
@@ -874,6 +906,9 @@ func (s *Session) RenderWith(ctx context.Context, buf int, st State, o ListOpts)
 	if !ok {
 		return nil, false, fmt.Errorf("%s is gone", v.Spec)
 	}
+	// Counted again for what is listed now (a directory closed since is
+	// not).
+	v.hiddenIn, v.badNames = nil, nil
 	lines = []Line{}
 	l := &listing{ListOpts: o, deadline: s.lateDeadline(), partDir: root.ID}
 	if err := s.render(ctx, v, root, 0, &lines, l, s.aboveRoot(v)); err != nil {
@@ -884,7 +919,7 @@ func (s *Session) RenderWith(ctx context.Context, buf int, st State, o ListOpts)
 
 // Expand shows the directory id of buf at depth: the lines to insert
 // under it, and under the directories in it that st has open (every one,
-// deep).
+// deep). The entry must be of the buffer's tree (inView).
 func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State, deep bool) ([]Line, error) {
 	lines, _, err := s.ExpandWith(ctx, buf, id, depth, st, deep, ListOpts{})
 	return lines, err
@@ -901,7 +936,7 @@ func (s *Session) ExpandWith(ctx context.Context, buf, id, depth int, st State, 
 	}
 	v.set(st)
 	n, ok := s.nodes[id]
-	if !ok {
+	if !ok || !s.inView(v, n) {
 		return nil, false, fmt.Errorf("unknown entry %d", id)
 	}
 	_, nests := s.nestSpec(n)
@@ -930,7 +965,19 @@ func (s *Session) ExpandWith(ctx context.Context, buf, id, depth int, st State, 
 		return nil, false, err
 	}
 	v.hiddenIn[id] = v.hiddenIn[in.ID]
+	v.badIn(id, in.ID)
 	return lines, l.kept, nil
+}
+
+// badIn: the count of the names not shown of the root nested in (listed
+// last) given to the line id that holds it, and taken from in, so that
+// badCount counts it once. Locked.
+func (v *View) badIn(id, in int) {
+	if id == in {
+		return
+	}
+	v.badNames[id] = v.badNames[in]
+	delete(v.badNames, in)
 }
 
 // aboveRoot: the root of v, for the cycles of the nests (render). Locked.
@@ -945,37 +992,57 @@ func (s *Session) aboveRoot(v *View) []*Node {
 	return out
 }
 
+// holder is the entry that holds n, as the buffers show it: the host of
+// the root n is (nested), else the directory of its path; nil for the
+// root of a backend that is not nested. Locked.
+func (s *Session) holder(n *Node) *Node {
+	if h := s.hostOf(n.ID); h != nil {
+		return h
+	}
+	if n.Path == "" {
+		return nil
+	}
+	return s.lookup(n.Key, backend.Parent(n.Path))
+}
+
 // containers: the root of v and the directories that n is in below it, as
 // the view shows them (a nested root in the entry that holds it), with n.
 // Locked.
 func (s *Session) containers(v *View, n *Node) []*Node {
 	out := s.aboveRoot(v)
 	seen := map[int]bool{}
-	for c := n; c != nil && c.ID != v.Root && !seen[c.ID]; {
+	for c := n; c != nil && c.ID != v.Root && !seen[c.ID]; c = s.holder(c) {
 		seen[c.ID] = true
 		out = append(out, c)
-		if h := s.hostOf(c.ID); h != nil {
-			c = h
-			continue
-		}
-		if c.Path == "" {
-			break
-		}
-		c = s.lookup(c.Key, backend.Parent(c.Path))
 	}
 	return out
 }
 
+// inView: n is in the tree of the view v, as its buffer shows it: the
+// root, or under it (in a directory, or in a root nested in an entry of
+// it). An entry known to the session but of another buffer is not.
+// Locked.
+func (s *Session) inView(v *View, n *Node) bool {
+	for seen := map[int]bool{}; n != nil && !seen[n.ID]; n = s.holder(n) {
+		if n.ID == v.Root {
+			return true
+		}
+		seen[n.ID] = true
+	}
+	return false
+}
+
 // HiddenIn is how many entries of the directory id, as buf listed it
-// last, are dot files not shown.
-func (s *Session) HiddenIn(buf, id int) int {
+// last, are not shown: dot files (hidden), and those of names a line or
+// a path cannot hold (bad, as badNames).
+func (s *Session) HiddenIn(buf, id int) (hidden, bad int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.view(buf)
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	return v.hiddenIn[id]
+	return v.hiddenIn[id], v.badNames[id]
 }
 
 // EntryInfo is what the editor needs to open an entry.
@@ -1085,8 +1152,10 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 		"backend": bi.Name,
 		// How many entries of the root are hidden ones not shown.
 		"hidden_count": v.hiddenIn[v.Root],
-		// How many entries of the directories listed cannot be shown, their
-		// names not being UTF-8.
+		// How many entries of the root cannot be shown for their names.
+		"bad_count": v.badNames[v.Root],
+		// How many entries of the directories listed cannot be shown for
+		// their names: not UTF-8, or given to two entries.
 		"bad_names": v.badCount(),
 		// The lines of a labeled view are edited only through an Editor.
 		"read_only": !s.canWrite(v.Key) || (v.Labeled && !v.Edited),
@@ -1170,6 +1239,22 @@ func (s *Session) Write(ctx context.Context, spec string, data []byte) error {
 	s.listed = map[string][]backend.Entry{}
 	s.mu.Unlock()
 	return err
+}
+
+// repeated: the names that two entries or more of es have.
+func repeated(es []backend.Entry) map[string]bool {
+	seen := make(map[string]bool, len(es))
+	var twice map[string]bool
+	for _, e := range es {
+		if seen[e.Name] {
+			if twice == nil {
+				twice = map[string]bool{}
+			}
+			twice[e.Name] = true
+		}
+		seen[e.Name] = true
+	}
+	return twice
 }
 
 // badCount: how many entries of the directories listed last are not shown

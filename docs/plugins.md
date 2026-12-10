@@ -91,6 +91,7 @@ only. A read-only backend writes only the four methods.
 | `Neighbor`                               | entries or the root lead to another backend's root (spec). `Enter(p)` returns the spec to open instead when entering that entry and `ok` (`(goda-filer-open)`, `<CR>` by default); `Parent()` returns the spec of the root's parent, the entry's name there and `ok` (`(goda-filer-parent)` goes there with the cursor on that entry) |
 | `Pager`                                  | lists a directory in parts as they come (`ListPages(ctx, dir, page)`); a pending listing of the filer shows each part (`design.md`). Without it the filer waits for `List`; a mount always uses `List`                                                                                                                                |
 | `Nester`                                 | a directory holds another backend's root in place: `Nest(p)` returns its spec and `ok`; the root's entries are shown under the entry, edited and saved with the rest (below)                                                                                                                                                    |
+| `LocalNester`                            | as `Nester`, for a directory that holds a local directory: `NestLocal(p)` returns its absolute path and `ok`; the core opens it with the `LocalOpener` of the options, so the backend never names the domain of the local files (below)                                                                                         |
 
 `Info` states the backend's nature: `ReadOnly` (cannot write), `Cheap`
 (changes are cheap to undo by hand, as local files; feeds `simple` of the
@@ -141,6 +142,16 @@ An entry that leads to another backend's root does it one of two ways.
   nodes of the other backend (their own key and path), so node identity is
   the same as for any root: the same file seen through a nest and in a
   buffer of its own is one node, and a line moved between them is a move.
+- A local nest (`backend.LocalNester`): the same, for a directory whose
+  contents are a local directory (a ghq repository and its clone).
+  `NestLocal(p)` gives the absolute path only, and the core builds the
+  spec: the domain is that of the opener of the options that is a
+  `backend.LocalOpener` (`local.Opener()`, under whatever name it is
+  registered, that serves the path: `LocalRoot(dir)`). Without one, or
+  with more than one (which is meant cannot be told), the entry holds a
+  root that cannot be opened, and its line says so. An opener that wraps
+  `local.Opener()` is found only if it is a `backend.LocalOpener` itself. A plugin so needs no argument naming the domain of the local
+  files, and a user no configuration for it.
 - A jump (`backend.Neighbor.Enter`): entering the entry replaces the
   buffer with the other root. Keep it for a root that is another view of
   the entry rather than what it holds: gitlog's commit enters its whole
@@ -164,22 +175,42 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   `Gone`.
 - Nested lines of a `Labeled` backend or of an `Editor` are frozen: shown,
   refused (`read-only`) if changed, moved or deleted there.
-- A nested node whose host was shown in a saved buffer and is on no line
-  any more is not deleted by itself: the host's backend says what deleting
-  the host does (`goesWithHost`).
-- Copying a host copies what it holds (`run.copyTree` follows the nest);
-  moving or copying a host into its own nested root is `into-itself`.
+- A nested node whose host was shown in a saved buffer and left its
+  place (its line is gone, or is put elsewhere) is not deleted by itself:
+  it goes with the host, whose backend says what deleting it does
+  (`goesWithHost`). The root is the one the host was opened with, whether
+  its spec answers still or not: a mount that ended meanwhile is not a
+  reason to delete what was mounted. A host opened once whose spec
+  answers no more is not copied either (`nest`: read the buffer again).
+- Copying an entry copies what it holds, opened or not: `Nest` is asked
+  of every entry a save copies (a tree holds hosts that were never
+  shown), and the root is opened then when its nest was not. One that
+  cannot be opened fails the copy, never an empty directory. Moving or
+  copying a host into its own nested root is `into-itself`; a copy whose
+  entries hold each other (a cycle) fails too.
+- The edits of the Editors run before the lines (`Apply`, step 3 before
+  step 4). A line that copies or moves what such an edit deletes (the
+  line of a repository deleted in the tree of ghq and put in a local
+  buffer: the way to move it out of ghq) is served from a copy made first,
+  under a hidden name in the backend it goes to (`aside`); the source is
+  left to the edit, which does what deleting the host means (ghq trashes
+  the clone, the mount list unmounts). A move of one entry from under a
+  deleted host removes it from the root when the edit left it there. A
+  line whose place is in the nest of a host the same save deletes is
+  refused (`nest-gone`).
 - Cycles: a nested root that is (or contains) a container shown above it
   (the view's root, the directories and nested roots on the way down) is
   not opened; the host line gets the error as its mark
   (`DiagnosticError`), as does a root that cannot be opened. `Expand`
-  returns the error (the Lua side notifies). Deep expands do not open
-  hosts.
+  returns the error (the Lua side notifies), as it does for an entry that
+  is not of the buffer's tree (`inView`: a stale ID, one of another
+  buffer). Deep expands do not open hosts.
 - Opening the spec of a host opens the nested root as the view
   (`View.Host`): the buffer keeps the host's spec as its name
   (`RootInfo.spec`), and its parent is the host's parent. A root seen
   nested in the session has that parent too when opened by its own spec
-  (`Session.parentOf`).
+  (`Session.parentOf`; where roots nest each other, it goes up no further
+  than once).
 - `Line.labeled` says, per line, whether its text is a label (a nest of a
   non-labeled backend in a labeled buffer, the mount list, has names);
   `Line.nest` and `EntryInfo.nest` mark hosts.

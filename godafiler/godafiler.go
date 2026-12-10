@@ -320,9 +320,10 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.page(ctx, buf, st)
 		},
-		// expand(buf, id, depth, state, deep) -> {lines, hidden}: the lines
-		// to insert under the line of id (with every directory in it open,
-		// deep), and how many of its entries are dot files not shown.
+		// expand(buf, id, depth, state, deep) -> {lines, hidden, bad}: the
+		// lines to insert under the line of id (with every directory in it
+		// open, deep), how many of its entries are dot files not shown, and
+		// how many are not shown for their names (bad).
 		"expand": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
 				buf, id, depth int
@@ -336,7 +337,8 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"lines": lines, "hidden": p.s.HiddenIn(buf, id)}, nil
+			hidden, bad := p.s.HiddenIn(buf, id)
+			return map[string]any{"lines": lines, "hidden": hidden, "bad": bad}, nil
 		},
 		// list(seq, buf, kind, req) -> {done, result, error} or {pending}:
 		// a listing in the background (see listAsync).
@@ -769,7 +771,8 @@ func (p *plugin) listNow(ctx context.Context, buf int, kind string, r listReq, p
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"lines": lines, "hidden": p.s.HiddenIn(buf, r.ID), "kept": kept}, nil
+		hidden, bad := p.s.HiddenIn(buf, r.ID)
+		return map[string]any{"lines": lines, "hidden": hidden, "bad": bad, "kept": kept}, nil
 	}
 	return nil, fmt.Errorf("list: no kind %q (open, render, expand)", kind)
 }

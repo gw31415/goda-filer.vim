@@ -8,10 +8,11 @@
 // Writer, which changes it (a backend without one is read-only); Mover,
 // Copier, Purger, Linker, Symlinker and Localizer, which the filer uses in place of
 // the methods of Writer when a backend has them; Editor, which saves the
-// buffers of the backend itself; SelfMarker, Guide, Neighbor and Nester,
-// which tell about the entries (Nester: the roots of other backends that
-// they hold in place); Completer, which helps to write the new lines;
-// Pager, which lists a directory a part at a time. A
+// buffers of the backend itself; SelfMarker, Guide, Neighbor, Nester and
+// LocalNester, which tell about the entries (Nester: the roots of other
+// backends that they hold in place; LocalNester: the local directories
+// they hold so); Completer, which helps to write the new lines; Pager,
+// which lists a directory a part at a time. A
 // backend is opened by an Opener, registered with a domain by the
 // configuration module, and so are the trash and the marks of other
 // plugins (package plugins).
@@ -262,7 +263,9 @@ type Mover interface {
 
 // Copier copies src to dst within the backend (a file, or a directory with
 // its contents). dst does not exist and its parent does. Without it the
-// filer copies through Open and Put.
+// filer copies through Open and Put. A directory that holds two entries of
+// one name (as Google Drive allows) is refused (ErrNotSupported) unless the
+// copy keeps both, as the filer refuses it: a path cannot tell them apart.
 type Copier interface {
 	Copy(ctx context.Context, src, dst string) error
 }
@@ -474,10 +477,15 @@ type Neighbor interface {
 // in place (nested): the entries of the directory p are those of the root
 // of spec ("domain:path"), shown under its line in the same buffer, the
 // entry still its own (its line, its label and marks, what deleting it
-// does are the backend's). Its List of p is not asked. The lines under it
-// are of the other backend: they are edited and saved as any line is, in
-// one plan with the rest (a line moved between the two is a move between
-// backends: a copy and a remove), and read-only when that backend is.
+// does are the backend's). What it holds is never asked of the backend:
+// neither its List, to show it, nor to copy it (Nest is asked of every
+// entry a save copies, and the root is opened then when its nest was not;
+// one that cannot be opened is an error, never an empty copy). Deleted
+// through a Writer (a backend that is not an Editor), the entry alone
+// goes. The lines under it are of the other backend: they are edited and
+// saved as any line is, in one plan with the rest (a line moved between
+// the two is a move between backends: a copy and a remove), and
+// read-only when that backend is.
 //
 // The root is opened when the entry is first expanded (one that cannot be
 // opened is said on its line, and stays closed), and a root that is shown
@@ -490,6 +498,18 @@ type Nester interface {
 	// Nest is the spec of the root that the directory p holds, ok false
 	// for none (p is a directory of its own).
 	Nest(p string) (spec string, ok bool)
+}
+
+// LocalNester is a backend whose directories hold directories of the local
+// file system in place, as a Nester's hold roots (a repository its clone):
+// the directory p holds the local directory NestLocal(p), which the filer
+// opens by the LocalOpener of its options, whatever domain that is
+// registered with. Everything else is as for a Nester (the local
+// directory is the root it holds). A backend is one or the other.
+type LocalNester interface {
+	// NestLocal is the local directory (an absolute path) that the
+	// directory p holds, ok false for none (p is a directory of its own).
+	NestLocal(p string) (dir string, ok bool)
 }
 
 // Pager is a backend that lists a directory in parts, as they come (a
