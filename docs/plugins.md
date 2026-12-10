@@ -163,9 +163,13 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   `Gone`.
 - Nested lines of a `Labeled` backend or of an `Editor` are frozen: shown,
   refused (`read-only`) if changed, moved or deleted there.
-- A nested node whose host was shown in a saved buffer and is on no line
-  any more is not deleted by itself: the host's backend says what deleting
-  the host does (`goesWithHost`).
+- A nested node whose host was shown in a saved buffer and left its
+  place (its line is gone, or is put elsewhere) is not deleted by itself:
+  it goes with the host, whose backend says what deleting it does
+  (`goesWithHost`). The root is the one the host was opened with, whether
+  its spec answers still or not: a mount that ended meanwhile is not a
+  reason to delete what was mounted. A host opened once whose spec
+  answers no more is not copied either (`nest`: read the buffer again).
 - Copying an entry copies what it holds, opened or not: `Nest` is asked
   of every entry a save copies (a tree holds hosts that were never
   shown), and the root is opened then when its nest was not. One that

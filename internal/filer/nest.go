@@ -122,13 +122,15 @@ func nestMark(err error) backend.Mark {
 }
 
 // hostOf is the node that holds the root node id (it was nested), or nil.
-// Locked.
+// It is the root recorded when the nest was opened, as long as the host
+// is not opened with another: what the buffers show under the host is
+// this root, whether it can be opened still or not. Locked.
 func (s *Session) hostOf(id int) *Node {
 	h, ok := s.nestOf[id]
 	if !ok {
 		return nil
 	}
-	if s.nested(h) == nil || s.nests[h].root != id {
+	if ns, ok := s.nests[h]; !ok || ns.root != id || s.nodes[h] == nil {
 		return nil
 	}
 	return s.nodes[h]

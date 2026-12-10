@@ -682,3 +682,106 @@ func TestNestCopyCycle(t *testing.T) {
 		t.Fatalf("copy of other/: %v, %+v", err, r)
 	}
 }
+
+// openEditShelf opens a shelf saved as a whole (backend.Editor), as the
+// list of the mounts and the tree of ghq are, whose a and b hold two
+// local directories (a: f.txt, sub/g.txt; b: h.txt).
+func openEditShelf(t *testing.T) (s *filer.Session, es *editShelf, b *buf, dirA, dirB string) {
+	t.Helper()
+	dirA, dirB = t.TempDir(), t.TempDir()
+	tree(t, dirA, "f.txt", "sub/g.txt")
+	tree(t, dirB, "h.txt")
+	es = &editShelf{shelf: &shelf{nests: map[string]string{"a": "local:" + dirA, "b": "local:" + dirB}}}
+	s = filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"local": local.Opener(),
+		"shelf": shelfOpener(es),
+	}})
+	if _, err := s.Open(ctx, 1, "shelf:"); err != nil {
+		t.Fatal(err)
+	}
+	b = &buf{t: t, s: s, n: 1}
+	b.render()
+	return s, es, b, dirA, dirB
+}
+
+// opsOf is what a plan does, one line an op: an edit by its note, the
+// rest by their source and destination.
+func opsOf(p *filer.Plan) []string {
+	var out []string
+	for _, op := range p.Ops {
+		switch {
+		case op.Kind == "edit" || op.Kind == "warning":
+			out = append(out, op.Kind+" "+op.Note)
+		default:
+			out = append(out, op.Kind+" "+op.Src+" > "+op.Dst)
+		}
+	}
+	return out
+}
+
+// What was shown under a host goes with it when it leaves its place (its
+// line deleted, or put in another buffer), though the root it held is
+// gone meanwhile (a mount that ended): the lines under it are not
+// deleted one by one, which would delete the files of the root that was
+// mounted. Such a host, copied, is refused: what its line still shows
+// is not there.
+func TestNestHostRootGone(t *testing.T) {
+	s, es, b, dirA, _ := openEditShelf(t)
+	b.expand("a/")
+	// The root it held is gone.
+	delete(es.nests, "a")
+	// Copied: refused, not an empty directory.
+	dest := t.TempDir()
+	d := open(t, s, 2, dest)
+	d.add(strings.TrimLeft(b.lines[b.find("a/")], " "))
+	_, err := s.Plan(ctx, []filer.Edit{{Buf: 2, Lines: d.lines, Visible: d.visible}})
+	var pe *filer.ProblemsError
+	if !errors.As(err, &pe) || pe.Problems[0].Code != "nest" || !strings.Contains(err.Error(), "no more") {
+		t.Fatalf("copy of a host whose root is gone: %v", err)
+	}
+	// Its line deleted (with the lines under it): what was under it goes
+	// with it.
+	b.lines = b.lines[b.find("b/"):]
+	p, err := s.Plan(ctx, []filer.Edit{{Buf: 1, Lines: b.lines, Visible: b.visible}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, opsOf(p), []string{"edit drop a"})
+	if r, err := s.Apply(ctx, p.ID); err != nil || !r.OK {
+		t.Fatalf("apply: %v %+v", err, r)
+	}
+	eq(t, list(t, dirA), []string{"f.txt", "sub/", "sub/g.txt"})
+	eq(t, list(t, dest), nil)
+	if len(es.edits) != 1 || !slices.Equal(es.edits[0].Gone, []string{"a"}) {
+		t.Errorf("edit = %+v", es.edits)
+	}
+
+	// Cut with the lines under it and put in another buffer: it leaves
+	// its place the same way, its root being there or not.
+	s, _, b, _, _ = openEditShelf(t)
+	b.expand("a/")
+	dest = t.TempDir()
+	d = open(t, s, 2, dest)
+	d.add(strings.TrimLeft(b.lines[b.find("a/")], " "))
+	b.lines = b.lines[b.find("b/"):]
+	p, err = s.Plan(ctx, []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: d.lines, Visible: d.visible},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, opsOf(p), []string{"edit drop a", "copy shelf:a > local:" + filepath.Join(dest, "a")})
+	s.Discard(p.ID)
+
+	// Under a host that stays where it is, a line deleted is deleted.
+	s, _, b, dirA, _ = openEditShelf(t)
+	b.expand("a/")
+	b.del("f.txt")
+	p, err = s.Plan(ctx, []filer.Edit{{Buf: 1, Lines: b.lines, Visible: b.visible}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, opsOf(p), []string{"delete local:" + filepath.Join(dirA, "f.txt") + " > "})
+	s.Discard(p.ID)
+}

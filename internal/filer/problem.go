@@ -58,6 +58,9 @@ const (
 //	views-differ   an entry changed in one buffer but not in another
 //	root-moved     a buffer changed whose directory another buffer moves
 //	               or deletes in the same save
+//	nest           the root an entry holds cannot be opened, or it holds
+//	               it no more
+//	nest-closed    a line under the entry of a nest that is not open
 //	read-only      a change to a read-only backend
 //	gone           the buffer's directory is gone
 //	bad-edit       a backend.Editor refuses the lines

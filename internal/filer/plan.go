@@ -126,7 +126,7 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	a := &analysis{}
 	var ps problems
 	var frozen []*pline
-	onLine := map[int]bool{}   // the entries on a line of any buffer
+	atPlace := map[int]bool{}  // the entries on a line at their place, in any buffer
 	shownAll := map[int]bool{} // the entries the saved buffers showed
 	views := map[int]*View{}
 	visible := map[int]map[int]bool{} // buf -> IDs of its base
@@ -166,7 +166,9 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		var own []*pline
 		for _, pl := range pls {
 			on[pl.id] = true
-			onLine[pl.id] = true
+			if n, ok := s.nodes[pl.id]; pl.id != 0 && ok && pl.key == n.Key && pl.final == n.Path {
+				atPlace[pl.id] = true
+			}
 			switch {
 			case pl.edited:
 				own = append(own, pl)
@@ -256,11 +258,11 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 			}
 		}
 	}
-	// What is nested in an entry that is on no line any more goes with
-	// it: the entry's backend says what deleting it does (the root it
-	// holds is not its own).
+	// What is nested in an entry that left its place goes with it: the
+	// entry's backend says what deleting it does (the root it holds is
+	// not its own).
 	for id, n := range gone {
-		if s.goesWithHost(n, shownAll, onLine) {
+		if s.goesWithHost(n, shownAll, atPlace) {
 			delete(gone, id)
 		}
 	}
@@ -337,13 +339,20 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 }
 
 // goesWithHost: n is in the root nested in an entry that a saved buffer
-// showed and that is on no line (deleted).
-func (s *Session) goesWithHost(n *Node, shown, onLine map[int]bool) bool {
+// showed and that left its place (deleted, or put elsewhere): the lines
+// that were under it are not there to be deleted one by one, they go
+// with it, and the entry's backend says what deleting it does. The root
+// is the one the entry was opened with, whether its spec is the same
+// still or not: a mount that ended meanwhile is not a reason to delete
+// the files of the root that was mounted. atPlace: the entries on a line
+// where they are.
+func (s *Session) goesWithHost(n *Node, shown, atPlace map[int]bool) bool {
 	for h, ns := range s.nests {
-		t := s.nodes[ns.root]
-		if t != nil && t.Key == n.Key && backend.Within(n.Path, t.Path) && shown[h] && !onLine[h] && s.nested(h) == t {
-			return true
+		host, t := s.nodes[h], s.nodes[ns.root]
+		if host == nil || t == nil || t.Key != n.Key || !backend.Within(n.Path, t.Path) || !shown[h] || atPlace[h] {
+			continue
 		}
+		return true
 	}
 	return false
 }
@@ -395,6 +404,11 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 				if _, err := s.openNest(ctx, op.node, false); err != nil {
 					ps.at(pl, "nest", err.Error())
 				}
+			} else if ns, opened := s.nests[op.node.ID]; opened {
+				// Opened once, it holds its root no more (a mount
+				// that ended): what the buffer still shows under
+				// the line is not there to be copied.
+				ps.at(pl, "nest", fmt.Sprintf("%s holds %s no more: read the buffer again", s.display(op.node.Key, op.node.Path), ns.spec))
 			}
 		}
 		op.DstLocal = s.localPath(pl.key, pl.final)
