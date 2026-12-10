@@ -34,13 +34,15 @@ goda_filer.confirm.report(res)
 goda_filer.entries(buf)
 goda_filer.entry(buf, lnum)
 goda_filer.history module
-goda_filer.history.forget(saved)
 goda_filer.history.rebuild(buf, change, holds)
-goda_filer.history.restore(buf, saved)
-goda_filer.history.save(buf)
 goda_filer.info(buf)
 goda_filer.label(buf, lnum)
 goda_filer.lsp_info()
+goda_filer.merge module
+goda_filer.merge.apply(text, ch)
+goda_filer.merge.index(base)
+goda_filer.merge.region(base, under)
+goda_filer.merge.sort(lines)
 goda_filer.mount module
 goda_filer.mount.list()
 goda_filer.mount.open(target, opts)

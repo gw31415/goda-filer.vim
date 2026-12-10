@@ -119,8 +119,9 @@ function M.decorate(buf, st)
   local icons = plugin.with('icon')
   local root_labeled = st.root and st.root.labeled
   local lines = host.get_lines(buf, 1)
-  -- The root read empty, and nothing typed: say so on its one line.
-  if #lines == 1 and lines[1] == '' and st.base and #st.base.lines == 0 then
+  -- The root read empty, and nothing typed: say so on its one line (not
+  -- while it is being opened: nothing came yet).
+  if #lines == 1 and lines[1] == '' and st.base and #st.base.lines == 0 and not st.reading then
     pcall(host.mark_after, buf, ns, 1, { { M.empty_text(st.root and st.root.hidden_count), 'GodaFilerEmpty' } }, 4096)
   end
   for i, line in ipairs(lines) do

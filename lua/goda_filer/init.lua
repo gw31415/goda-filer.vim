@@ -19,6 +19,7 @@ local view = require('goda_filer.view')
 local confirm = require('goda_filer.confirm')
 local config = require('goda_filer.config')
 local history = require('goda_filer.history')
+local merge = require('goda_filer.merge')
 local paste = require('goda_filer.paste')
 local host = require('goda_filer.host')
 local util = require('goda_filer.util')
@@ -183,15 +184,53 @@ end
 -- the background (its request list). One done within LIST_WAIT
 -- milliseconds is the answer of the request, and is shown at once (no
 -- flicker for a quick one, as the local files); a slower one is pending:
--- the buffer says it is being read (begin_loading) and cannot be changed,
--- and the result comes later (M._listed), its lines before it as they
--- come from a backend that lists a part at a time (M._listed_part). Each
+-- the buffer says it is being read (begin_loading), and the result comes
+-- later (M._listed), its lines before it as they come from a backend that
+-- lists a part at a time (M._listed_part). The buffer can be edited
+-- meanwhile: what comes is put in among the edits (reconcile). Each
 -- listing has a number; a new one of a buffer drops the one before (as the
 -- Go side does), parts and all, and so does the buffer gone.
 local LIST_WAIT = 100
 
--- The listings pending: seq -> {buf, done, part, asking, early,
--- early_parts, dropped}.
+-- What a listing brings is put into a buffer in Normal mode only: in
+-- Insert mode (or Visual, Operator-pending, the command line) the text
+-- the user is changing is not changed under them, nor its undo history
+-- (which a change out of the history rebuilds: history.lua). It waits
+-- until then, looked at every DEFER milliseconds, in the order it came.
+local DEFER = 50
+
+local function normal_mode()
+  return host.mode() == 'n' and host.fn.getcmdwintype() == ''
+end
+
+local for_normal, polling = {}, false
+
+-- f(), now in Normal mode, else once in it.
+local function when_normal(f)
+  if normal_mode() and not polling then
+    return f()
+  end
+  table.insert(for_normal, f)
+  if polling then
+    return
+  end
+  polling = true
+  local function poll()
+    if not normal_mode() then
+      return host.defer(DEFER, poll)
+    end
+    polling = false
+    local fs = for_normal
+    for_normal = {}
+    for _, g in ipairs(fs) do
+      g()
+    end
+  end
+  host.defer(DEFER, poll)
+end
+
+-- The listings pending: seq -> {buf, done, part, asking, early, parts (the
+-- parts come and not put in yet), dropped}.
 local lists, last_seq = {}, 0
 
 -- Callbacks of listings that came while a save was being done (no
@@ -210,9 +249,10 @@ end
 -- List for buf (kind "open", "render" or "expand", args as the Go side's
 -- listReq has them): done(result, err) once it is done. true when it was
 -- done (done was called) before this returns; false when it is pending.
--- part (optional): part(lines, ordered) with the lines of each part that
--- comes while it is pending (in the main loop, after this returns), none
--- after done.
+-- part (optional): part(lines, ordered, root) with the lines of each part
+-- that comes while it is pending (in the main loop, after this returns,
+-- in Normal mode), none after done; root: the root opened (kind "open",
+-- once). A part may come after done, or not at all: the whole has it.
 local function list(buf, kind, args, done, part)
   drop_lists(buf)
   last_seq = last_seq + 1
@@ -229,10 +269,9 @@ local function list(buf, kind, args, done, part)
     return true
   end
   if not res.done and not l.early then
-    for _, run in ipairs(l.early_parts or {}) do
-      host.schedule(run)
+    if l.parts then
+      host.schedule(l.put_parts)
     end
-    l.early_parts = nil
     return false
   end
   lists[seq] = nil
@@ -265,6 +304,9 @@ function M._listed(seq, res, err)
       table.insert(after_saving, run)
       return
     end
+    if not normal_mode() then
+      return when_normal(run)
+    end
     local ok, e = pcall(l.done, res ~= host.NIL and res or nil, err ~= host.NIL and err ~= '' and err or nil)
     if not ok then
       host.notify('goda-filer: ' .. tostring(e), host.levels.ERROR)
@@ -274,39 +316,66 @@ function M._listed(seq, res, err)
 end
 
 -- The Go side, with a part of a listing pending
--- (goda_filer#internal#goda#listed_part): {lines, ordered}. Dropped when
--- the listing is done before it is shown (the whole wins), or during a
--- save (the whole comes after it).
+-- (goda_filer#internal#goda#listed_part): {lines, ordered, root}. The
+-- parts that come before they are put in go in together. Their lines are
+-- dropped when the listing is done before they are put in (the whole has
+-- them), or during a save (the whole comes after it).
 function M._listed_part(seq, p)
   local l = lists[seq]
-  if not (l and l.part) then
+  if not (l and l.part) or p == host.NIL then
+    return
+  end
+  local first = not l.parts
+  l.parts = l.parts or {}
+  table.insert(l.parts, p)
+  if not first then
     return
   end
   local function run()
-    if l.dropped or lists[seq] ~= l or saving then
+    if l.dropped or lists[seq] ~= l then
+      l.parts = nil
       return
     end
-    local lines = p ~= host.NIL and p.lines or nil
-    if type(lines) ~= 'table' or #lines == 0 then
+    if not saving and not normal_mode() then
+      return when_normal(run)
+    end
+    local ps = l.parts or {}
+    l.parts = nil
+    local lines, root, ordered = {}, nil, false
+    for _, q in ipairs(ps) do
+      if q.root ~= nil and q.root ~= host.NIL then
+        root = q.root
+      end
+      ordered = q.ordered == true
+      if not saving and type(q.lines) == 'table' then
+        util.list_extend(lines, q.lines)
+      end
+    end
+    if #ps > 1 and not ordered then
+      merge.sort(lines)
+    end
+    if #lines == 0 and not root then
       return
     end
-    local ok, e = pcall(l.part, lines, p.ordered == true)
+    local ok, e = pcall(l.part, lines, ordered, root)
     if not ok then
       host.notify('goda-filer: ' .. tostring(e), host.levels.ERROR)
     end
   end
-  if l.asking then
-    l.early_parts = l.early_parts or {}
-    table.insert(l.early_parts, run)
-    return
+  l.put_parts = run
+  if not l.asking then
+    host.schedule(run)
   end
-  host.schedule(run)
 end
 
--- The buffers being read in the background: buf -> {kind, spec,
--- modifiable (as it was before), text and under (where it says so: after
--- the line of the entry under, else after the first line)}.
+-- The buffers being read in the background: buf -> {kind, spec, text and
+-- under (where it says so: after the line of the entry under, else after
+-- the first line), added (id -> true: the entries its parts put in)}.
 local loading = {}
+
+-- The saves asked (:write) in a buffer being read, waiting for it: buf ->
+-- {quit, win, failed}.
+local waiting = {}
 local load_ns = host.namespace('goda_filer_loading')
 
 -- The state of the filer buffers: buf -> {spec, root, meta (id -> line),
@@ -346,26 +415,44 @@ end
 
 -- buf is being read in the background (kind: "open", "render" or
 -- "expand"): it says so after line lnum (text; the line of the entry
--- under, when given, as lines come before it), cannot be changed, and
--- User GodaFilerLoading is fired.
+-- under, when given, as lines come before it), and User GodaFilerLoading
+-- is fired. It can be edited meanwhile, but a buffer being opened only
+-- once its root is known (whether it is read-only: the first part says).
 local function begin_loading(buf, kind, lnum, text, under)
-  local was = loading[buf]
-  loading[buf] = {
-    kind = kind,
-    spec = bufs[buf] and bufs[buf].spec,
-    modifiable = was and was.modifiable or host.bo[buf].modifiable,
-    text = text,
-    under = under
-  }
-  host.bo[buf].modifiable = false
+  loading[buf] = { kind = kind, spec = bufs[buf] and bufs[buf].spec, text = text, under = under, added = {} }
+  if kind == 'open' then
+    host.bo[buf].modifiable = false
+  end
   host.clear_marks(buf, load_ns)
   pcall(host.mark_after, buf, load_ns, lnum, { { text, 'GodaFilerLoading' } }, 5000)
   host.fire_user('GodaFilerLoading', { buf = buf, spec = loading[buf].spec, kind = kind })
 end
 
--- buf is no longer being read: the mark goes, and it can be changed as it
--- could before. Returns what begin_loading noted (nil when it was not
--- being read), for loaded().
+-- The mark of buf being read, where it goes now (its lines moved).
+local function mark_loading(buf)
+  local l = loading[buf]
+  if not l then
+    return
+  end
+  local at = 1
+  if l.under then
+    for i, t in ipairs(host.get_lines(buf, 1)) do
+      if view.parse(t).id == l.under then
+        at = i
+        break
+      end
+    end
+  end
+  host.clear_marks(buf, load_ns)
+  pcall(host.mark_after, buf, load_ns, at, { { l.text, 'GodaFilerLoading' } }, 5000)
+end
+
+-- A save waiting for buf to be read (set below).
+local save_waited
+
+-- buf is no longer being read: the mark goes. Returns what begin_loading
+-- noted (nil when it was not being read), for loaded(). A save waiting
+-- for it starts once what was read is shown.
 local function stop_loading(buf)
   local l = loading[buf]
   if not l then
@@ -374,7 +461,9 @@ local function stop_loading(buf)
   loading[buf] = nil
   if host.buf_valid(buf) then
     host.clear_marks(buf, load_ns)
-    host.bo[buf].modifiable = l.modifiable
+  end
+  if waiting[buf] then
+    host.schedule(function () save_waited(buf) end)
   end
   return l
 end
@@ -382,6 +471,9 @@ end
 -- User GodaFilerLoaded, data {buf, spec, kind, ok, error}, after a
 -- reading in the background (l, from stop_loading) is done and shown.
 local function loaded(buf, l, err)
+  if l and err and waiting[buf] then
+    waiting[buf].failed = err
+  end
   if l then
     host.fire_user('GodaFilerLoaded', {
       buf = buf,
@@ -421,7 +513,7 @@ end
 -- 'modified' of buf: its text is not its base, or a whole label was set.
 -- (Vim's own flag would say that a directory opened is a change.)
 local function update_modified(buf)
-  if not live(buf) or loading[buf] then
+  if not live(buf) then
     return
   end
   local s = bufs[buf].base
@@ -483,35 +575,7 @@ local function is_dir(st, p)
   return p.dir or (meta and (meta.type == 'dir' or meta.linkdir)) and true or false
 end
 
--- The lines of the parts of a listing pending shown in a buffer (see
--- list): buf -> {ids (id -> line of the Go side), undo (its history saved,
--- see history.save)}. They are not its base: they are put in and taken
--- out of no undo step, and while the buffer is read nothing of it is an
--- entry (M.entry) or an edit. The whole listing replaces them.
-local partial = {}
-
--- Where the line of an entry goes among others: {dir, sort, name}, as
--- backend.Sort orders them (sort: the name in lower case).
-local function sort_key(st, pt, p)
-  local m = p.id and (pt.ids[p.id] or st.meta[p.id])
-  if m then
-    local name = m.name or p.name
-    return { dir = (m.type == 'dir' or m.linkdir) and true or false, sort = m.sort or name:lower(), name = name }
-  end
-  return { dir = p.dir, sort = p.name:lower(), name = p.name }
-end
-
-local function before(a, b)
-  if a.dir ~= b.dir then
-    return a.dir
-  end
-  if a.sort ~= b.sort then
-    return a.sort < b.sort
-  end
-  return a.name < b.name
-end
-
--- The cursor of every window of buf: win -> view (winsaveview()).
+-- The cursor and the view of every window of buf: win -> winsaveview().
 local function views_of(buf)
   local out = {}
   for _, win in ipairs(host.fn.win_findbuf(buf)) do
@@ -520,226 +584,34 @@ local function views_of(buf)
   return out
 end
 
--- Every window of buf back at its view, the cursor moved by shift(lnum).
-local function views_back(views, shift)
+-- Every window of buf back at its view, its lines moved as map says (index
+-- of the was lines before -> index of the n now, nil for a line taken
+-- out: the next line left): the cursor on its line, and the top line too
+-- (unless at the top of the buffer, where it stays, so that what comes
+-- before is seen).
+local function views_back(views, map, was, n)
+  n = math.max(1, n)
+  local function moved(lnum)
+    for k = lnum, was do
+      if map[k] then
+        return map[k]
+      end
+    end
+    return n
+  end
   for win, v in pairs(views) do
     if host.win_valid(win) then
-      v.lnum = shift(v.lnum)
+      v.lnum = math.min(moved(v.lnum), n)
+      if v.topline > 1 then
+        v.topline = math.min(moved(v.topline), v.lnum)
+      end
       host.win_call(win, function () host.fn.winrestview(v) end)
     end
   end
 end
 
--- Put the lines of a part (of the Go side, at one depth, sorted) into buf,
--- being read: among the lines of that depth under the line of the entry
--- under (nil: the root, every line), each where its name goes (ordered:
--- after them, as they come), unless one shows its entry already. The
--- cursor stays on its line.
-local function put_part(buf, under, lines, ordered)
-  local st = bufs[buf]
-  local text = lines_of(buf)
-  local first, last = 1, #text
-  local empty = false
-  if under then
-    first = nil
-    for i, t in ipairs(text) do
-      local q = view.parse(t)
-      if q.id == under then
-        first, last = i + 1, i
-        for j = i + 1, #text do
-          if util.trim(text[j]) ~= '' then
-            if view.parse(text[j]).indent <= q.indent then
-              break
-            end
-            last = j
-          end
-        end
-        break
-      end
-    end
-    if not first then
-      return
-    end
-  elseif #text == 1 and text[1] == '' then
-    empty, last = true, 0
-  end
-  local pt = partial[buf]
-  if not pt then
-    pt = { ids = {}, undo = history.save(buf) }
-    partial[buf] = pt
-  end
-  local indent = (tonumber(lines[1].depth) or 0) * 2
-  local level, shown = {}, {}
-  for i = first, last do
-    local q = view.parse(text[i])
-    if q.id then
-      shown[q.id] = true
-    end
-    if q.indent == indent and util.trim(text[i]) ~= '' then
-      table.insert(level, { lnum = i, key = sort_key(st, pt, q) })
-    end
-  end
-  -- The groups of lines put in before the same line.
-  local groups, k = {}, 1
-  for _, l in ipairs(lines) do
-    if not shown[l.id] then
-      shown[l.id] = true
-      local key = {
-        dir = (l.type == 'dir' or l.linkdir) and true or false,
-        sort = l.sort or l.name:lower(),
-        name = l.name
-      }
-      local at = last + 1
-      if not ordered then
-        while level[k] and not before(key, level[k].key) do
-          k = k + 1
-        end
-        at = level[k] and level[k].lnum or last + 1
-      end
-      local g = groups[#groups]
-      if not (g and g.at == at) then
-        g = { at = at, texts = {} }
-        table.insert(groups, g)
-      end
-      table.insert(g.texts, l.text)
-      pt.ids[l.id] = l
-      st.meta[l.id] = l
-    end
-  end
-  if #groups == 0 then
-    return
-  end
-  local views, modified = views_of(buf), host.bo[buf].modified
-  view.unrecorded(buf, function ()
-    if empty then
-      host.set_lines(buf, 1, 1, groups[1].texts)
-      return
-    end
-    for i = #groups, 1, -1 do
-      host.set_lines(buf, groups[i].at, groups[i].at - 1, groups[i].texts)
-    end
-  end)
-  host.bo[buf].modified = modified
-  views_back(views, function (lnum)
-    local n = lnum
-    for _, g in ipairs(groups) do
-      if not empty and g.at <= lnum then
-        n = n + #g.texts
-      end
-    end
-    return n
-  end)
-  view.decorate(buf, st)
-  -- The mark that says it is being read stays where it was.
-  local l = loading[buf]
-  if l then
-    local at = 1
-    if l.under then
-      for i, t in ipairs(lines_of(buf)) do
-        if view.parse(t).id == l.under then
-          at = i
-          break
-        end
-      end
-    end
-    host.clear_marks(buf, load_ns)
-    pcall(host.mark_after, buf, load_ns, at, { { l.text, 'GodaFilerLoading' } }, 5000)
-  end
-end
-
--- The entries of the cursor lines of buf: win -> {id, col}, to put the
--- cursors back on them (cursors_back) when the lines change.
-local function cursor_ids(buf)
-  local out = {}
-  for _, win in ipairs(host.fn.win_findbuf(buf)) do
-    local lnum, col = host.cursor(win)
-    local id = view.parse(host.get_lines(buf, lnum, lnum)[1]).id
-    if id then
-      out[win] = { id = id, col = col }
-    end
-  end
-  return out
-end
-
-local function cursors_back(buf, ids)
-  if not next(ids) then
-    return
-  end
-  local at = {}
-  for i, t in ipairs(lines_of(buf)) do
-    local id = view.parse(t).id
-    if id and not at[id] then
-      at[id] = i
-    end
-  end
-  for win, c in pairs(ids) do
-    if host.win_valid(win) and host.win_buf(win) == buf and at[c.id] then
-      host.set_cursor(win, at[c.id], c.col)
-    end
-  end
-end
-
--- The lines of parts in buf are replaced by the whole listing: forget
--- them. true when there were some.
-local function forget_partial(buf)
-  local pt = partial[buf]
-  partial[buf] = nil
-  if pt then
-    history.forget(pt.undo)
-  end
-  return pt ~= nil
-end
-
--- Take the lines of parts out of buf (its listing failed, or is put in by
--- itself), its undo history back as it was. true when there were some.
-local function drop_partial(buf)
-  local pt = partial[buf]
-  if not pt then
-    return false
-  end
-  partial[buf] = nil
-  if not (host.buf_valid(buf) and host.buf_loaded(buf)) then
-    history.forget(pt.undo)
-    return true
-  end
-  local text = lines_of(buf)
-  local gone = {}
-  for i, t in ipairs(text) do
-    local id = view.parse(t).id
-    if id and pt.ids[id] then
-      gone[i] = true
-    end
-  end
-  local views, modified = views_of(buf), host.bo[buf].modified
-  view.unrecorded(buf, function ()
-    local i = #text
-    while i >= 1 do
-      if gone[i] then
-        local j = i
-        while j > 1 and gone[j - 1] do
-          j = j - 1
-        end
-        host.set_lines(buf, j, i, {})
-        i = j - 1
-      else
-        i = i - 1
-      end
-    end
-  end)
-  host.bo[buf].modified = modified
-  views_back(views, function (lnum)
-    local n = lnum
-    for i = 1, math.min(lnum, #text) do
-      if gone[i] then
-        n = n - 1
-      end
-    end
-    return math.max(1, n)
-  end)
-  history.restore(buf, pt.undo)
-  settle(buf)
-  return true
-end
+-- Put what a listing read into buf, among its edits (set below).
+local reconcile
 
 -- Lines just put into buf take the indent of where they land (paste.lua).
 -- Only a new change (not an undo or a redo) that only puts lines in.
@@ -942,12 +814,14 @@ local function ids_of(lines)
   return out
 end
 
--- The edits of the modified filer buffers, for the Go side.
-local function edits()
+-- The edits of the modified filer buffers, for the Go side. Those of a
+-- buffer being read are left out of a save (it waits for the whole: see
+-- save_waited), not out of a check (all; once the Go side has its view).
+local function edits(all)
   local out = {}
   for buf, st in pairs(bufs) do
-    -- (Not one being read: its text is not what its base shows.)
-    if live(buf) and st.base and not loading[buf] and (not same_text(buf, st.base.lines) or has_labels(buf)) then
+    local read = not loading[buf] or all and st.root
+    if live(buf) and st.base and read and (not same_text(buf, st.base.lines) or has_labels(buf)) then
       local labels = {}
       for id, text in pairs(st.labels or {}) do
         table.insert(labels, { id = id, text = text })
@@ -979,7 +853,7 @@ local function recolor()
   if saving then
     return
   end
-  local es = edits()
+  local es = edits(true)
   local ok, res = true, { states = {}, problems = {} }
   if #es > 0 or next(problems) then
     ok, res = pcall(req, 'check', es)
@@ -1187,16 +1061,20 @@ end
 -- so is the undo history: an undo does not go back past a read.
 local rename_moved
 
+-- A save moved the directory (or one it is in): the buffer shows it where
+-- it is now (root: as page.root has it).
+local function root_moved(st, root)
+  if root.spec and root.spec ~= st.spec then
+    st.spec = root.spec
+    st.moved = true
+  end
+end
+
 -- Show page (of the Go side's render) in buf, read with state.
 local function show_page(buf, page, state)
   local st = bufs[buf]
   st.root = page.root
-  -- A save moved the directory (or one it is in): the buffer shows it
-  -- where it is now.
-  if page.root.spec and page.root.spec ~= st.spec then
-    st.spec = page.root.spec
-    st.moved = true
-  end
+  root_moved(st, page.root)
   st.labels = {}
   local texts = view.texts(page.lines, st)
   view.reset(buf, texts)
@@ -1206,10 +1084,49 @@ local function show_page(buf, page, state)
   view.decorate(buf, st)
 end
 
+-- Put page (of the Go side's render), read in the background with state,
+-- into buf among the edits made meanwhile (reconcile).
+local function merge_page(buf, page, state)
+  local st = bufs[buf]
+  st.root = page.root
+  root_moved(st, page.root)
+  reconcile(buf, {
+    lines = page.lines,
+    whole = true,
+    exp = exp_kept(st.base.exp, page.lines),
+    hidden = state.hidden
+  })
+  host.bo[buf].modifiable = not page.root.read_only
+end
+
+-- The lines of a part of the listing of buf (lines, ordered) put in among
+-- the lines under the entry under (nil: the root), each where it goes;
+-- exp: the directories open then. The entries put in are noted, to take
+-- them out again if the listing fails (drop_added).
+local function merge_part(buf, under, lines, ordered, exp)
+  local l = loading[buf]
+  if #lines == 0 or not l then
+    return
+  end
+  local new = reconcile(buf, { under = under, lines = lines, ordered = ordered, exp = exp })
+  for id in pairs(new) do
+    l.added[id] = true
+  end
+  mark_loading(buf)
+end
+
+-- The listing of buf (l, as stop_loading returned it) failed: the lines
+-- its parts put in go, unless they were edited.
+local function drop_added(buf, l)
+  if l and next(l.added) then
+    reconcile(buf, { under = l.under, lines = {}, gone = l.added, quiet = true })
+  end
+end
+
 -- Read buf again in the background, as the user is shown what was read
 -- before (a listing kept, or the buffer shown again): what changed is put
--- in when the buffer has no edits (and was not read or opened in the
--- meantime); with edits, the user is told.
+-- in among the edits (reconcile), unless the buffer was read again,
+-- opened or closed a directory in the meantime.
 local function revalidate(buf)
   local st = bufs[buf]
   if saving or not (st and st.base) or loading[buf] or not live(buf) then
@@ -1233,15 +1150,7 @@ local function revalidate(buf)
       view.decorate(buf, st)
       return
     end
-    update_modified(buf)
-    if host.bo[buf].modified then
-      notify(
-        ('%s changed on its backend: save or undo the changes, then read it again (:edit)'):format(st.spec),
-        host.levels.WARN
-      )
-      return
-    end
-    show_page(buf, page, state)
+    merge_page(buf, page, state)
     rename_moved({ buf })
     read_event(buf, 'reload')
   end)
@@ -1249,6 +1158,9 @@ end
 
 -- sync: read it before this returns (no background); else it may be
 -- pending, and true is returned (the buffer is shown read when it is).
+-- Pending, the read starts at once: the edits are dropped (:edit!), and
+-- the undo history; what is edited while it is read stays, among what
+-- comes.
 local function reload(buf, reason, flip_hidden, quiet, sync)
   local st = bufs[buf]
   local state = state_of(st.base)
@@ -1258,21 +1170,19 @@ local function reload(buf, reason, flip_hidden, quiet, sync)
   local function finish(page, err)
     local l = stop_loading(buf)
     if bufs[buf] ~= st or not live(buf) then
-      forget_partial(buf)
       return false
     end
     if err then
-      drop_partial(buf)
+      drop_added(buf, l)
       update_modified(buf)
       notify(err, host.levels.ERROR)
       loaded(buf, l, err)
       return false
     end
-    local ids = partial[buf] and cursor_ids(buf)
-    forget_partial(buf)
-    show_page(buf, page, state)
-    if ids then
-      cursors_back(buf, ids)
+    if l then
+      merge_page(buf, page, state)
+    else
+      show_page(buf, page, state)
     end
     if not quiet then
       rename_moved({ buf })
@@ -1294,12 +1204,17 @@ local function reload(buf, reason, flip_hidden, quiet, sync)
   local args = { state = state, kept = reason == 'hidden', fresh = reason == 'reload' }
   local function part(lines, ordered)
     if bufs[buf] == st and loading[buf] and live(buf) then
-      put_part(buf, nil, lines, ordered)
+      merge_part(buf, nil, lines, ordered)
     end
   end
   if list(buf, 'render', args, function (page, err) result = finish(page, err) end, part) then
     return result
   end
+  st.labels = {}
+  st.holds = {}
+  view.reset(buf, st.base.lines)
+  settle(buf)
+  view.decorate(buf, st)
   begin_loading(buf, 'render', 1, 'reading again…')
   return true
 end
@@ -1361,6 +1276,8 @@ end
 
 -- Save every filer buffer (set below).
 local save
+-- Save once buf is read (set below).
+local wait_save
 
 -- The name the buffer was written to (:write name), when it is not the
 -- buffer's own: a write of the text elsewhere, which the filer does not
@@ -1402,8 +1319,8 @@ local function setup_buffer(buf, again)
       if not bufs[buf] then
         return
       end
-      -- Not read yet (it was being read): read it from the start.
-      if not bufs[buf].base then
+      -- Not read yet (it was being opened): read it from the start.
+      if not bufs[buf].opened then
         bufs[buf].unloaded = nil
         load(buf, bufs[buf].spec, 'reload')
         return
@@ -1453,6 +1370,13 @@ local function setup_buffer(buf, again)
           end
         end
         return write_error(('a filer buffer is saved under its own name, not as %s (named back)'):format(now))
+      end
+      if st and loading[buf] then
+        -- Saved once it is read (what is not read yet is not in it).
+        update_modified(buf)
+        if host.bo[buf].modified then
+          return wait_save(buf)
+        end
       end
       local ok, e = pcall(save)
       if not ok then
@@ -1525,7 +1449,7 @@ local function setup_buffer(buf, again)
       bufs[buf] = nil
       drop_lists(buf)
       loading[buf] = nil
-      forget_partial(buf)
+      waiting[buf] = nil
       -- (A client stopped later would touch it: vim.lsp of Neovim 0.11
       -- resets the options of every buffer it had, gone or not.)
       detach_lsp(buf)
@@ -1561,16 +1485,15 @@ local show_opened
 
 -- Open spec in buf, with no undo history. Returns the buffer or nil.
 -- The listing may be pending (see list): buf is returned, empty, and says
--- that it is being read. ready(buf or nil) once it is read (or could not
--- be), before this returns when it was quick.
+-- that it is being read; its lines come as they are read, and it can be
+-- edited once its root is known. ready(buf or nil) once it is read (or
+-- could not be), before this returns when it was quick.
 load = function (buf, spec, reason, ready)
   local was = bufs[buf] ~= nil
   if M._files and M._files[buf] then
     M._files[buf] = nil
     pcall(host.del_augroup, 'goda_filer_file_' .. buf)
   end
-  -- (The lines of a listing of it before are not of this one.)
-  drop_partial(buf)
   local st = { meta = {}, spec = spec }
   bufs[buf] = st
   local hidden = config.get('show_hidden')
@@ -1581,12 +1504,15 @@ load = function (buf, spec, reason, ready)
       return
     end
     if not host.buf_valid(buf) then
-      forget_partial(buf)
       bufs[buf] = nil
       return
     end
+    st.reading = nil
     if err then
-      drop_partial(buf)
+      -- (What came of it goes with it.)
+      if l and host.buf_loaded(buf) then
+        view.reset(buf, {})
+      end
       bufs[buf] = nil
       -- A filer buffer that cannot be read (any more: gone, or out of
       -- reach) is not one: nothing in it is written anywhere, and :edit
@@ -1603,12 +1529,7 @@ load = function (buf, spec, reason, ready)
       return
     end
     out = buf
-    local ids = partial[buf] and cursor_ids(buf)
-    forget_partial(buf)
-    show_opened(buf, st, page, was, restored, hidden, reason)
-    if ids then
-      cursors_back(buf, ids)
-    end
+    show_opened(buf, st, page, was, restored, hidden, reason, l and host.buf_loaded(buf))
     loaded(buf, l)
     if ready then
       ready(buf)
@@ -1618,30 +1539,49 @@ load = function (buf, spec, reason, ready)
     end
   end
   local args = { spec = spec, state = { hidden = hidden, expanded = {} }, kept = true }
-  local function part(lines, ordered)
-    if bufs[buf] == st and loading[buf] and host.buf_valid(buf) and host.buf_loaded(buf) then
-      put_part(buf, nil, lines, ordered)
+  local function part(lines, ordered, root)
+    if bufs[buf] ~= st or not loading[buf] or not live(buf) then
+      return
     end
+    if root and not st.root then
+      -- Known: it can be edited, unless read-only (or a save is being
+      -- done: after_save says).
+      st.root = root
+      if not saving then
+        host.bo[buf].modifiable = not root.read_only
+      end
+    end
+    merge_part(buf, nil, lines, ordered)
   end
   if list(buf, 'open', args, finish, part) then
     return out
   end
-  -- Pending: an empty filer buffer that says it is being read.
+  -- Pending: an empty filer buffer that says it is being read, and has
+  -- read nothing yet.
   setup_buffer(buf, not was and not restoring)
   view.reset(buf, {})
+  st.reading = true
+  set_base(buf, {}, hidden, {})
   begin_loading(buf, 'open', 1, 'reading ' .. spec .. '…')
   return buf
 end
 
--- The page of a buffer just opened (load) shown in it.
-show_opened = function (buf, st, page, was, restored, hidden, reason)
+-- The page of a buffer just opened (load) shown in it; merged: put in
+-- among what came before it and the edits made meanwhile (it was read in
+-- the background).
+show_opened = function (buf, st, page, was, restored, hidden, reason, merged)
   host.bo[buf].modifiable = true
   st.root = page.root
+  st.opened = true
   setup_buffer(buf, not was and not restored)
-  local texts = view.texts(page.lines, st)
-  view.reset(buf, texts)
-  st.holds = {}
-  set_base(buf, exp_of(page.lines), hidden, texts)
+  if merged then
+    reconcile(buf, { lines = page.lines, whole = true, exp = exp_of(page.lines), hidden = hidden })
+  else
+    local texts = view.texts(page.lines, st)
+    view.reset(buf, texts)
+    st.holds = {}
+    set_base(buf, exp_of(page.lines), hidden, texts)
+  end
   host.bo[buf].modifiable = not page.root.read_only
   view.decorate(buf, st)
   -- A buffer already in a window (a session that gives a filer its name
@@ -1671,7 +1611,7 @@ function M._rehost()
   for b in pairs(bufs) do
     drop_lists(b)
     stop_loading(b)
-    drop_partial(b)
+    waiting[b] = nil
   end
   host.lsp_stop_all()
   local lost = {}
@@ -2195,8 +2135,8 @@ local put_expanded
 
 -- Open the directory of line lnum (p) of buf: every directory in it too,
 -- deep. sync: read before this returns, else it may be pending (the buffer
--- says it is being read, and cannot be changed). ready(opened) when it is
--- done (opened or not).
+-- says it is being read, and its lines come under it as they are read,
+-- among the edits). ready(opened) when it is done (opened or not).
 local function expand(buf, lnum, p, deep, sync, ready)
   local function out(v)
     if ready then
@@ -2223,32 +2163,52 @@ local function expand(buf, lnum, p, deep, sync, ready)
     warn('the lines in ' .. p.name .. '/ were deleted: save or undo first')
     return out(false)
   end
+  local exp_was = s.exp[p.id]
   local exp = util.deepcopy(s.exp)
   exp[p.id] = true
   local state = state_of({ exp = exp, hidden = s.hidden })
   local depth = math.floor(bp.indent / 2) + 1
+  -- The directories open with it, as the base has them now (the lines
+  -- that came put in already).
+  local function open_now(lines)
+    local now = util.deepcopy(st.base.exp)
+    now[p.id] = true
+    for id in pairs(exp_of(lines or {})) do
+      now[id] = true
+    end
+    return now
+  end
   local function finish(res, e)
     local l = stop_loading(buf)
     if bufs[buf] ~= st or not live(buf) then
-      forget_partial(buf)
-      return out(false)
-    end
-    -- (The lines of its parts out, and the undo history back, before the
-    -- whole is put in, in the undo history too.)
-    local ids = partial[buf] and cursor_ids(buf)
-    drop_partial(buf)
-    if st.base ~= s then
       return out(false)
     end
     if e then
+      drop_added(buf, l)
+      local bl = st.base.lines
+      local at = find(bl, p.id)
+      if st.base.exp[p.id] and not exp_was and at and subtree(bl, at, view.parse(bl[at]).indent) == at then
+        -- Nothing of it is left: closed, as it was.
+        local now = util.deepcopy(st.base.exp)
+        now[p.id] = nil
+        set_base(buf, now, st.base.hidden, bl)
+      end
       update_modified(buf)
       notify(e, host.levels.ERROR)
       loaded(buf, l, e)
       return out(false)
     end
-    put_expanded(buf, st, s, lnum, p, bp, exp, res)
-    if ids then
-      cursors_back(buf, ids)
+    if l then
+      -- Read in the background: put in among what came and the edits.
+      if st.meta[p.id] then
+        st.meta[p.id].hidden = res.hidden
+      end
+      reconcile(buf, { under = p.id, depth = depth, lines = res.lines, whole = true, exp = open_now(res.lines) })
+    else
+      if st.base ~= s then
+        return out(false)
+      end
+      put_expanded(buf, st, s, lnum, p, bp, exp, res)
     end
     loaded(buf, l)
     if res.kept then
@@ -2262,8 +2222,8 @@ local function expand(buf, lnum, p, deep, sync, ready)
   end
   local args = { id = p.id, depth = depth, state = state, deep = deep and true or false, kept = true }
   local function part(lines, ordered)
-    if bufs[buf] == st and st.base == s and loading[buf] and live(buf) then
-      put_part(buf, p.id, lines, ordered)
+    if bufs[buf] == st and loading[buf] and live(buf) then
+      merge_part(buf, p.id, lines, ordered, open_now())
     end
   end
   if not list(buf, 'expand', args, finish, part) then
@@ -2321,6 +2281,99 @@ put_expanded = function (buf, st, s, lnum, p, bp, exp, res)
   set_base(buf, exp, s.hidden, put(s.lines))
   update_modified(buf)
   view.decorate(buf, st)
+end
+
+-- Put what a listing read (o.lines, of the Go side, in the order they are
+-- shown) into buf, among the edits made meanwhile (merge.lua): into its
+-- base, its text and every state of its undo history (history.rebuild,
+-- as opening a directory does: an undo does not take them out, and no
+-- step is lost), each window's cursor on its line. o:
+--   under   the directory they are under (nil: the root), at depth
+--   whole   the whole listing of it: the entries of the base there that are
+--           not in it are gone (their lines go, unless edited: then they
+--           stay, the base keeping them, and the user is told, unless
+--           quiet; the save then fails on them)
+--   gone    id -> true: entries to take out as well
+--   ordered the backend's order (a part: after the others)
+--   exp, hidden  the base's now (default: as they were)
+-- Returns the IDs put in (id -> true).
+reconcile = function (buf, o)
+  local st = bufs[buf]
+  local s = st.base
+  local depth = o.depth
+  if not depth then
+    depth = o.lines[1] and tonumber(o.lines[1].depth) or 0
+  end
+  local btext, bparent = merge.index(s.lines)
+  local new, gone, texts, listed = {}, {}, {}, {}
+  for _, l in ipairs(o.lines) do
+    st.meta[l.id] = l
+    listed[l.id] = true
+    if btext[l.id] == nil then
+      new[l.id] = true
+    elseif btext[l.id] ~= l.text then
+      texts[l.id] = l.text
+    end
+  end
+  if o.whole then
+    for id in pairs(merge.region(s.lines, o.under)) do
+      if not listed[id] then
+        gone[id] = true
+      end
+    end
+  end
+  for id in pairs(o.gone or {}) do
+    gone[id] = true
+  end
+  local ch = {
+    under = o.under,
+    depth = depth,
+    add = o.lines,
+    new = new,
+    gone = gone,
+    texts = texts,
+    btext = btext,
+    bparent = bparent,
+    meta = st.meta,
+    ordered = o.ordered,
+    part = not o.whole
+  }
+  local text = lines_of(buf)
+  -- An entry gone whose lines were edited stays, in the base too.
+  local _, _, kept = merge.apply(text, ch)
+  for id in pairs(kept) do
+    gone[id] = nil
+  end
+  local now, map = merge.apply(text, ch)
+  local base = merge.apply(s.lines, ch)
+  local views = views_of(buf)
+  local has_history = host.buf_call(buf, function () return host.fn.undotree().seq_last end) > 0
+  if has_history and (not util.deep_equal(base, s.lines) or not util.deep_equal(now, text)) then
+    local function change(t, hold)
+      local real, hidden = held(t, hold)
+      return shown_of((merge.apply(real, ch)), hidden)
+    end
+    st.holds = history.rebuild(buf, change, st.holds)
+  elseif not util.deep_equal(now, text) then
+    view.unrecorded(buf, function () view.replace(buf, now) end)
+  end
+  set_base(buf, o.exp or s.exp, o.hidden == nil and s.hidden or o.hidden, base)
+  views_back(views, map, #text, host.line_count(buf))
+  update_modified(buf)
+  view.decorate(buf, st)
+  if not o.quiet and next(kept) then
+    local names = {}
+    for id in pairs(kept) do
+      table.insert(names, view.parse(btext[id]).name)
+    end
+    table.sort(names)
+    notify(
+      ('%s: gone on its backend, but edited here: %s (the save fails on them: undo or delete them)'):format(
+        st.spec, table.concat(names, ', ')
+      ), host.levels.WARN
+    )
+  end
+  return new
 end
 
 -- An undo or redo onto a state that holds directories closed (their lines
@@ -2590,9 +2643,6 @@ function M.entry(buf, lnum)
   if saving then
     return nil, 'a save is being done'
   end
-  if loading[buf] then
-    return nil, 'the directory is being read'
-  end
   lnum = lnum or cursor_line(buf)
   local line = host.get_lines(buf, lnum, lnum)[1] or ''
   local p = view.parse(line)
@@ -2624,9 +2674,6 @@ function M.entries(buf)
   end
   if saving then
     return {}, 'a save is being done'
-  end
-  if loading[buf] then
-    return {}, 'the directory is being read'
   end
   local lnums, ids = {}, {}
   for i, l in ipairs(lines_of(buf)) do
@@ -2695,6 +2742,9 @@ function actions.toggle_or_open()
   local st = bufs[buf]
   local meta = st.meta[p.id]
   if meta and (meta.type == 'dir' or meta.linkdir) then
+    if loading[buf] then
+      return warn('the directory is being read: wait for it')
+    end
     if is_open(buf, lnum, p) then
       collapse(buf, lnum, p)
     else
@@ -2756,16 +2806,25 @@ function actions.expand()
   end
 end
 
--- Open the directories of the lines lnums of buf (from the last line up,
--- so that a line opened does not move the ones left), every directory in
--- them too, one after the other, then done().
+-- Open the directories of the lines lnums of buf (from the last line up),
+-- every directory in them too, one after the other, then done(). Each is
+-- found by its entry when its turn comes (the lines may have been edited
+-- while the one before was read).
 local function expand_lines(buf, lnums, done)
+  local ids, text = {}, lines_of(buf)
+  for _, lnum in ipairs(lnums) do
+    table.insert(ids, view.parse(text[lnum]).id)
+  end
   local i = 0
   local function step()
     i = i + 1
-    local lnum = lnums[i]
-    if not lnum or not live(buf) then
+    local id = ids[i]
+    if not id or not live(buf) then
       return done and done()
+    end
+    local lnum, n = find(lines_of(buf), id)
+    if n ~= 1 then
+      return step()
     end
     expand(buf, lnum, view.parse(host.get_lines(buf, lnum, lnum)[1]), true, false, step)
   end
@@ -2923,8 +2982,11 @@ table.sort(M._action_names)
 local function after_save(done)
   local read, named = {}, {}
   for buf, st in pairs(bufs) do
-    -- (One being read is read after the save.)
-    if live(buf) and st.base and not loading[buf] then
+    -- (One being read is read after the save: what it read is put in
+    -- among the edits.)
+    if live(buf) and loading[buf] then
+      host.bo[buf].modifiable = st.root ~= nil and not st.root.read_only
+    elseif live(buf) and st.base then
       if reload(buf, 'save', false, true, true) then
         table.insert(read, buf)
         table.insert(named, buf)
@@ -3220,8 +3282,8 @@ end
 local pending, this_tick = false, false
 
 -- Save the edits of every filer buffer together (:write, :update, ZZ in
--- any of them).
-save = function ()
+-- any of them). quit and win: of a :write that waited (save_waited).
+save = function (quit, win)
   if pending or this_tick then
     return
   end
@@ -3245,7 +3307,9 @@ save = function ()
   if #es == 0 then
     return
   end
-  local quit, win = quitting, host.current_win()
+  if quit == nil then
+    quit, win = quitting, host.current_win()
+  end
   this_tick = true
   host.schedule(function () this_tick = false end)
   local ok, plan = pcall(req_wait, 'plan', es)
@@ -3293,15 +3357,52 @@ save = function ()
   end)
 end
 
+-- A save asked in buf (:write) while it is being read: it waits for it,
+-- and its quit with it (:wq).
+wait_save = function (buf)
+  waiting[buf] = { quit = quitting, win = host.current_win() }
+  notify(('%s is being read: saved once it is'):format(bufs[buf].spec), host.levels.INFO)
+end
+
+-- The save asked in buf while it was being read, now that it is (from
+-- stop_loading): done, after a save being done or asked; not when the
+-- reading failed.
+save_waited = function (buf)
+  local w = waiting[buf]
+  if not w or loading[buf] then
+    return
+  end
+  if saving or pending or this_tick then
+    host.defer(100, function () save_waited(buf) end)
+    return
+  end
+  waiting[buf] = nil
+  local st = bufs[buf]
+  if not st then
+    return
+  end
+  if w.failed then
+    return notify(('%s not saved: it could not be read'):format(st.spec), host.levels.WARN)
+  end
+  local ok, e = pcall(save, w.quit or false, w.win)
+  if not ok then
+    notify(errmsg(e), host.levels.ERROR)
+  end
+end
+
 -- Stop the save being done, before its next change (what is done stays
--- done). false when there is none.
+-- done), and the saves waiting for a buffer to be read. false when there
+-- is none.
 function M.cancel()
-  local had = saving ~= nil
+  local had = saving ~= nil or next(waiting) ~= nil
+  for b in pairs(waiting) do
+    waiting[b] = nil
+  end
   if host_gone() then
     return had
   end
   if not saving then
-    return false
+    return had
   end
   pcall(req, 'cancel', saving.id)
   return true
@@ -4043,6 +4144,9 @@ function M.set_label(buf, lnum, text)
   return true
 end
 
+-- The actions that run in a buffer being read (on the lines that came).
+local while_read = { open = true, toggle_or_open = true, parent = true, system_open = true }
+
 -- Run the action name ("open", "parent", "toggle", ...: the
 -- <Plug>(goda-filer-...) maps of plugin/goda_filer.vim) in the filer buffer
 -- buf (the current buffer by default; another runs in a window that shows
@@ -4062,8 +4166,10 @@ function M.run(name, buf)
   if saving then
     return warn('a save is being done: wait for it, or cancel it (require("goda_filer").cancel())')
   end
-  -- Being read: only away from it.
-  if loading[buf] and not (name == 'parent' and bufs[buf].root) then
+  -- Being read: the lines that came are entries, but what is shown does
+  -- not change until it is read (a directory opened or closed, the dot
+  -- files, a reading again).
+  if loading[buf] and not (while_read[name] and bufs[buf].root) then
     return warn('the directory is being read: wait for it')
   end
   if buf == host.current_buf() then
