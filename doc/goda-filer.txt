@@ -299,9 +299,13 @@ Replacing netrw                                             *goda-filer-netrw*
 To open directories (|:edit| .) in the filer instead of netrw, pass the
 empty buffer that |:edit| made for the directory as "replace". The filer is
 read into that buffer, so the window's alternate file and jump list stay.
+Stop netrw, and on Neovim 0.13 and later its own directory listing
+(nvim.dir) too: either would take the buffer first.
 >lua
 	-- Directories (nvim ., :edit dir) open in goda-filer, not netrw.
 	vim.g.loaded_netrwPlugin = 1
+	-- Neovim 0.13+: its own directory listing (nvim.dir) too.
+	vim.g.loaded_nvim_dir_plugin = 1
 	-- .zip and .sqfs open as folders, through rclone's archive backend
 	-- (needs the rclonefs plugin and rclone's archive backend).
 	vim.g.loaded_zipPlugin = 1

@@ -101,6 +101,7 @@ require('showkeys').open()
 -- files, through rclone's archive backend (read-only; as in the author's
 -- dotfiles, nvim_rsplug/filer.toml).
 vim.g.loaded_netrwPlugin = 1
+vim.g.loaded_nvim_dir_plugin = 1 -- Neovim 0.13+: its own directory listing
 vim.g.loaded_zipPlugin = 1
 local function filer_spec(file)
   local path = vim.fn.fnamemodify(file, ':p')

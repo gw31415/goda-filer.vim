@@ -28,7 +28,12 @@ func TestE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runE2E(t, nvim, "--headless", "--clean", "-l", script)
+	// As the configuration of :help goda-filer-netrw does: netrw and
+	// Neovim 0.13's own directory listing (nvim.dir) would take the buffer
+	// of :edit dir before the filer (issue #16).
+	runE2E(t, nvim, "--headless", "--clean",
+		"--cmd", "let g:loaded_netrwPlugin = 1", "--cmd", "let g:loaded_nvim_dir_plugin = 1",
+		"-l", script)
 }
 
 func TestE2EVim(t *testing.T) {

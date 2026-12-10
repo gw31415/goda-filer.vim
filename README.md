@@ -87,6 +87,8 @@ Paste it as is into `after/ftplugin/goda_filer.lua` of your Neovim config. In th
 -- init.lua
 -- Directories (nvim ., :edit dir) open in goda-filer, not netrw.
 vim.g.loaded_netrwPlugin = 1
+-- Neovim 0.13+: its own directory listing (nvim.dir) too.
+vim.g.loaded_nvim_dir_plugin = 1
 -- .zip and .sqfs open as folders, through rclone's archive backend
 -- (needs the rclonefs plugin and rclone's archive backend).
 vim.g.loaded_zipPlugin = 1

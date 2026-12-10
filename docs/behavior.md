@@ -363,7 +363,12 @@ disk when `open()` shows it again.
 
 `:edit dir` first makes an empty buffer (the stand-in). To open it with
 the filer instead of netrw (hijacking from `BufEnter`, `FileType`,
-`BufReadCmd`), use `open(spec, {replace = that buffer})`. Replacing the
+`BufReadCmd`), use `open(spec, {replace = that buffer})`. Netrw and, from
+Neovim 0.13, the built-in directory listing nvim.dir (`runtime/plugin/dir.lua`,
+`g:loaded_nvim_dir_plugin`) must be stopped by the configuration: nvim.dir
+makes the stand-in its own listing (`buftype=nowrite`, `b:nvim_dir`), which
+is not a stand-in any more (issue #16; the author chose to stop it in the
+configuration, not to take such buffers). Replacing the
 stand-in with `:edit` of another filer buffer and deleting it would leave
 the window's `#` pointing at a deleted buffer, so `<C-^>` could not go
 back to the buffer before `:edit dir`.
@@ -380,6 +385,8 @@ back to the buffer before `:edit dir`.
 ```lua
 -- Directories (nvim ., :edit dir) open in goda-filer, not netrw.
 vim.g.loaded_netrwPlugin = 1
+-- Neovim 0.13+: its own directory listing (nvim.dir) too.
+vim.g.loaded_nvim_dir_plugin = 1
 -- .zip and .sqfs open as folders, through rclone's archive backend
 -- (needs the rclonefs plugin and rclone's archive backend).
 vim.g.loaded_zipPlugin = 1
