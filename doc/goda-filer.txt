@@ -734,7 +734,9 @@ The Go side has its own language server. Filer buffers connect to it with
 		read-only are found when saving and stay until the buffer
 		changes
   Completion	In a label buffer, the labels a line can take and what
-		each does
+		each does. On a new line, the names the backend offers
+		for it (a backend that completes them), as "/" is typed
+		too
   Hover		A description of the entry on the line (git show for a
 		commit)
 

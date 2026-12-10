@@ -661,21 +661,18 @@ local lsp_addr
 -- describes the labels. Set it up as any client (vim.diagnostic.config,
 -- LspAttach, where client.name tells it). Not with g:goda_filer_lsp false.
 local function attach_lsp(buf)
-  if not (config.get('lsp') and host.has_lsp) then
+  if not (config.get('lsp') and host.has_lsp) or lsp_addr == false then
     return
   end
-  if lsp_addr == nil then
-    local ok, addr = pcall(req, 'lsp')
-    if not ok then
-      notify('no language server: ' .. errmsg(addr), host.levels.WARN)
-      lsp_addr = false
-    else
-      lsp_addr = addr
-    end
-  end
-  if not lsp_addr then
+  -- Each time: the server learns the document of buf (its name now), by
+  -- which it completes the new lines.
+  local ok, addr = pcall(req, 'lsp', buf, host.buf_uri(buf))
+  if not ok then
+    notify('no language server: ' .. errmsg(addr), host.levels.WARN)
+    lsp_addr = false
     return
   end
+  lsp_addr = addr
   host.lsp_attach(buf, lsp_addr)
 end
 

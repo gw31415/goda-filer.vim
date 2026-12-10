@@ -558,7 +558,7 @@ func TestLabelChoices(t *testing.T) {
 	b := open(t, s, 1, "gitstatus:"+dir)
 	choices := func(p string) string {
 		t.Helper()
-		cs, col, end, ok := s.Choices(b.lines[b.at(p)])
+		cs, col, end, ok := s.Choices(ctx, b.lines[b.at(p)])
 		if !ok || b.lines[b.at(p)][col:end] != idRe.ReplaceAllString(b.lines[b.at(p)], "") {
 			t.Fatalf("%s: ok %v [%d, %d)", p, ok, col, end)
 		}
@@ -584,15 +584,15 @@ func TestLabelChoices(t *testing.T) {
 		}
 	}
 	// No choices for a directory; no line of an entry: not ok.
-	if cs, _, _, ok := s.Choices(b.lines[b.at("sub")]); !ok || len(cs) != 0 {
+	if cs, _, _, ok := s.Choices(ctx, b.lines[b.at("sub")]); !ok || len(cs) != 0 {
 		t.Errorf("sub: %v %v", cs, ok)
 	}
-	if _, _, _, ok := s.Choices("  new"); ok {
+	if _, _, _, ok := s.Choices(ctx, "  new"); ok {
 		t.Error("a line with no ID")
 	}
 	// Each choice is taken.
 	for _, p := range []string{"a.txt", "b.txt", "sub/c.txt", "sub/d.txt", "new.txt", "added.txt"} {
-		cs, _, _, _ := s.Choices(b.lines[b.at(p)])
+		cs, _, _, _ := s.Choices(ctx, b.lines[b.at(p)])
 		for _, c := range cs {
 			saved := slices.Clone(b.lines)
 			b.relabel(p, c.Label)

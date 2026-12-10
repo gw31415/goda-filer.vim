@@ -3,13 +3,15 @@
 // warnings) are its diagnostics (textDocument/publishDiagnostics), sent to
 // every LSP client that has the buffer open; it completes the labels of
 // the lines (textDocument/completion) and says what an entry is
-// (textDocument/hover), as the backend tells (backend.Guide). It runs in
+// (textDocument/hover), as the backend tells (backend.Guide), and the new
+// lines (backend.Completer). It runs in
 // the host process, listens on a Unix socket or TCP (Listen), and the Lua
 // side attaches a client of Neovim to every filer buffer.
 package lsp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,14 +73,21 @@ type Server struct {
 	lines     Lines
 }
 
-// Lines tells about the lines of the documents (the filer buffers), each
-// given as its text: the line of an entry (with its ID), else ok is false.
-// col and end are the bytes of the text of the line after the ID.
+// Lines tells about the lines of the documents (the filer buffers). ok is
+// false for a line it does not tell about.
 type Lines interface {
-	// Choices are the labels the entry can be given (backend.Guide).
-	Choices(line string) (choices []backend.Choice, col, end int, ok bool)
-	// Describe says what the entry is.
+	// Choices are the labels the entry of the line can be given
+	// (backend.Guide), given its text (with its ID). col and end are the
+	// bytes of the text of the line after the ID.
+	Choices(ctx context.Context, line string) (choices []backend.Choice, col, end int, ok bool)
+	// Describe says what the entry of the line is, as Choices.
 	Describe(line string) (text string, col, end int, ok bool)
+	// Complete completes a new line (with no ID): the line lnum (0-based)
+	// of the document doc (Key of its URI), whose lines are lines, with
+	// the cursor at its byte cur. The choices replace the bytes [col, end)
+	// of the line; more: the client is to ask again as it is typed on
+	// (backend.Completer). ctx ends when the client cancels the request.
+	Complete(ctx context.Context, doc string, lines []string, lnum, cur int) (choices []backend.Choice, col, end int, more, ok bool)
 }
 
 // New makes a server: name is its name to the clients (serverInfo); lines
@@ -167,7 +176,7 @@ func (s *Server) Serve(l net.Listener) error {
 
 // ServeConn talks to one client on rwc until it exits or rwc closes.
 func (s *Server) ServeConn(rwc io.ReadWriteCloser) {
-	c := &conn{s: s, rwc: rwc, w: rwc, open: map[string]*doc{}}
+	c := &conn{s: s, rwc: rwc, w: rwc, open: map[string]*doc{}, pending: map[string]context.CancelFunc{}}
 	s.mu.Lock()
 	s.conns[c] = true
 	s.mu.Unlock()
@@ -175,6 +184,11 @@ func (s *Server) ServeConn(rwc io.ReadWriteCloser) {
 		s.mu.Lock()
 		delete(s.conns, c)
 		s.mu.Unlock()
+		c.mu.Lock()
+		for _, cancel := range c.pending {
+			cancel()
+		}
+		c.mu.Unlock()
 		rwc.Close()
 	}()
 	r := bufio.NewReader(rwc)
@@ -220,6 +234,10 @@ func URIFromName(name string) string {
 	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(name)}).String()
 }
 
+// Key is the document of uri, as Lines is told it: uri with nothing
+// escaped (clients escape differently).
+func Key(uri string) string { return key(uri) }
+
 // key is uri with nothing escaped: clients escape differently.
 func key(uri string) string {
 	if k, err := url.PathUnescape(uri); err == nil {
@@ -241,6 +259,9 @@ type conn struct {
 	mu   sync.Mutex
 	utf8 bool
 	open map[string]*doc
+	// The completions being answered, by the ID of the request, to give
+	// up at $/cancelRequest.
+	pending map[string]context.CancelFunc
 }
 
 type message struct {
@@ -329,7 +350,7 @@ func (c *conn) handle(m *message) bool {
 			"capabilities": map[string]any{
 				"positionEncoding":   enc,
 				"textDocumentSync":   map[string]any{"openClose": true, "change": 1},
-				"completionProvider": map[string]any{},
+				"completionProvider": map[string]any{"triggerCharacters": []string{"/"}},
 				"hoverProvider":      true,
 			},
 			"serverInfo": map[string]any{"name": c.s.name},
@@ -390,8 +411,34 @@ func (c *conn) handle(m *message) bool {
 			delete(c.open, key(p.TextDocument.URI))
 			c.mu.Unlock()
 		}
+	case "$/cancelRequest":
+		var p struct {
+			ID json.RawMessage `json:"id"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil {
+			c.mu.Lock()
+			if cancel, ok := c.pending[string(p.ID)]; ok {
+				cancel()
+			}
+			c.mu.Unlock()
+		}
 	case "textDocument/completion":
-		c.reply(m.ID, c.complete(m.Params))
+		// Answered on its own: a backend may take a while, and the client
+		// cancels it as it types on.
+		ctx, cancel := context.WithCancel(context.Background())
+		k := string(m.ID)
+		c.mu.Lock()
+		c.pending[k] = cancel
+		c.mu.Unlock()
+		go func() {
+			defer func() {
+				c.mu.Lock()
+				delete(c.pending, k)
+				c.mu.Unlock()
+				cancel()
+			}()
+			c.reply(m.ID, c.complete(ctx, m.Params))
+		}()
 	case "textDocument/hover":
 		c.reply(m.ID, c.hover(m.Params))
 	default:
@@ -459,9 +506,19 @@ func utf16Pos(lines []string, p Position) Position {
 	return p
 }
 
-// at is the line of a request on a position (completion, hover), the
-// column of the position in bytes, and the labels to ask.
-func (c *conn) at(params json.RawMessage) (lines []string, line string, col int, labels Lines, ok bool) {
+// position is where a request on a position (completion, hover) is: the
+// document (its key) and its lines, the line lnum and its text, the
+// column in bytes, and the labels to ask.
+type position struct {
+	doc    string
+	lines  []string
+	lnum   int
+	line   string
+	col    int
+	labels Lines
+}
+
+func (c *conn) at(params json.RawMessage) (position, bool) {
 	var p struct {
 		TextDocument struct {
 			URI string `json:"uri"`
@@ -469,23 +526,24 @@ func (c *conn) at(params json.RawMessage) (lines []string, line string, col int,
 		Position Position `json:"position"`
 	}
 	if json.Unmarshal(params, &p) != nil {
-		return nil, "", 0, nil, false
+		return position{}, false
 	}
 	c.s.mu.Lock()
-	labels = c.s.lines
+	labels := c.s.lines
 	c.s.mu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	d := c.open[key(p.TextDocument.URI)]
+	k := key(p.TextDocument.URI)
+	d := c.open[k]
 	if labels == nil || d == nil || p.Position.Line < 0 || p.Position.Line >= len(d.lines) {
-		return nil, "", 0, nil, false
+		return position{}, false
 	}
-	line = strings.TrimSuffix(d.lines[p.Position.Line], "\r")
-	col = p.Position.Character
+	line := strings.TrimSuffix(d.lines[p.Position.Line], "\r")
+	col := p.Position.Character
 	if !c.utf8 {
 		col = byteCol(line, col)
 	}
-	return d.lines, line, min(col, len(line)), labels, true
+	return position{doc: k, lines: d.lines, lnum: p.Position.Line, line: line, col: min(col, len(line)), labels: labels}, true
 }
 
 // rangeIn is the bytes [col, end) of the line lnum, in the encoding of
@@ -498,60 +556,73 @@ func (c *conn) rangeIn(lines []string, lnum, col, end int) Range {
 	return r
 }
 
-func lineOf(params json.RawMessage) int {
-	var p struct {
-		Position Position `json:"position"`
-	}
-	json.Unmarshal(params, &p)
-	return p.Position.Line
-}
-
-// complete: the labels the entry of the line can be given, each replacing
-// the whole label (from its start to the cursor or the end of the line).
-func (c *conn) complete(params json.RawMessage) any {
+// complete: the labels the entry of the line can be given (Choices),
+// else, on a new line, the texts it can be given (Complete), each
+// replacing the whole text after the ID (from its start to the cursor or
+// the end of the line).
+func (c *conn) complete(ctx context.Context, params json.RawMessage) any {
 	empty := map[string]any{"isIncomplete": false, "items": []any{}}
-	lines, line, cur, labels, ok := c.at(params)
+	at, ok := c.at(params)
 	if !ok {
 		return empty
 	}
-	choices, col, end, ok := labels.Choices(line)
-	if !ok || len(choices) == 0 || cur < col {
+	kind := func(backend.Choice) int { return 20 } // EnumMember
+	choices, col, end, ok := at.labels.Choices(ctx, at.line)
+	more := false
+	if !ok {
+		choices, col, end, more, ok = at.labels.Complete(ctx, at.doc, at.lines, at.lnum, at.col)
+		kind = func(ch backend.Choice) int {
+			if strings.HasSuffix(ch.Label, "/") {
+				return 19 // Folder
+			}
+			return 17 // File
+		}
+	}
+	if !ok || at.col < col {
 		return empty
 	}
 	c.mu.Lock()
-	r := c.rangeIn(lines, lineOf(params), col, max(end, cur))
+	r := c.rangeIn(at.lines, at.lnum, col, max(end, at.col))
 	c.mu.Unlock()
 	items := make([]any, 0, len(choices))
 	for i, ch := range choices {
+		filter := ch.Filter
+		if filter == "" {
+			filter = ch.Label
+		}
 		item := map[string]any{
 			"label":      ch.Label,
-			"kind":       20, // EnumMember
-			"detail":     ch.Action,
+			"kind":       kind(ch),
 			"sortText":   fmt.Sprintf("%04d", i),
-			"filterText": ch.Label,
+			"filterText": filter,
 			"textEdit":   map[string]any{"range": r, "newText": ch.Label},
 		}
+		if ch.Action != "" {
+			item["detail"] = ch.Action
+		}
 		if ch.Meaning != "" {
-			item["labelDetails"] = map[string]any{"description": ch.Action}
+			if ch.Action != "" {
+				item["labelDetails"] = map[string]any{"description": ch.Action}
+			}
 			item["documentation"] = map[string]any{"kind": "markdown", "value": ch.Meaning}
 		}
 		items = append(items, item)
 	}
-	return map[string]any{"isIncomplete": false, "items": items}
+	return map[string]any{"isIncomplete": more, "items": items}
 }
 
 // hover: what the label of the line says.
 func (c *conn) hover(params json.RawMessage) any {
-	lines, line, _, labels, ok := c.at(params)
+	at, ok := c.at(params)
 	if !ok {
 		return nil
 	}
-	meaning, col, end, ok := labels.Describe(line)
+	meaning, col, end, ok := at.labels.Describe(at.line)
 	if !ok || meaning == "" {
 		return nil
 	}
 	c.mu.Lock()
-	r := c.rangeIn(lines, lineOf(params), col, end)
+	r := c.rangeIn(at.lines, at.lnum, col, end)
 	c.mu.Unlock()
 	return map[string]any{
 		"contents": map[string]any{"kind": "markdown", "value": meaning},

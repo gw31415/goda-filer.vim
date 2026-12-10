@@ -2412,6 +2412,61 @@ run('round 15: the language server follows a buffer renamed by <CR> and by a sav
   end
 end)
 
+run('the language server completes new lines by the backend (backend.Completer)', function ()
+  if vim.fn.has('nvim') == 0 then
+    return
+  end
+  local dir = tmp .. '/cpl'
+  write(dir, { 'd/a' })
+  local buf = filer.open('cpl:' .. dir)
+  vim.api.nvim_set_current_buf(buf)
+  local client
+  vim.wait(3000, function ()
+    client = vim.lsp.get_clients({ name = 'goda-filer', bufnr = buf })[1]
+    return client and client.initialized
+  end)
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'd/'), 0 })
+  act.toggle()
+  local i = find(buf, 'a')
+  vim.api.nvim_buf_set_lines(buf, i, i, false, { '  new/', '    xy' })
+  changed(buf)
+  local function complete(lnum, col)
+    local res = vim.lsp.buf_request_sync(buf, 'textDocument/completion', {
+      textDocument = { uri = vim.uri_from_bufnr(buf) },
+      position = { line = lnum - 1, character = col }
+    }, 3000)
+    local r = res and res[client.id] and res[client.id].result or {}
+    local items = r.items or {}
+    return items[1] and items[1].label, r.isIncomplete
+  end
+  local label, more = complete(i + 2, 6)
+  check('under a new directory', label, 'xy@new')
+  check('complete', more, false)
+  label, more = complete(i + 2, 4)
+  check('empty: more', { label, more }, { '@new', true })
+  check('an entry: none', complete(find(buf, 'a'), 3), nil)
+  -- Renamed by a save: known by its new name.
+  vim.cmd('silent! undo')
+  vim.bo[buf].modified = false
+  local e = filer.open('cpl:' .. dir .. '/d')
+  vim.api.nvim_set_current_buf(buf)
+  local j = find(buf, 'd/')
+  set(buf, j, (line(buf, j):gsub('d/$', 'd2/')))
+  save()
+  vim.api.nvim_set_current_buf(e)
+  vim.wait(3000, function ()
+    return #vim.lsp.get_clients({ name = 'goda-filer', bufnr = e }) > 0
+  end)
+  vim.api.nvim_buf_set_lines(e, -1, -1, false, { 'zz' })
+  changed(e)
+  buf = e
+  check('renamed', (complete(vim.api.nvim_buf_line_count(e), 2)), 'zz@d2')
+  vim.cmd('silent! undo')
+  vim.bo[e].modified = false
+  vim.cmd('enew')
+  pcall(vim.api.nvim_buf_delete, e, { force = true })
+end)
+
 run('in Vim: a Funcref in g:Goda_filer_bufname (a global holds one only under a capital)', function ()
   if vim.fn.has('nvim') == 1 then
     return

@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -220,7 +221,7 @@ func (fakeLabels) split(line string) (string, int, int, bool) {
 	return line[col:], col, len(line), true
 }
 
-func (f fakeLabels) Choices(line string) ([]backend.Choice, int, int, bool) {
+func (f fakeLabels) Choices(_ context.Context, line string) ([]backend.Choice, int, int, bool) {
 	_, col, end, ok := f.split(line)
 	if !ok {
 		return nil, 0, 0, false
@@ -294,5 +295,88 @@ func testLines(t *testing.T, lines Lines) {
 	}
 	if h := c.request("textDocument/hover", pos(0, 1)); h["result"] != nil {
 		t.Fatalf("hover on no entry %v", h)
+	}
+}
+
+func (f fakeLabels) Complete(context.Context, string, []string, int, int) ([]backend.Choice, int, int, bool, bool) {
+	return nil, 0, 0, false, false
+}
+
+// newLines completes the new lines (no "/"): with "wait", it waits for
+// the request to be cancelled.
+type newLines struct {
+	fakeLabels
+	cancelled chan bool
+}
+
+func (n newLines) Complete(ctx context.Context, doc string, lines []string, lnum, cur int) ([]backend.Choice, int, int, bool, bool) {
+	line := lines[lnum]
+	text := strings.TrimLeft(line, " ")
+	if strings.HasPrefix(text, "/") {
+		return nil, 0, 0, false, false
+	}
+	col := len(line) - len(text)
+	if strings.HasPrefix(text, "wait") {
+		<-ctx.Done()
+		n.cancelled <- true
+		return []backend.Choice{{Label: "late"}}, col, len(line), true, true
+	}
+	return []backend.Choice{
+		{Label: "gw31415/dotfiles", Filter: "dotfiles", Action: "clone", Meaning: "my dotfiles"},
+		{Label: doc + "/"},
+	}, col, len(line), true, true
+}
+
+func TestNewLines(t *testing.T) {
+	n := newLines{cancelled: make(chan bool, 1)}
+	s := New("test", n)
+	l, err := Listen("tcp:127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Serve(l)
+	defer s.Close()
+	uri := "goda-filer://ghq:/x%20y"
+	pos := func(line, char int) map[string]any {
+		return map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]any{"line": line, "character": char}}
+	}
+	c := dial(t, "tcp", l.Addr().String())
+	caps := c.request("initialize", map[string]any{"capabilities": map[string]any{}})["result"].(map[string]any)["capabilities"].(map[string]any)
+	if fmt.Sprint(caps["completionProvider"]) != "map[triggerCharacters:[/]]" {
+		t.Fatalf("capabilities %v", caps)
+	}
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "text": "/1 a/\n  日dot\nwait\n"}})
+	res := c.request("textDocument/completion", pos(1, 4))["result"].(map[string]any)
+	items := res["items"].([]any)
+	if res["isIncomplete"] != true || len(items) != 2 {
+		t.Fatalf("result %v", res)
+	}
+	it := items[0].(map[string]any)
+	r := it["textEdit"].(map[string]any)["range"].(map[string]any)
+	if it["filterText"] != "dotfiles" || it["kind"] != float64(17) || it["detail"] != "clone" ||
+		fmt.Sprint(r["start"].(map[string]any)["character"], r["end"].(map[string]any)["character"]) != "2 6" {
+		t.Fatalf("item %v", it)
+	}
+	// The document by its key (unescaped); a directory is a folder.
+	if it := items[1].(map[string]any); it["label"] != "goda-filer://ghq:/x y/" || it["kind"] != float64(19) || it["filterText"] != it["label"] {
+		t.Fatalf("item %v", it)
+	}
+	// A request cancelled: the backend's context ends, and it answers
+	// with what it has. Others are answered meanwhile.
+	c.id++
+	c.write(map[string]any{"id": c.id, "method": "textDocument/completion", "params": pos(2, 2)})
+	waiting := c.id
+	if h := c.request("textDocument/hover", pos(0, 4)); h["id"] != float64(c.id) {
+		t.Fatalf("hover %v", h)
+	}
+	c.notify("$/cancelRequest", map[string]any{"id": waiting})
+	select {
+	case <-n.cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("not cancelled")
+	}
+	m, err := read(c.r)
+	if err != nil || string(m.ID) != fmt.Sprint(waiting) {
+		t.Fatalf("answer %v %v", m, err)
 	}
 }

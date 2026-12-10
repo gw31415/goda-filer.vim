@@ -9,7 +9,8 @@
 // Copier, Purger, Linker, Symlinker and Localizer, which the filer uses in place of
 // the methods of Writer when a backend has them; Editor, which saves the
 // buffers of the backend itself; SelfMarker, Guide and Neighbor, which tell
-// about the entries. A backend is opened by an Opener, registered with a domain by the
+// about the entries; Completer, which helps to write the new lines. A
+// backend is opened by an Opener, registered with a domain by the
 // configuration module, and so are the trash and the marks of other
 // plugins (package plugins).
 //
@@ -411,12 +412,36 @@ type Guide interface {
 	Describe(ctx context.Context, p, text string) (string, error)
 }
 
-// Choice is a label an entry can be given.
+// Choice is a label an entry can be given (Guide), or a text a new line
+// can be given (Completer).
 type Choice struct {
 	Label  string `json:"label"`
 	Action string `json:"action"` // what giving it does, in a few words
-	// Meaning is what the label says (Describe of it, when "").
+	// Meaning is what the label says (for a Guide: Describe of it, when
+	// ""). Markdown.
 	Meaning string `json:"meaning,omitempty"`
+	// Filter is what the editor matches the typing against ("": Label):
+	// "name" for the Label "owner/name", say.
+	Filter string `json:"filter,omitempty"`
+}
+
+// Completer is a backend that helps to write its new lines (an editor's
+// completion): the lines of no entry yet, which saving makes entries.
+// The filer itself does not look at what it says.
+type Completer interface {
+	// Complete gives the texts a new line can be given, each replacing
+	// the whole text of the line. dir is the directory the line is in: a
+	// path of the backend, the directory of the nearest line above it of
+	// an entry, as read, joined with the names of the new directories
+	// between them (which do not exist yet). text is the text of the line
+	// up to the cursor.
+	//
+	// more: there may be other texts as the line is typed on, and the
+	// editor asks again (isIncomplete of LSP); a backend that asks
+	// something slow can give what it has at once with more, and the
+	// rest at the next question. ctx ends when the editor gives up the
+	// question (it typed on): give what there is then.
+	Complete(ctx context.Context, dir, text string) (choices []Choice, more bool, err error)
 }
 
 // Neighbor is a backend whose entries and root lead to the roots of other

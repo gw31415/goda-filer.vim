@@ -160,6 +160,8 @@ type Session struct {
 	nextPlan int
 	found    map[int]found  // buf -> the problems only a plan finds
 	told     map[int]string // buf -> URI: told Diagnostics, with problems
+	docs     map[string]int // the document of a buffer (SetDoc) -> buf
+	docOf    map[int]string // buf -> its document
 	// The marks of each marker (by its index) for each directory listed
 	// (pathKey): the last it gave, and those shown.
 	markCache map[string][]map[string]backend.Mark
@@ -206,6 +208,8 @@ func NewSession(opts Options) *Session {
 		plans:    map[int]*Plan{},
 		found:    map[int]found{},
 		told:     map[int]string{},
+		docs:     map[string]int{},
+		docOf:    map[int]string{},
 		nextPlan: 1,
 
 		markCache: map[string][]map[string]backend.Mark{},
@@ -388,6 +392,7 @@ func (s *Session) Close(buf int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.views, buf)
+	s.forgetDoc(buf)
 }
 
 func (s *Session) view(buf int) (*View, error) {

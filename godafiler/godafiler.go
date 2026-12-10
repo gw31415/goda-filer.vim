@@ -25,7 +25,7 @@ import (
 )
 
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
-const ScriptVersion = 6
+const ScriptVersion = 7
 
 // Options of the plugin: the Go plugins, declared by the configuration
 // module (config/main.go).
@@ -359,9 +359,21 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			p.s.Discard(id)
 			return nil, nil
 		},
-		// lsp() -> {pipe} or {host, port}: where the language server of the
-		// filer buffers listens (started at the first call).
-		"lsp": func(context.Context, sdk.Host, []any) (any, error) {
+		// lsp(buf, uri) -> {pipe} or {host, port}: where the language
+		// server of the filer buffers listens (started at the first call),
+		// for buf, whose document the server knows by uri (its new lines
+		// are completed by it). buf and uri may be left out.
+		"lsp": func(_ context.Context, _ sdk.Host, params []any) (any, error) {
+			var (
+				buf int
+				uri string
+			)
+			if err := sdk.DecodeArgs(params, sdk.Optional(&buf), sdk.Optional(&uri)); err != nil {
+				return nil, err
+			}
+			if buf > 0 && uri != "" {
+				p.s.SetDoc(buf, lsp.Key(uri))
+			}
 			return p.listen()
 		},
 		// read(spec) -> {data, read_only, path}; write(spec, data): a file

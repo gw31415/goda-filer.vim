@@ -144,6 +144,16 @@ server starts with the first filer buffer and listens on a Unix socket
   `backend.Guide` (`gitstatus:` and others), the labels a line can take,
   what each does (`detail`) and what it means (`documentation`). A
   candidate replaces the whole label (`textEdit`).
+- Completion of a new line (a line with no ID): in a buffer whose backend
+  is a `backend.Completer` and can be saved, the texts the backend offers
+  for the line, each replacing its whole text after the indent. The
+  backend is given the directory of the line (the path, as read, of the
+  nearest entry line above it with less indent, joined with the names of
+  the new directories between) and the text up to the cursor. Its `more`
+  is `isIncomplete` (the client asks again as you type), "/" is a trigger
+  character, and `$/cancelRequest` ends the backend's context. The Lua
+  side tells the Go side the URI of each buffer as it attaches it
+  (`lsp(buf, uri)`), so a buffer renamed is followed.
 - Hover (`textDocument/hover`): a description of the entry of the cursor
   line (`Describe` of `backend.Guide`; for a commit, `git show`).
 

@@ -1,5 +1,6 @@
 // The binary of the e2e tests: local files and the rclone memory remote
-// (also as "ro", read-only), the history of a Git repository (gitlog:,
+// (also as "ro", read-only, and as "cpl", local files whose new lines are
+// completed), the history of a Git repository (gitlog:,
 // gittree:, gitdiff:), and no trash (deletes are for good). It serves the
 // mounts of lua/goda_filer/mount.lua too.
 package main
@@ -29,6 +30,7 @@ func main() {
 			"rclone": rclonefs.Opener(),
 			"ro":     readOnly(rclonefs.Opener()),
 			"mounts": mount.ListOpener(),
+			"cpl":    completing(local.Opener()),
 		},
 		Markers: []plugins.Marker{plugins.Late(lateMarker{})},
 	}
@@ -65,3 +67,25 @@ func readOnly(o backend.Opener) backend.Opener {
 		return r, err
 	})
 }
+
+// completing opens what o opens, as a backend that completes its new
+// lines: "{text}@{dir}" (more when text is empty).
+func completing(o backend.Opener) backend.Opener {
+	return backend.OpenerFunc(func(ctx context.Context, p string) (backend.Root, error) {
+		r, err := o.OpenRoot(ctx, p)
+		if err == nil {
+			r.B = completer{r.B}
+		}
+		return r, err
+	})
+}
+
+type completer struct{ backend.Backend }
+
+func (c completer) Unwrap() backend.Backend { return c.Backend }
+
+func (completer) Complete(ctx context.Context, dir, text string) ([]backend.Choice, bool, error) {
+	return []backend.Choice{{Label: text + "@" + backend.Base(dir), Action: "make it"}}, text == "", nil
+}
+
+var _ backend.Completer = completer{}
