@@ -30,6 +30,10 @@ DEMO = Path(__file__).resolve().parent
 OUT = DEMO / 'out'
 WORK = DEMO / '.runtime' / 'cut'
 PROJECT = '/tmp/starling'
+# The project as the filer names it: /tmp is a link on macOS.
+PROJECT_REAL = os.path.realpath('/tmp') + '/starling'
+RUNTIME = DEMO / '.runtime'
+FONTS = RUNTIME / 'fonts'
 CLOUD = '/tmp/goda-demo/cloud'
 
 W, H = 1280, 720       # the terminal
@@ -38,7 +42,7 @@ FPS = 30
 KEY_DELAY = 0.06       # VHS TypingSpeed: the wait after each key
 BG = '#1a1b26'         # TokyoNight night
 BAND_BG = BG
-VIM = os.environ.get('DEMO_VIM', 'vim')
+VIM = os.environ.get('DEMO_VIM', str(RUNTIME / 'vim/bin/vim'))
 
 # --------------------------------------------------------------------------
 # The script language of a take
@@ -394,20 +398,36 @@ def s8(t):
     t.wait(0.8)
     t.write('vim .', ms=110, after=0.4)
     t.key('Enter')
-    t.wait(1.6)
-    t.sub('Vim 9.2 with +lua: the same filer, keys and config module',
-          '+lua の Vim 9.2 でも、同じファイラ・キー・設定')
+    t.wait(1.8)
+    t.sub('Vim 9.2 with +lua: the same filer, keys and icons',
+          '+lua の Vim 9.2 でも、同じファイラ・キー・アイコン')
     t.wait(1.6)
     t.jump('docs')
     t.press('zo', after=0.6)
     t.press('j', after=0.2)
     t.press('ciw', after=0.2)
-    t.write('guide', after=0.2)
+    t.write('usage', after=0.2)
     t.key('Escape')
-    t.wait(1.0)
-    t.sub('The confirmation comes as a popup', '確認はポップアップで出る')
-    t.ex('w', ms=160, after=2.8)
-    t.sub('y, and it is saved', 'y で保存')
+    t.sub('The language server through coc.nvim: a clash shows at once',
+          '言語サーバーは coc.nvim でつなぐ。名前がぶつかればすぐ分かる')
+    t.wait(3.0)
+    t.press('u', after=1.0)
+    t.nosub()
+    t.press('gs', after=1.6)
+    t.sub('The Git change list: K tells what the letters mean',
+          'Git の変更の一覧。K で文字の意味が出る')
+    t.quick('Gk', 0.2)  # CHANGELOG.md: its name is not text here, the label is
+    t.press('K', after=2.2)
+    t.sub('Completion offers the new letters, with what they do',
+          '補完が、書ける文字とその意味を出す')
+    t.press('c2l', after=0.3)
+    t.write('A', after=1.8)
+    t.key('Enter')
+    t.key('Escape')
+    t.wait(0.8)
+    t.sub(':w, the plan in a popup, y: staged',
+          ':w で計画がポップアップに出て、y でステージ')
+    t.ex('w', ms=160, after=2.6)
     t.press('y', after=2.0)
     t.nosub()
     t.wait(0.3)
@@ -419,24 +439,24 @@ SECTIONS = [
             'shell', take=s1),
     Section('02', {'en': ('Edit the listing', 'Rename, create, move, copy and delete with plain Vim'),
                    'ja': ('一覧を編集する', '名前の変更・作成・移動・コピー・削除を、ふつうの Vim の操作で')},
-            'nvim', open=f'local:/private{PROJECT}', take=s2),
+            'nvim', open=f'local:{PROJECT_REAL}', take=s2),
     Section('03', {'en': ('Check, then save', 'Mistakes show as you type. :w shows the plan first.'),
                    'ja': ('確かめてから保存', '間違いは打つそばから分かり、:w はまず計画を見せる')},
-            'nvim', open=f'local:/private{PROJECT}', prelude=lambda t: s2_edits(t, show=False), take=s3),
+            'nvim', open=f'local:{PROJECT_REAL}', prelude=lambda t: s2_edits(t, show=False), take=s3),
     Section('04', {'en': ('Any storage, the same edits', 'Remotes rclone reaches (S3, Google Drive, SFTP…) and .zip files'),
                    'ja': ('どこでも同じ編集', 'rclone が届くリモート (S3・Google Drive・SFTP…) も、.zip も')},
-            'nvim', open=f'local:/private{PROJECT}', take=s4),
+            'nvim', open=f'local:{PROJECT_REAL}', take=s4),
     Section('05', {'en': ('Stage by editing letters', 'gitstatus: lists the changes. Rewrite the status, then :w.'),
                    'ja': ('文字を書き換えてステージ', 'gitstatus: は変更の一覧。状態の文字を書き換えて :w')},
-            'nvim', open=f'local:/private{PROJECT}', take=s5),
+            'nvim', open=f'local:{PROJECT_REAL}', take=s5),
     Section('06', {'en': ('History is a tree too', 'Browse commits, their changes and their files'),
                    'ja': ('履歴もツリー', 'コミットと、その変更と、そのときのファイルを見て回る')},
-            'nvim', open=f'local:/private{PROJECT}', take=s6),
+            'nvim', open=f'local:{PROJECT_REAL}', take=s6),
     Section('07', {'en': ('Rewrite history like a list', 'Reword, fix up and drop by editing lines'),
                    'ja': ('リストのように履歴を書き換える', '行を編集して、reword・fixup・drop')},
             'nvim', open=f'gitlog:{PROJECT}', take=s7),
-    Section('08', {'en': ('Vim too', 'The same filer in Vim 9.2 with +lua'),
-                   'ja': ('Vim でも', '+lua の Vim 9.2 でも、同じファイラ')},
+    Section('08', {'en': ('Vim too', 'The same filer in Vim 9.2 with +lua, the language server through coc.nvim'),
+                   'ja': ('Vim でも', '+lua の Vim 9.2 でも同じファイラ。言語サーバーは coc.nvim で')},
             'shell', take=s8),
 ]
 
@@ -497,6 +517,9 @@ def env():
     e = dict(os.environ)
     e.update({
         'XDG_CONFIG_HOME': str(DEMO),
+        # The programs and fonts of deps.toml (./fetch.py) come first.
+        'PATH': os.pathsep.join([str(RUNTIME / 'bin'), e.get('PATH', '')]),
+        'FONTCONFIG_FILE': str(RUNTIME / 'fonts.conf'),
         'XDG_DATA_HOME': str(DEMO / '.runtime/data'),
         'XDG_STATE_HOME': str(DEMO / '.runtime/state'),
         'XDG_CACHE_HOME': str(DEMO / '.runtime/cache'),
@@ -505,13 +528,18 @@ def env():
         'MISE_STATE_DIR': e.get('MISE_STATE_DIR', str(Path.home() / '.local/state/mise')),
         'GIT_TERMINAL_PROMPT': '0',
     })
+    if hasattr(os, 'geteuid') and os.geteuid() == 0:
+        e['VHS_NO_SANDBOX'] = 'true'  # VHS's Chromium refuses root otherwise
     return e
 
 
 # --------------------------------------------------------------------------
 # Cutting
 
-FONT = {'en': ('Avenir Next', 'Avenir Next'), 'ja': ('Hiragino Sans W6', 'Hiragino Sans W3')}
+# (bold, light) of the cards; the subtitles take the first in English and
+# SUB_JA in Japanese. All of them in deps.toml.
+FONT = {'en': ('Inter', 'Inter Light'), 'ja': ('Noto Sans JP', 'Noto Sans JP Light')}
+SUB_JA = 'Noto Sans JP'
 
 
 def ass_color(hexrgb, alpha=0):
@@ -576,7 +604,7 @@ def card_ass(lang, kind, data, dur):
 
 
 def subs_ass(lang, subs, scale, dur):
-    font = FONT[lang][0] if lang == 'en' else 'Hiragino Sans W4'
+    font = FONT[lang][0] if lang == 'en' else SUB_JA
     size = 30 if lang == 'en' else 29
     mv = (BAND - size) // 2 - 2
     styles = [('Sub', font, size, '#d5d9f0', lang == 'en', 0, 2, mv)]
@@ -608,7 +636,7 @@ def render_card(lang, name, kind, data, dur=3.4):
     ass.write_text(card_ass(lang, kind, data, dur))
     out = WORK / f'{name}.{lang}.mp4'
     ff('-f', 'lavfi', '-i', f'color=c={BG}:s={W}x{H + BAND}:d={dur}:r={FPS}',
-       '-vf', f"ass='{ass}',fade=in:st=0:d=0.6,fade=out:st={dur - 0.45}:d=0.45", *ENC, str(out))
+       '-vf', f"ass='{ass}':fontsdir='{FONTS}',fade=in:st=0:d=0.6,fade=out:st={dur - 0.45}:d=0.45", *ENC, str(out))
     return out
 
 
@@ -621,7 +649,7 @@ def render_clip(lang, sec):
     ass.write_text(subs_ass(lang, meta['subs'], scale, dur))
     out = WORK / f'seg{sec.num}.{lang}.mp4'
     ff('-i', str(clip), '-vf',
-       f"pad={W}:{H + BAND}:0:0:color={BAND_BG},ass='{ass}',"
+       f"pad={W}:{H + BAND}:0:0:color={BAND_BG},ass='{ass}':fontsdir='{FONTS}',"
        f"fade=in:st=0:d=0.6,fade=out:st={dur - 0.4}:d=0.4", *ENC, str(out))
     print(f'   section {sec.num}: {dur:.1f}s (timeline x{scale:.3f})')
     return out
@@ -658,8 +686,11 @@ def main(argv):
     if cmd in ('all', 'rec'):
         for tool in ('vhs', 'nvim', 'go', 'git', 'ffmpeg', 'zip'):
             if not shutil.which(tool):
-                sys.exit(f'missing prerequisite: {tool} (see README.md)')
+                sys.exit(f'missing prerequisite: {tool} (./fetch.py, or see README.md)')
         subprocess.run(['nvim', '--headless', '-c', 'call goda_filer#build()', '-c', 'qa'],
+                       check=True, stdin=subprocess.DEVNULL)
+        # Vim keeps its own binary (in its cache): built here too, not in a take.
+        subprocess.run([VIM, '-Nu', str(DEMO / 'vim/vimrc'), '-es', '-c', 'call goda_filer#build()', '-c', 'qa!'],
                        check=True, stdin=subprocess.DEVNULL)
         only = set(argv[1:]) if cmd == 'rec' else set()
         for sec in SECTIONS:

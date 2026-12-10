@@ -1,0 +1,70 @@
+# Everything the demo is recorded with, pinned. ./fetch.py puts it in
+# place (plugins/ and .runtime/), so a recording looks the same on any
+# machine. To update one, change its line here and run ./fetch.py again.
+#
+# Not here: Python 3.11+, Go, git, zip, a C compiler (for Vim), ffmpeg with
+# libass, and for Vim's +lua the LuaJIT headers (Debian: luajit
+# libluajit-5.1-dev; macOS: brew install luajit). README.md lists them.
+
+# Editor plugins, cloned into plugins/{name} at the commit. goda-filer.vim
+# itself is not here: plugins/goda-filer.vim is a link to this repository.
+[plugins]
+"goda.vim"        = { repo = "https://github.com/Shougo/goda.vim", rev = "134226eb9c569759176a2149ad2396e999b46b8d" }
+# Neovim: colors, icons, the keys typed.
+"tokyonight.nvim" = { repo = "https://github.com/folke/tokyonight.nvim", rev = "d8e9ca64c0b8e574051f14bf1486ecd12b81de89" }
+"mini.icons"      = { repo = "https://github.com/nvim-mini/mini.icons", rev = "5d58117d176c133f4cb5585ec8cb3450881c89a0" }
+"showkeys"        = { repo = "https://github.com/nvzone/showkeys", rev = "cb0a50296f11f1e585acffba8c253b9e8afc1f84" }
+# Vim: the language client (the built release branch), icons and their colors.
+"coc.nvim"            = { repo = "https://github.com/neoclide/coc.nvim", rev = "125ffd15c0c98074a8ff16ca0caf08926ced7ed8" }
+"vim-nerdfont"        = { repo = "https://github.com/lambdalisue/vim-nerdfont", rev = "3a28b3f061a8b6de751175cc3f91f072d4bfc811" }
+"vim-glyph-palette"   = { repo = "https://github.com/lambdalisue/vim-glyph-palette", rev = "675f0ad64e2c4b823bffc1907d469deefaf6e3bd" }
+
+# Programs, unpacked into .runtime/tools/{name}. {version} is filled in;
+# the platform is {os}-{arch} as Python sees it (linux-x86_64,
+# darwin-arm64, ...). bin is the program inside the archive, linked into
+# .runtime/bin.
+[tools.nvim]
+version = "v0.13.0"
+bin = { nvim = "*/bin/nvim" }
+url."linux-x86_64"  = "https://github.com/neovim/neovim/releases/download/{version}/nvim-linux-x86_64.tar.gz"
+url."linux-aarch64" = "https://github.com/neovim/neovim/releases/download/{version}/nvim-linux-arm64.tar.gz"
+url."darwin-arm64"  = "https://github.com/neovim/neovim/releases/download/{version}/nvim-macos-arm64.tar.gz"
+url."darwin-x86_64" = "https://github.com/neovim/neovim/releases/download/{version}/nvim-macos-x86_64.tar.gz"
+
+[tools.vhs]
+version = "2.0.0"
+bin = { vhs = "*/vhs" }
+url."linux-x86_64"  = "https://github.com/charmbracelet/vhs/releases/download/v{version}/vhs_{version}_Linux_x86_64.tar.gz"
+url."linux-aarch64" = "https://github.com/charmbracelet/vhs/releases/download/v{version}/vhs_{version}_Linux_arm64.tar.gz"
+url."darwin-arm64"  = "https://github.com/charmbracelet/vhs/releases/download/v{version}/vhs_{version}_Darwin_arm64.tar.gz"
+url."darwin-x86_64" = "https://github.com/charmbracelet/vhs/releases/download/v{version}/vhs_{version}_Darwin_x86_64.tar.gz"
+
+# VHS runs ttyd. It has no macOS build: there, brew install ttyd.
+[tools.ttyd]
+version = "1.7.7"
+bin = { ttyd = "ttyd.*" }
+url."linux-x86_64"  = "https://github.com/tsl0922/ttyd/releases/download/{version}/ttyd.x86_64"
+url."linux-aarch64" = "https://github.com/tsl0922/ttyd/releases/download/{version}/ttyd.aarch64"
+
+# coc.nvim runs on Node.js.
+[tools.node]
+version = "v22.24.0"
+bin = { node = "*/bin/node" }
+url."linux-x86_64"  = "https://nodejs.org/dist/{version}/node-{version}-linux-x64.tar.xz"
+url."linux-aarch64" = "https://nodejs.org/dist/{version}/node-{version}-linux-arm64.tar.xz"
+url."darwin-arm64"  = "https://nodejs.org/dist/{version}/node-{version}-darwin-arm64.tar.gz"
+url."darwin-x86_64" = "https://nodejs.org/dist/{version}/node-{version}-darwin-x64.tar.gz"
+
+# Vim 9.2 with +lua, built from source into .runtime/vim (macOS's own Vim
+# has no +lua). DEMO_VIM names another one instead.
+[vim]
+repo = "https://github.com/vim/vim"
+tag = "v9.2.1509"
+
+# Fonts, unpacked into .runtime/fonts: the terminal's, and the cards' and
+# subtitles'. The recording finds them there (fontconfig on Linux; on
+# macOS ./fetch.py copies them to ~/Library/Fonts).
+[fonts]
+"HackGen NF"   = { url = "https://github.com/yuru7/HackGen/releases/download/v2.10.0/HackGen_NF_v2.10.0.zip", files = ["*/HackGenConsoleNF-Regular.ttf", "*/HackGenConsoleNF-Bold.ttf"] }
+"Inter"        = { url = "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip", files = ["extras/ttf/Inter-Regular.ttf", "extras/ttf/Inter-SemiBold.ttf", "extras/ttf/Inter-Light.ttf"] }
+"Noto Sans JP" = { url = "https://github.com/notofonts/noto-cjk/releases/download/Sans2.004/16_NotoSansJP.zip", files = ["*NotoSansJP-Light.otf", "*NotoSansJP-Regular.otf", "*NotoSansJP-Bold.otf"] }

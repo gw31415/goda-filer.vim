@@ -1,10 +1,22 @@
-" The Vim configuration of the demo's Vim scene (Vim 9.2+ with +lua):
-" the same filer, the same keys, the same configuration module as
-" ../nvim/init.lua, Vim's own habamax colors.
+" The Vim configuration of the demo's Vim scene (Vim 9.2+ with +lua): the
+" same filer, keys and configuration module as ../nvim/init.lua, icons
+" (vim-nerdfont, colored by vim-glyph-palette) and the language server
+" through coc.nvim (:help goda-filer-lsp-clients). The plugins are pinned in
+" ../deps.toml.
 set nocompatible encoding=utf-8 termguicolors
 set laststatus=2 noshowmode noruler noshowcmd shortmess+=IcsFW
 set cursorline signcolumn=yes nohlsearch noswapfile viminfo=
 set fillchars=eob:\ ,vert:│
+set updatetime=300 completeopt=menuone,noinsert pumheight=10
+
+let s:demo = expand('<sfile>:p:h:h')
+" This directory first: its lua/goda_filer/plugins/nerdfont.lua.
+execute 'set runtimepath^=' .. fnameescape(s:demo .. '/vim')
+for s:p in ['goda.vim', 'vim-nerdfont', 'vim-glyph-palette', 'coc.nvim', 'goda-filer.vim']
+  execute 'set runtimepath+=' .. fnameescape(s:demo .. '/plugins/' .. s:p)
+endfor
+let g:goda_filer#config_dir = s:demo .. '/goda-filer'
+
 filetype plugin indent on
 syntax on
 colorscheme habamax
@@ -15,12 +27,68 @@ highlight SignColumn guibg=NONE ctermbg=NONE
 highlight CursorLine guibg=#292e42 cterm=NONE
 highlight StatusLine guifg=#565f89 guibg=NONE gui=NONE cterm=NONE
 highlight StatusLineNC guifg=#3b4261 guibg=NONE gui=NONE cterm=NONE
+highlight Pmenu guifg=#c0caf5 guibg=#1f2335
+highlight PmenuSel guifg=#1a1b26 guibg=#7aa2f7
 
-let s:demo = expand('<sfile>:p:h:h')
-for s:p in ['goda.vim', 'goda-filer.vim']
-  execute 'set runtimepath+=' .. fnameescape(s:demo .. '/plugins/' .. s:p)
-endfor
-let g:goda_filer#config_dir = s:demo .. '/goda-filer'
+" The icon of an entry for lua/goda_filer/plugins/nerdfont.lua, as
+" "{glyph}\t{highlight group}": the glyph from vim-nerdfont, its color the
+" group vim-glyph-palette gives that glyph.
+function DemoIcon(name, dir, open, kind) abort
+  if !exists('s:groups')
+    let s:groups = {}
+    for [group, glyphs] in items(g:glyph_palette#defaults#palette)
+      for g in glyphs
+        let s:groups[g] = group
+      endfor
+    endfor
+  endif
+  if a:kind ==# 'commit'
+    return "\tGlyphPalette3"
+  endif
+  let glyph = a:dir ? nerdfont#directory#find(a:open ? 'open' : 'close')
+        \ : nerdfont#find(a:name, 0)
+  return glyph .. "\t" .. get(s:groups, glyph, a:dir ? 'GlyphPaletteDirectory' : 'Normal')
+endfunction
+
+" The language server through coc.nvim, as README.md shows; its data in
+" ../.runtime (no ~/.config/coc).
+let g:coc_data_home = s:demo .. '/.runtime/coc'
+let g:coc_config_home = s:demo .. '/vim'
+let g:coc_disable_startup_warning = 1
+" Only the language server completes: no words of the buffer.
+let g:coc_user_config = {'coc.source.around.enable': v:false,
+      \ 'coc.source.buffer.enable': v:false, 'coc.source.file.enable': v:false}
+autocmd FileType goda_filer ++once call s:GodaFilerCoc()
+function s:GodaFilerCoc() abort
+  try
+    let info = goda_filer#lsp_info()
+  catch /E117/
+    return  " goda-filer before the language server came to Vim
+  endtry
+  if info is v:null
+    return
+  endif
+  call coc#config('languageserver.goda-filer', #{
+        \ command: info.cmd[0], args: info.cmd[1:],
+        \ filetypes: info.filetypes,
+        \ additionalSchemes: [info.scheme]})
+endfunction
+" Enter takes the completion; K shows the hover.
+inoremap <expr> <CR> coc#pum#visible() ? coc#pum#confirm() : "\<CR>"
+autocmd FileType goda_filer nnoremap <buffer> K <Cmd>call CocActionAsync('doHover')<CR>
+
+" gs goes between a directory and its Git change list, every directory of
+" that open: the Neovim scenes' key (../nvim/lua/filer_git.lua), cut down.
+function s:GitToggle() abort
+  let spec = matchstr(bufname(), '^goda-filer:\%(///\|//\)\zs.*')
+  if spec =~# '^local:'
+    call goda_filer#open('gitstatus:' .. spec[6:])
+    lua require('goda_filer').run('expand_all', 0)
+  elseif spec =~# '^gitstatus:'
+    call goda_filer#open('local:' .. spec[10:])
+  endif
+endfunction
+autocmd FileType goda_filer nnoremap <buffer><nowait> gs <Cmd>call <SID>GitToggle()<CR>
 
 " Directories open in the filer, as in the Neovim scenes.
 let g:loaded_netrwPlugin = 1
