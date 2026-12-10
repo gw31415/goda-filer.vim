@@ -8,8 +8,9 @@
 // Writer, which changes it (a backend without one is read-only); Mover,
 // Copier, Purger, Linker, Symlinker and Localizer, which the filer uses in place of
 // the methods of Writer when a backend has them; Editor, which saves the
-// buffers of the backend itself; SelfMarker, Guide and Neighbor, which tell
-// about the entries; Completer, which helps to write the new lines. A
+// buffers of the backend itself; SelfMarker, Guide, Neighbor and Nester,
+// which tell about the entries (Nester: the roots of other backends that
+// they hold in place); Completer, which helps to write the new lines. A
 // backend is opened by an Opener, registered with a domain by the
 // configuration module, and so are the trash and the marks of other
 // plugins (package plugins).
@@ -450,6 +451,13 @@ type Completer interface {
 // Other ways to show the same place (the whole tree of a commit, or the
 // files it changed) are not the backend's to say: the user's
 // configuration goes between them.
+//
+// Enter is a jump: the buffer leaves the entry for the other root. An
+// entry whose contents are the other root (a repository and its files, a
+// mount and what is mounted) is better a Nester's, which shows that root
+// under the entry, in the same buffer; Enter is for a root that is
+// another view of the entry, not what is in it (the whole tree of a
+// commit, beside the changes the commit holds in the log).
 type Neighbor interface {
 	// Enter is the spec the entry p opens, entered, in place of itself
 	// (a commit of a log: its tree), as a directory.
@@ -458,6 +466,28 @@ type Neighbor interface {
 	// log above the tree of a commit), and the name of the entry there
 	// that leads here.
 	Parent() (spec, name string, ok bool)
+}
+
+// Nester is a backend whose directories hold the roots of other backends
+// in place (nested): the entries of the directory p are those of the root
+// of spec ("domain:path"), shown under its line in the same buffer, the
+// entry still its own (its line, its label and marks, what deleting it
+// does are the backend's). Its List of p is not asked. The lines under it
+// are of the other backend: they are edited and saved as any line is, in
+// one plan with the rest (a line moved between the two is a move between
+// backends: a copy and a remove), and read-only when that backend is.
+//
+// The root is opened when the entry is first expanded (one that cannot be
+// opened is said on its line, and stays closed), and a root that is shown
+// above the entry already is not opened again (a cycle). The spec of the
+// entry ("domain:p"), opened, is the root it holds, as a buffer whose
+// parent is the parent of the entry; so is the root itself once it was
+// nested. A deep expand does not open the entries of a Nester (like the
+// links to directories).
+type Nester interface {
+	// Nest is the spec of the root that the directory p holds, ok false
+	// for none (p is a directory of its own).
+	Nest(p string) (spec string, ok bool)
 }
 
 // Join joins path elements into a backend path ("" stays out).
