@@ -198,7 +198,8 @@ func pagedPlugin(t *testing.T, delay time.Duration, names ...string) (*plugin, *
 	return p, h, dir
 }
 
-// told is what h was told: "part:a,b" for a part, "listed" for a listing.
+// told is what h was told: "part:a,b" for a part ("root" for one with only
+// the root), "listed" for a listing.
 func (h *fakeHost) told(seq int) []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -210,7 +211,13 @@ func (h *fakeHost) told(seq int) []string {
 		switch c[0] {
 		case "goda_filer#internal#goda#listed_part":
 			var names []string
-			for _, l := range c[2].(map[string]any)["lines"].([]any) {
+			part := c[2].(map[string]any)
+			lines := part["lines"].([]any)
+			if len(lines) == 0 && part["root"] != nil {
+				out = append(out, "root")
+				continue
+			}
+			for _, l := range lines {
 				m := l.(map[string]any)
 				names = append(names, fmt.Sprint(m["name"])+"="+fmt.Sprint(m["sort"]))
 			}
@@ -220,6 +227,19 @@ func (h *fakeHost) told(seq int) []string {
 		}
 	}
 	return out
+}
+
+// rooted: a part of seq gave the root, once.
+func (h *fakeHost) rooted(seq int) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, c := range h.calls {
+		if c[0] == "goda_filer#internal#goda#listed_part" && fmt.Sprint(c[1]) == fmt.Sprint(seq) && c[2].(map[string]any)["root"] != nil {
+			n++
+		}
+	}
+	return n == 1
 }
 
 func (h *fakeHost) waitListed(t *testing.T, seq int) []string {
@@ -239,8 +259,9 @@ func (h *fakeHost) waitListed(t *testing.T, seq int) []string {
 }
 
 // A listing pending sends its lines as they come, sorted within each
-// part, the dot files left out, then the whole; a quick one, or one that
-// does not ask for them, sends none.
+// part, the dot files left out, then the whole, the root opened with the
+// first of them; a quick one, or one that does not ask for them, sends
+// none.
 func TestListParts(t *testing.T) {
 	p, h, dir := pagedPlugin(t, 150*time.Millisecond, "B.txt", "a.txt", "c.txt", ".hid")
 	ctx := context.Background()
@@ -252,8 +273,14 @@ func TestListParts(t *testing.T) {
 	if len(got) < 3 {
 		t.Fatalf("not in parts: %v", got)
 	}
+	if !h.rooted(1) {
+		t.Fatalf("no root: %v", got)
+	}
 	var names []string
 	for _, g := range got[:len(got)-1] {
+		if g == "root" {
+			continue
+		}
 		part := strings.Split(strings.TrimPrefix(g, "part:"), ",")
 		if !sort.SliceIsSorted(part, func(i, j int) bool {
 			_, a, _ := strings.Cut(part[i], "=")

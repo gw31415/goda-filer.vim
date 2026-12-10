@@ -28,7 +28,7 @@ import (
 )
 
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
-const ScriptVersion = 10
+const ScriptVersion = 11
 
 // Options of the plugin: the Go plugins, declared by the configuration
 // module (config/main.go).
@@ -599,13 +599,16 @@ func (p *plugin) listAsync(ctx context.Context, seq, buf int, kind string, r lis
 const partEvery = 100 * time.Millisecond
 
 // parts sends the lines of a listing pending as they come, by
-// goda_filer#internal#goda#listed_part(seq, {lines, ordered}): those that
+// goda_filer#internal#goda#listed_part(seq, {lines, ordered, root}): those that
 // came in partEvery together, none before the request answered that the
 // listing is pending (a quick one has none), none after it is done (its
 // result is sent after the last part), and none once another listing of
 // the buffer was asked. The lines of a part are sorted, with a key
 // (sort: the name in lower case) by which the Lua side puts them in place
-// as backend.Sort orders them.
+// as backend.Sort orders them. root: the root of the buffer (RootInfo),
+// once a listing of kind "open" has opened it, in the first part sent
+// after (one with no lines if none came), so that the editor knows it
+// (read-only or not) before the whole.
 type parts struct {
 	p   *plugin
 	seq int
@@ -618,6 +621,20 @@ type parts struct {
 	ordered bool
 	timer   *time.Timer
 	stopped bool
+	root    map[string]any // to send
+}
+
+// setRoot sends root with the next part.
+func (ps *parts) setRoot(root map[string]any) {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if ps.stopped {
+		return
+	}
+	ps.root = root
+	if ps.timer == nil {
+		ps.timer = time.AfterFunc(partEvery, ps.flush)
+	}
 }
 
 func (ps *parts) add(lines []filer.Line, ordered bool) {
@@ -647,7 +664,7 @@ func (ps *parts) flush() {
 	defer ps.send.Unlock()
 	ps.mu.Lock()
 	ps.timer = nil
-	if ps.stopped || len(ps.lines) == 0 {
+	if ps.stopped || len(ps.lines) == 0 && ps.root == nil {
 		ps.mu.Unlock()
 		return
 	}
@@ -659,8 +676,8 @@ func (ps *parts) flush() {
 		ps.mu.Unlock()
 		return
 	}
-	lines, ordered := ps.lines, ps.ordered
-	ps.lines = nil
+	lines, ordered, root := ps.lines, ps.ordered, ps.root
+	ps.lines, ps.root = nil, nil
 	ps.mu.Unlock()
 	if !ordered {
 		sort.SliceStable(lines, func(i, j int) bool { return partBefore(lines[i], lines[j]) })
@@ -669,7 +686,14 @@ func (ps *parts) flush() {
 	last := ps.p.loads[ps.buf] == ps.l
 	ps.p.mu.Unlock()
 	if last {
-		ps.p.notify("goda_filer#internal#goda#listed_part", ps.seq, map[string]any{"lines": lines, "ordered": ordered})
+		if lines == nil {
+			lines = []map[string]any{}
+		}
+		part := map[string]any{"lines": lines, "ordered": ordered}
+		if root != nil {
+			part["root"] = root
+		}
+		ps.p.notify("goda_filer#internal#goda#listed_part", ps.seq, part)
 	}
 }
 
@@ -697,6 +721,7 @@ func (ps *parts) stop() {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	ps.stopped = true
+	ps.root = nil
 	if ps.timer != nil {
 		ps.timer.Stop()
 		ps.timer = nil
@@ -722,6 +747,11 @@ func (p *plugin) listNow(ctx context.Context, buf int, kind string, r listReq, p
 	case "open":
 		if _, err := p.s.Open(ctx, buf, r.Spec); err != nil {
 			return nil, err
+		}
+		if ps != nil {
+			if root, err := p.s.RootInfo(buf); err == nil {
+				ps.setRoot(root)
+			}
 		}
 		fallthrough
 	case "render":

@@ -1,7 +1,7 @@
 " Internal: the plugin "filer" of the binary built from the configuration.
 
 " Bump with godafiler.ScriptVersion (Go) when the requests change.
-let s:version = 10
+let s:version = 11
 let s:goda = v:null
 let s:root = expand('<sfile>:p:h:h:h:h')
 " The calls of the Lua side (in Vim, made by host.vim).
@@ -72,7 +72,8 @@ function! goda_filer#internal#goda#listed(seq, result, error) abort
   call luaeval(s:listed, [a:seq, a:result, a:error])
 endfunction
 
-" A part of a listing pending, as it came: {lines, ordered}. The listing
+" A part of a listing pending, as it came: {lines, ordered, root} (root:
+" the root opened, once, for a listing of kind "open"). The listing
 " itself comes after its parts, by listed().
 function! goda_filer#internal#goda#listed_part(seq, part) abort
   call luaeval(s:listed_part, [a:seq, a:part])
