@@ -2704,6 +2704,158 @@ run('round 23: the IDs hidden after :edit (the syntax, in Vim)', function ()
   pcall(vim.api.nvim_buf_delete, b, { force = true })
 end)
 
+-- The User events of the readings in the background, and the messages of
+-- the filer (host.notify: both editors), while f runs.
+local function watching(f)
+  local host = require('goda_filer.host')
+  local events, msgs = {}, {}
+  local aus = {}
+  for _, ev in ipairs({ 'GodaFilerLoading', 'GodaFilerLoaded', 'GodaFilerProgress' }) do
+    aus[#aus + 1] = vim.api.nvim_create_autocmd('User', {
+      pattern = ev,
+      callback = function (a)
+        table.insert(events, { ev, a.data })
+      end
+    })
+  end
+  local was = host.notify
+  host.notify = function (m) table.insert(msgs, m) end
+  local ok, e = pcall(f, events, msgs)
+  host.notify = was
+  for _, au in ipairs(aus) do
+    vim.api.nvim_del_autocmd(au)
+  end
+  if not ok then
+    error(e, 0)
+  end
+end
+
+local function names_of(events)
+  local out = {}
+  for _, e in ipairs(events) do
+    out[#out + 1] = e[1] .. (e[2].kind and ':' .. e[2].kind or '')
+  end
+  return out
+end
+
+local function loading()
+  return #filer.status().loading > 0
+end
+
+run('a slow directory is read in the background', function ()
+  local dir = tmp .. '/slow1'
+  write(dir, { 'a', 'sub/x' })
+  watching(function (events)
+    local start = vim.uv.hrtime()
+    local buf = filer.open('slow:' .. dir)
+    check('not waited for', (vim.uv.hrtime() - start) / 1e6 < 350, true)
+    check('shown', vim.api.nvim_get_current_buf(), buf)
+    check('empty while read', vim.api.nvim_buf_get_lines(buf, 0, -1, false), { '' })
+    check('not modifiable', vim.bo[buf].modifiable, false)
+    check('status', filer.status().loading, { buf })
+    check('loading event', names_of(events), { 'GodaFilerLoading:open' })
+    check('no entry yet', filer.entry(buf, 1), nil)
+    vim.wait(3000, function () return not loading() end, 10)
+    check('read', shown(buf), { 'sub/', 'a' })
+    check('modifiable', vim.bo[buf].modifiable, true)
+    check('not modified', vim.bo[buf].modified, false)
+    check('events', names_of(events), { 'GodaFilerLoading:open', 'GodaFilerLoaded:open' })
+    check('loaded ok', events[2] and events[2][2].ok, true)
+    -- A directory opened: read in the background, the buffer locked.
+    vim.api.nvim_win_set_cursor(0, { find(buf, 'sub/'), 0 })
+    act.toggle()
+    check('expand pending', vim.bo[buf].modifiable, false)
+    check('one line yet', shown(buf), { 'sub/', 'a' })
+    act.toggle()
+    check('nothing while read', shown(buf), { 'sub/', 'a' })
+    vim.wait(3000, function () return not loading() end, 10)
+    check('expanded', shown(buf), { 'sub/', '  x', 'a' })
+    check('modifiable after', vim.bo[buf].modifiable, true)
+    -- Read again: the lines stay as they are until it is read.
+    write(dir, { 'b' })
+    act.refresh()
+    check('refresh pending', loading(), true)
+    check('the lines stay', shown(buf), { 'sub/', '  x', 'a' })
+    vim.wait(3000, function () return not loading() end, 10)
+    check('refreshed', shown(buf), { 'sub/', '  x', 'a', 'b' })
+    vim.cmd('enew!')
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+end)
+
+run('a reading asked again, or of a buffer gone, is dropped', function ()
+  local one, two = tmp .. '/slow2a', tmp .. '/slow2b'
+  write(one, { 'one' })
+  write(two, { 'two' })
+  local buf = filer.open('slow:' .. one)
+  check('pending', loading(), true)
+  -- Another directory in the same buffer before it is read.
+  filer.open('slow:' .. two, { buf = buf })
+  vim.wait(3000, function () return not loading() end, 10)
+  vim.wait(500, function () return false end)
+  check('the last one', shown(buf), { 'two' })
+  check('its spec', filer.info(buf).spec, 'slow:' .. two)
+  -- Gone before it is read.
+  vim.cmd('enew!')
+  vim.api.nvim_buf_delete(buf, { force = true })
+  local gone = filer.open('slow:' .. one)
+  check('pending again', loading(), true)
+  vim.cmd('enew!')
+  vim.api.nvim_buf_delete(gone, { force = true })
+  check('not loading', loading(), false)
+  vim.wait(700, function () return false end)
+  check('nothing left', filer.status().loading, {})
+end)
+
+run('a directory shown again is read again in the background', function ()
+  local dir, elsewhere = tmp .. '/again', tmp .. '/again-other'
+  write(dir, { 'a' })
+  write(elsewhere, { 'x' })
+  local buf = filer.open('local:' .. dir)
+  local other = filer.open('local:' .. elsewhere)
+  write(dir, { 'b' })
+  check('same buffer', filer.open('local:' .. dir), buf)
+  check('what changed', shown(buf), { 'a', 'b' })
+  -- With edits: not put in, told.
+  vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'new' })
+  filer.open('local:' .. elsewhere)
+  write(dir, { 'c' })
+  watching(function (_, msgs)
+    filer.open('local:' .. dir)
+    check('edits kept', shown(buf), { 'a', 'b', 'new' })
+    check('told', #msgs == 1 and msgs[1]:find('changed on its backend', 1, true) ~= nil, true)
+  end)
+  vim.cmd('enew!')
+  vim.api.nvim_buf_delete(buf, { force = true })
+  vim.api.nvim_buf_delete(other, { force = true })
+end)
+
+run('a long save is told, and its progress', function ()
+  local dir = tmp .. '/slowsave'
+  write(dir, { 'a' })
+  local buf = filer.open('slow:' .. dir)
+  vim.wait(3000, function () return not loading() end, 10)
+  watching(function (events, msgs)
+    vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'n1', 'n2', 'n3' })
+    save()
+    check('saved', shown(buf), { 'a', 'n1', 'n2', 'n3' })
+    check('progress', names_of(events), {
+      'GodaFilerProgress', 'GodaFilerProgress', 'GodaFilerProgress', 'GodaFilerProgress'
+    })
+    check('counted', events[4] and { events[4][2].done, events[4][2].total }, { 3, 3 })
+    check('told', msgs, { 'goda-filer: saving: 3 changes…', 'goda-filer: saved: 3 changes' })
+  end)
+  -- A quick one is not.
+  watching(function (_, msgs)
+    vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'n4' })
+    save()
+    vim.wait(1200, function () return false end)
+    check('quick: not told', msgs, {})
+  end)
+  vim.cmd('enew!')
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

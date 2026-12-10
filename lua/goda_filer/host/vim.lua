@@ -859,6 +859,11 @@ local function schedule(f)
   vfn.timer_start(0, run)
 end
 
+-- f as schedule() runs it, ms milliseconds from now.
+local function defer(ms, f)
+  vfn.timer_start(ms, function () schedule(f) end)
+end
+
 -- The popups of dialog(): win -> title.
 local titles = {}
 
@@ -981,6 +986,7 @@ local vars = {
   cmd = cmd,
 
   schedule = schedule,
+  defer = defer,
   -- vim.notify when something set one (as in Neovim, a plugin may), else
   -- the message area.
   notify = function (msg, level)

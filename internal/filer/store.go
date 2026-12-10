@@ -168,7 +168,14 @@ type Session struct {
 	markShown map[string][]map[string]backend.Mark
 	ownMarks  map[string]map[string]backend.Mark // the backend's own, by directory
 	late      map[lateKey]*lateRun               // the late markers at work
+	// listed is the last listing of each directory (pathKey), for a
+	// rendering that may show what was read before (ListOpts.Kept). A save
+	// forgets them all.
+	listed map[string][]backend.Entry
 }
+
+// maxListed bounds Session.listed: past it, the listings are forgotten.
+const maxListed = 1024
 
 type lateKey struct {
 	marker int
@@ -216,6 +223,7 @@ func NewSession(opts Options) *Session {
 		markShown: map[string][]map[string]backend.Mark{},
 		ownMarks:  map[string]map[string]backend.Mark{},
 		late:      map[lateKey]*lateRun{},
+		listed:    map[string][]backend.Entry{},
 	}
 	return s
 }
@@ -611,21 +619,56 @@ func sameMarks(a, b map[string]backend.Mark) bool {
 	return true
 }
 
+// ListOpts says how a rendering reads the directories it lists.
+type ListOpts struct {
+	// Kept: a directory listed before shows what was read then, with no
+	// call of its backend (the rendering says whether one did: a listing
+	// to read again).
+	Kept bool
+	// Fresh: the backends are asked with backend.Fresh (the user reads the
+	// directory again).
+	Fresh bool
+}
+
+// listing is a rendering on its way: its options, and whether it showed
+// a listing kept.
+type listing struct {
+	ListOpts
+	deadline time.Time
+	deep     bool
+	kept     bool
+}
+
 // render lists dir (a node) at depth, and the expanded directories in it
 // (every directory in it, deep). Called with s.mu held; it unlocks around
 // the backend calls.
-func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out *[]Line, deadline time.Time, deep bool) error {
+func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out *[]Line, l *listing) error {
 	// Interrupted (<C-c>): stop going deeper.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	b := s.backends[dir.Key]
 	key, p := dir.Key, dir.Path
+	dk := pathKey(key, p)
+	es, kept := s.listed[dk]
+	if kept && l.Kept {
+		l.kept = true
+		es = slices.Clone(es)
+	} else {
+		kept = false
+	}
 	s.mu.Unlock()
-	es, err := b.List(ctx, p)
+	var err error
+	if !kept {
+		lctx := ctx
+		if l.Fresh {
+			lctx = backend.Fresh(ctx)
+		}
+		es, err = b.List(lctx, p)
+	}
 	var marks map[string]backend.Mark
 	if err == nil {
-		marks = s.marks(ctx, b, key, p, es, deadline)
+		marks = s.marks(ctx, b, key, p, es, l.deadline)
 	}
 	s.mu.Lock()
 	if err != nil {
@@ -633,6 +676,12 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	}
 	if !b.Info().Ordered {
 		backend.Sort(es)
+	}
+	if !kept {
+		if len(s.listed) >= maxListed {
+			s.listed = map[string][]backend.Entry{}
+		}
+		s.listed[dk] = slices.Clone(es)
 	}
 	if v.hiddenIn == nil {
 		v.hiddenIn = map[int]int{}
@@ -660,20 +709,20 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		}
 		// A deep expand opens directories, not links to them (a link can
 		// lead back up: a cycle).
-		if deep && n.Type == backend.Dir {
+		if l.deep && n.Type == backend.Dir {
 			v.Expanded[n.ID] = true
 		}
-		l := Line{
+		line := Line{
 			Text: text, ID: n.ID, Depth: depth, Label: e.Label,
 			Name: e.Name, Type: e.Type.String(), LinkDir: e.LinkDir, Target: e.Target,
 			Exec: e.Type == backend.File && e.Mode&0o111 != 0, Mark: marks[e.Name],
 		}
 		open := n.isDir() && v.Expanded[n.ID]
-		l.Expanded = open
-		*out = append(*out, l)
+		line.Expanded = open
+		*out = append(*out, line)
 		if open {
 			at := len(*out) - 1
-			if err := s.render(ctx, v, n, depth+1, out, deadline, deep); err != nil {
+			if err := s.render(ctx, v, n, depth+1, out, l); err != nil {
 				// A directory that cannot be read is shown closed.
 				delete(v.Expanded, n.ID)
 				(*out)[at].Expanded = false
@@ -698,49 +747,65 @@ func (s *Session) lateDeadline() time.Time {
 // Render renders the whole view of buf as st says. A directory that cannot
 // be read is shown closed (its line says so).
 func (s *Session) Render(ctx context.Context, buf int, st State) ([]Line, error) {
+	lines, _, err := s.RenderWith(ctx, buf, st, ListOpts{})
+	return lines, err
+}
+
+// RenderWith is Render, reading the directories as o says; kept: a
+// listing kept was shown (to be read again).
+func (s *Session) RenderWith(ctx context.Context, buf int, st State, o ListOpts) (lines []Line, kept bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.view(buf)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	v.set(st)
 	root, ok := s.nodes[v.Root]
 	if !ok {
-		return nil, fmt.Errorf("%s is gone", v.Spec)
+		return nil, false, fmt.Errorf("%s is gone", v.Spec)
 	}
-	lines := []Line{}
-	if err := s.render(ctx, v, root, 0, &lines, s.lateDeadline(), false); err != nil {
-		return nil, err
+	lines = []Line{}
+	l := &listing{ListOpts: o, deadline: s.lateDeadline()}
+	if err := s.render(ctx, v, root, 0, &lines, l); err != nil {
+		return nil, false, err
 	}
-	return lines, nil
+	return lines, l.kept, nil
 }
 
 // Expand shows the directory id of buf at depth: the lines to insert
 // under it, and under the directories in it that st has open (every one,
 // deep).
 func (s *Session) Expand(ctx context.Context, buf, id, depth int, st State, deep bool) ([]Line, error) {
+	lines, _, err := s.ExpandWith(ctx, buf, id, depth, st, deep, ListOpts{})
+	return lines, err
+}
+
+// ExpandWith is Expand, reading the directories as o says; kept: a
+// listing kept was shown.
+func (s *Session) ExpandWith(ctx context.Context, buf, id, depth int, st State, deep bool, o ListOpts) (lines []Line, kept bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.view(buf)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	v.set(st)
 	n, ok := s.nodes[id]
 	if !ok || n.Key != v.Key {
-		return nil, fmt.Errorf("unknown entry %d", id)
+		return nil, false, fmt.Errorf("unknown entry %d", id)
 	}
 	if !n.isDir() {
-		return nil, fmt.Errorf("%s is not a directory", s.display(n.Key, n.Path))
+		return nil, false, fmt.Errorf("%s is not a directory", s.display(n.Key, n.Path))
 	}
 	v.Expanded[id] = true
-	lines := []Line{}
-	if err := s.render(ctx, v, n, depth, &lines, s.lateDeadline(), deep); err != nil {
+	lines = []Line{}
+	l := &listing{ListOpts: o, deadline: s.lateDeadline(), deep: deep}
+	if err := s.render(ctx, v, n, depth, &lines, l); err != nil {
 		delete(v.Expanded, id)
-		return nil, err
+		return nil, false, err
 	}
-	return lines, nil
+	return lines, l.kept, nil
 }
 
 // HiddenIn is how many entries of the directory id, as buf listed it
@@ -930,6 +995,9 @@ func (s *Session) Write(ctx context.Context, spec string, data []byte) error {
 		return fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
 	}
 	_, err = w.Put(ctx, r.Dir, bytes.NewReader(data), backend.PutHint{Size: int64(len(data)), Overwrite: true})
+	s.mu.Lock()
+	s.listed = map[string][]backend.Entry{}
+	s.mu.Unlock()
 	return err
 }
 

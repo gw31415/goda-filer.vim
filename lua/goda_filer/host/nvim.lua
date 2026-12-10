@@ -147,6 +147,9 @@ local vars = {
   cmd = vim.cmd --[[@as fun(command: string)]],
 
   schedule = vim.schedule,
+  defer = function (ms, f)
+    vim.defer_fn(f, ms)
+  end,
   -- Looked up at each call: a plugin may put its own in place
   -- (nvim-notify), as it may vim.ui.open.
   notify = function (msg, level)

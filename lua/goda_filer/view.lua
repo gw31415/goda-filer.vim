@@ -24,6 +24,7 @@ local function hl()
   set('GodaFilerCopy', 'DiffChange')
   set('GodaFilerMoved', 'DiffText')
   set('GodaFilerLabelName', 'Normal')
+  set('GodaFilerLoading', 'Comment')
   for _, p in ipairs(plugin.list()) do
     if type(p.highlights) == 'table' then
       for name, link in pairs(p.highlights) do

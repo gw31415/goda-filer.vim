@@ -6,8 +6,9 @@
 let s:open = "require('goda_filer')._both('open', _A[1], _A[2])"
 let s:open_file = "require('goda_filer')._both('open_file', _A[1], _A[2])"
 let s:lsp_info = "require('goda_filer').lsp_info() or require('goda_filer.host').NIL"
+let s:status = "require('goda_filer').status()"
 if !has('nvim')
-  call goda_filer#internal#host#for_vim(s:, ['open', 'open_file', 'lsp_info'])
+  call goda_filer#internal#host#for_vim(s:, ['open', 'open_file', 'lsp_info', 'status'])
 endif
 
 " Build the binary from g:goda_filer#config_dir (by default "goda-filer" in
@@ -30,6 +31,13 @@ endfunction
 " require('goda_filer').lsp_info() (:help goda-filer-lsp-clients).
 function! goda_filer#lsp_info() abort
   return luaeval(s:lsp_info)
+endfunction
+
+" What the filer is doing in the background, for a 'statusline':
+" {loading: [buf], saving: {done, total}} (saving only while a save is
+" being done). The same as require('goda_filer').status().
+function! goda_filer#status() abort
+  return luaeval(s:status)
 endfunction
 
 " Open the directory spec in the current window: "local:/home/me",

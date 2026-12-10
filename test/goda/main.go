@@ -1,12 +1,14 @@
 // The binary of the e2e tests: local files and the rclone memory remote
-// (also as "ro", read-only, and as "cpl", local files whose new lines are
-// completed), the history of a Git repository (gitlog:,
+// (also as "ro", read-only, as "cpl", local files whose new lines are
+// completed, and as "slow", local files that list and write slowly, as a
+// remote far away), the history of a Git repository (gitlog:,
 // gittree:, gitdiff:), and no trash (deletes are for good). It serves the
 // mounts of lua/goda_filer/mount.lua too.
 package main
 
 import (
 	"context"
+	"io"
 	"maps"
 	"strings"
 	"time"
@@ -31,6 +33,7 @@ func main() {
 			"ro":     readOnly(rclonefs.Opener()),
 			"mounts": mount.ListOpener(),
 			"cpl":    completing(local.Opener()),
+			"slow":   slowly(local.Opener()),
 		},
 		Markers: []plugins.Marker{plugins.Late(lateMarker{})},
 	}
@@ -89,3 +92,58 @@ func (completer) Complete(ctx context.Context, dir, text string) ([]backend.Choi
 }
 
 var _ backend.Completer = completer{}
+
+// slowDelay is how long a List, a Put and a Mkdir of "slow" take.
+const slowDelay = 400 * time.Millisecond
+
+// slowly opens what o opens, as a backend that lists and writes slowly.
+func slowly(o backend.Opener) backend.Opener {
+	return backend.OpenerFunc(func(ctx context.Context, p string) (backend.Root, error) {
+		r, err := o.OpenRoot(ctx, p)
+		if err == nil {
+			r.B = slow{r.B}
+		}
+		return r, err
+	})
+}
+
+type slow struct{ backend.Backend }
+
+func (s slow) Unwrap() backend.Backend { return s.Backend }
+
+func wait(ctx context.Context) error {
+	select {
+	case <-time.After(slowDelay):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s slow) List(ctx context.Context, dir string) ([]backend.Entry, error) {
+	if err := wait(ctx); err != nil {
+		return nil, err
+	}
+	return s.Backend.List(ctx, dir)
+}
+
+func (s slow) Put(ctx context.Context, p string, r io.Reader, h backend.PutHint) (backend.Entry, error) {
+	if err := wait(ctx); err != nil {
+		return backend.Entry{}, err
+	}
+	w, _ := backend.As[backend.Writer](s.Backend)
+	return w.Put(ctx, p, r, h)
+}
+
+func (s slow) Mkdir(ctx context.Context, dir string) error {
+	if err := wait(ctx); err != nil {
+		return err
+	}
+	w, _ := backend.As[backend.Writer](s.Backend)
+	return w.Mkdir(ctx, dir)
+}
+
+func (s slow) Remove(ctx context.Context, p string) error {
+	w, _ := backend.As[backend.Writer](s.Backend)
+	return w.Remove(ctx, p)
+}

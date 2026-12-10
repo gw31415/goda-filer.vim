@@ -27,7 +27,7 @@ import (
 )
 
 // ScriptVersion goes with s:version in autoload/goda_filer/internal/goda.vim.
-const ScriptVersion = 8
+const ScriptVersion = 9
 
 // Options of the plugin: the Go plugins, declared by the configuration
 // module (config/main.go).
@@ -46,6 +46,7 @@ type plugin struct {
 
 	mu      sync.Mutex
 	cancels map[int]context.CancelFunc // the plans being applied
+	loads   map[int]*load              // the last listing asked for each buffer
 	host    atomic.Pointer[sdk.Host]   // the editor, once it asked something
 	lsp     *lsp.Server
 
@@ -62,7 +63,7 @@ func Plugin(opts Options) sdk.Plugin {
 	if len(os.Args) >= 2 && os.Args[1] == LSPCommand {
 		os.Exit(relayLSP(os.Args[2:]))
 	}
-	p := &plugin{cancels: map[int]context.CancelFunc{}}
+	p := &plugin{cancels: map[int]context.CancelFunc{}, loads: map[int]*load{}}
 	p.s = filer.NewSession(filer.Options{
 		Backends:    opts.Backends,
 		Trashes:     opts.Trashes,
@@ -336,12 +337,25 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return map[string]any{"lines": lines, "hidden": p.s.HiddenIn(buf, id)}, nil
 		},
+		// list(seq, buf, kind, req) -> {done, result, error} or {pending}:
+		// a listing in the background (see listAsync).
+		"list": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var (
+				seq, buf int
+				kind     string
+				r        listReq
+			)
+			if err := sdk.DecodeArgs(params, &seq, &buf, &kind, &r); err != nil {
+				return nil, err
+			}
+			return p.listAsync(ctx, seq, buf, kind, r), nil
+		},
 		"close": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var buf int
 			if err := sdk.DecodeArgs(params, &buf); err != nil {
 				return nil, err
 			}
-			p.s.Close(buf)
+			p.close(buf)
 			return nil, nil
 		},
 		// entry(id) -> filer.EntryInfo
@@ -488,4 +502,148 @@ func (p *plugin) page(ctx context.Context, buf int, st filer.State) (any, error)
 		return nil, err
 	}
 	return map[string]any{"root": root, "lines": lines}, nil
+}
+
+// listReq is what a listing in the background (list) reads: kind "open"
+// (Spec in the buffer, as State shows it), "render" (the buffer again) or
+// "expand" (the directory ID at Depth, every directory in it with Deep).
+// Wait: how long, in milliseconds, the request waits for it before it
+// answers that it is pending.
+type listReq struct {
+	Wait  int         `json:"wait"`
+	Kept  bool        `json:"kept"`
+	Fresh bool        `json:"fresh"`
+	Spec  string      `json:"spec"`
+	State filer.State `json:"state"`
+	ID    int         `json:"id"`
+	Depth int         `json:"depth"`
+	Deep  bool        `json:"deep"`
+}
+
+// load is a listing of a buffer at work, or a close waiting for one. The
+// listings of a buffer run one after the other: a new one cancels the one
+// before and waits for it to end (the view of the buffer is that of the
+// last).
+type load struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+
+	mu       sync.Mutex
+	finished bool
+	async    bool // answered pending: the result goes by listed
+	res      any
+	err      error
+}
+
+// listAsync lists for buf in the background, after the listing of buf
+// before it (cancelled). Done within r.Wait, the answer is the result
+// ({done, result, error}); else {pending}, and once done the editor is
+// told by goda_filer#internal#goda#listed(seq, result, error), unless
+// another listing of buf (or a close) was asked meanwhile.
+func (p *plugin) listAsync(ctx context.Context, seq, buf int, kind string, r listReq) map[string]any {
+	lctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	l := &load{cancel: cancel, done: make(chan struct{})}
+	p.mu.Lock()
+	prev := p.loads[buf]
+	p.loads[buf] = l
+	p.mu.Unlock()
+	if prev != nil {
+		prev.cancel()
+	}
+	go func() {
+		if prev != nil {
+			<-prev.done
+		}
+		res, err := p.listNow(lctx, buf, kind, r)
+		cancel()
+		l.mu.Lock()
+		l.finished, l.res, l.err = true, res, err
+		async := l.async
+		l.mu.Unlock()
+		close(l.done)
+		p.mu.Lock()
+		last := p.loads[buf] == l
+		if last {
+			delete(p.loads, buf)
+		}
+		p.mu.Unlock()
+		if async && last {
+			p.notify("goda_filer#internal#goda#listed", seq, res, errText(err))
+		}
+	}()
+	t := time.NewTimer(time.Duration(max(0, r.Wait)) * time.Millisecond)
+	defer t.Stop()
+	select {
+	case <-l.done:
+	case <-t.C:
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.finished {
+		return map[string]any{"done": true, "result": l.res, "error": errText(l.err)}
+	}
+	l.async = true
+	return map[string]any{"pending": true}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// listNow does the listing r of kind for buf.
+func (p *plugin) listNow(ctx context.Context, buf int, kind string, r listReq) (any, error) {
+	o := filer.ListOpts{Kept: r.Kept, Fresh: r.Fresh}
+	switch kind {
+	case "open":
+		if _, err := p.s.Open(ctx, buf, r.Spec); err != nil {
+			return nil, err
+		}
+		fallthrough
+	case "render":
+		lines, kept, err := p.s.RenderWith(ctx, buf, r.State, o)
+		if err != nil {
+			return nil, err
+		}
+		root, err := p.s.RootInfo(buf)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"root": root, "lines": lines, "kept": kept}, nil
+	case "expand":
+		lines, kept, err := p.s.ExpandWith(ctx, buf, r.ID, r.Depth, r.State, r.Deep, o)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"lines": lines, "hidden": p.s.HiddenIn(buf, r.ID), "kept": kept}, nil
+	}
+	return nil, fmt.Errorf("list: no kind %q (open, render, expand)", kind)
+}
+
+// close forgets the view of buf: now, or once the listing of buf at work
+// (cancelled) is over.
+func (p *plugin) close(buf int) {
+	p.mu.Lock()
+	prev := p.loads[buf]
+	if prev == nil {
+		p.mu.Unlock()
+		p.s.Close(buf)
+		return
+	}
+	c := &load{cancel: func() {}, done: make(chan struct{})}
+	p.loads[buf] = c
+	p.mu.Unlock()
+	prev.cancel()
+	go func() {
+		<-prev.done
+		p.s.Close(buf)
+		close(c.done)
+		p.mu.Lock()
+		if p.loads[buf] == c {
+			delete(p.loads, buf)
+		}
+		p.mu.Unlock()
+	}()
 }

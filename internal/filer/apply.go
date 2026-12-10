@@ -48,6 +48,8 @@ func (s *Session) Apply(ctx context.Context, id int) (*Result, error) {
 		return nil, fmt.Errorf("no plan %d", id)
 	}
 	delete(s.plans, id)
+	// What is read after a save is read again.
+	s.listed = map[string][]backend.Entry{}
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
 	r := &run{s: s, plan: p, ctx: ctx, pending: map[int]bool{}, staged: map[*pline]loc{},

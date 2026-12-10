@@ -99,6 +99,7 @@
 ---
 --- The event loop and messages.
 ---@field schedule fun(f: function)                                                 # f after the current command, from the main loop, out of any lock and of any function of Vim script that waits
+---@field defer    fun(ms: integer, f: function)                                    # f as schedule() runs it, ms milliseconds from now
 ---@field notify   fun(msg: string, level?: integer)                                # a message of that level (vim.notify where one is set)
 ---@field levels   { DEBUG: integer, INFO: integer, WARN: integer, ERROR: integer }
 ---@field NIL      any                                                              # v:null, as it comes from and goes to Vim script

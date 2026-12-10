@@ -1,15 +1,16 @@
 " Internal: the plugin "filer" of the binary built from the configuration.
 
 " Bump with godafiler.ScriptVersion (Go) when the requests change.
-let s:version = 8
+let s:version = 9
 let s:goda = v:null
 let s:root = expand('<sfile>:p:h:h:h:h')
 " The calls of the Lua side (in Vim, made by host.vim).
 let s:marks = "require('goda_filer')._marks(_A)"
 let s:applied = "require('goda_filer')._applied(_A[1], _A[2], _A[3])"
 let s:progress = "require('goda_filer')._progress(_A[1], _A[2], _A[3], _A[4])"
+let s:listed = "require('goda_filer')._listed(_A[1], _A[2], _A[3])"
 if !has('nvim')
-  call goda_filer#internal#host#for_vim(s:, ['marks', 'applied', 'progress'])
+  call goda_filer#internal#host#for_vim(s:, ['marks', 'applied', 'progress', 'listed'])
 endif
 
 function! s:goda() abort
@@ -62,6 +63,12 @@ endfunction
 " The plan is applied: what it did, or an error.
 function! goda_filer#internal#goda#applied(plan, result, error) abort
   call luaeval(s:applied, [a:plan, a:result, a:error])
+endfunction
+
+" A listing done in the background (the request list answered that it was
+" pending): its result, or an error.
+function! goda_filer#internal#goda#listed(seq, result, error) abort
+  call luaeval(s:listed, [a:seq, a:result, a:error])
 endfunction
 
 " The marks that a late marker of the Go side gave after the listing
