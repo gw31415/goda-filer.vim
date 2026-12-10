@@ -60,6 +60,9 @@ func (s *shelf) Nest(p string) (string, bool) {
 type editShelf struct {
 	*shelf
 	edits []backend.Edit
+	// remove is what removing a line gone does to what it holds (ghq
+	// trashes the clone of a repository); nil when the Edit does nothing.
+	remove func(p string)
 }
 
 func (e *editShelf) Check(_ context.Context, ed backend.Edit, _ bool) ([]backend.Change, []backend.Problem) {
@@ -77,6 +80,11 @@ func (e *editShelf) Check(_ context.Context, ed backend.Edit, _ bool) ([]backend
 
 func (e *editShelf) Apply(_ context.Context, ed backend.Edit) error {
 	e.edits = append(e.edits, ed)
+	if e.remove != nil {
+		for _, p := range ed.Gone {
+			e.remove(p)
+		}
+	}
 	return nil
 }
 
@@ -579,29 +587,71 @@ func newNestTree(t *testing.T) *nestTree {
 	tree(t, w.dirA, "f.txt", "sub/g.txt")
 	tree(t, w.dirB, "h.txt")
 	tree(t, w.tree, "good/r1/", "good/r2/", "broken/r3/", "broken/bad/")
-	base := backend.Clean(w.tree)
-	hosts := map[string]string{
-		backend.Join(base, "good/r1"):    "local:" + w.dirA,
-		backend.Join(base, "good/r2"):    "local:" + w.dirB,
-		backend.Join(base, "broken/r3"):  "local:" + w.dirB,
-		backend.Join(base, "broken/bad"): "local:" + filepath.Join(w.dirA, "nowhere"),
+	w.s = filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"local": local.Opener(),
+		"tree":  treeOpener(w.tree, treeHosts(w.tree, w.dirA, w.dirB), func(b backend.Backend) backend.Backend { return b }),
+	}})
+	return w
+}
+
+// treeHosts are the hosts of a tree: good/r1 holds dirA, good/r2 and
+// broken/r3 dirB, broken/bad a directory that is not there.
+func treeHosts(tree, dirA, dirB string) map[string]string {
+	base := backend.Clean(tree)
+	return map[string]string{
+		backend.Join(base, "good/r1"):    "local:" + dirA,
+		backend.Join(base, "good/r2"):    "local:" + dirB,
+		backend.Join(base, "broken/r3"):  "local:" + dirB,
+		backend.Join(base, "broken/bad"): "local:" + filepath.Join(dirA, "nowhere"),
 	}
-	nester := backend.OpenerFunc(func(ctx context.Context, p string) (backend.Root, error) {
+}
+
+// treeOpener opens the tree of hosts at root as the backend given
+// ("" opens the root), wrap making the backend of it.
+func treeOpener(root string, hosts map[string]string, wrap func(backend.Backend) backend.Backend) backend.Opener {
+	return backend.OpenerFunc(func(ctx context.Context, p string) (backend.Root, error) {
 		if p == "" {
-			p = w.tree
+			p = root
 		}
 		r, err := local.Opener().OpenRoot(ctx, p)
 		if err != nil {
 			return r, err
 		}
-		r.B = treeNester{r.B.(*local.FS), hosts}
+		r.B = wrap(treeNester{r.B.(*local.FS), hosts})
 		return r, nil
 	})
-	w.s = filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
-		"local": local.Opener(),
-		"tree":  nester,
-	}})
-	return w
+}
+
+// editTree is a tree of hosts saved as a whole (backend.Editor), as the
+// tree of ghq is; it tells the edits it was given, and remove is what
+// removing a line gone does.
+type editTree struct {
+	treeNester
+	edits  []backend.Edit
+	remove func(dir string)
+}
+
+func (e *editTree) Check(_ context.Context, ed backend.Edit, _ bool) ([]backend.Change, []backend.Problem) {
+	var cs []backend.Change
+	for i, it := range ed.Items {
+		if it.Path == "" {
+			cs = append(cs, backend.Change{Item: i, What: "add " + it.At})
+		}
+	}
+	for _, p := range ed.Gone {
+		cs = append(cs, backend.Change{Item: -1, What: "drop " + p})
+	}
+	return cs, nil
+}
+
+func (e *editTree) Apply(_ context.Context, ed backend.Edit) error {
+	e.edits = append(e.edits, ed)
+	if e.remove != nil {
+		for _, p := range ed.Gone {
+			e.remove(p)
+		}
+	}
+	return nil
 }
 
 func (w *nestTree) open(t *testing.T, n int) *buf {
@@ -784,4 +834,201 @@ func TestNestHostRootGone(t *testing.T) {
 	}
 	eq(t, opsOf(p), []string{"delete local:" + filepath.Join(dirA, "f.txt") + " > "})
 	s.Discard(p.ID)
+}
+
+// A copy or a move out of what an Editor's edit of the same save deletes
+// is made before the edit. The line of a repository deleted in the tree
+// of ghq and put in a local buffer is the way to move the repository out
+// of ghq; the edit (the clone to the trash) ran first, and the copy
+// failed on a clone already gone, leaving nothing where it was to go.
+func TestNestOutOfEditorsDelete(t *testing.T) {
+	s, es, b, dirA, _ := openEditShelf(t)
+	es.remove = func(p string) {
+		os.RemoveAll(strings.TrimPrefix(es.nests[p], "local:"))
+	}
+	dest := t.TempDir()
+	d := open(t, s, 2, dest)
+	d.add(strings.TrimLeft(b.lines[b.find("a/")], " "))
+	b.del("a/")
+	p, err := s.Plan(ctx, []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: d.lines, Visible: d.visible},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, opsOf(p), []string{"edit drop a", "copy shelf:a > local:" + filepath.Join(dest, "a")})
+	r, err := s.Apply(ctx, p.ID)
+	if err != nil || !r.OK {
+		t.Fatalf("apply: %v %+v", err, r)
+	}
+	eq(t, list(t, dest), []string{"a/", "a/f.txt", "a/sub/", "a/sub/g.txt"})
+	if content(t, filepath.Join(dest, "a/f.txt")) != "content of f.txt" {
+		t.Error("not the same content")
+	}
+	if _, err := os.Stat(dirA); !os.IsNotExist(err) {
+		t.Errorf("the edit did not remove the clone: %v", err)
+	}
+	if len(r.Left) != 0 {
+		t.Errorf("left: %q", r.Left)
+	}
+
+	// Cut with the lines under it and put there: the same, whole.
+	s, es, b, _, _ = openEditShelf(t)
+	es.remove = func(p string) {
+		os.RemoveAll(strings.TrimPrefix(es.nests[p], "local:"))
+	}
+	dest = t.TempDir()
+	d = open(t, s, 2, dest)
+	b.expand("a/")
+	block := slices.Clone(b.lines[:b.find("b/")])
+	b.lines = b.lines[b.find("b/"):]
+	d.lines = append(d.lines, block...)
+	save(t, s, b, d)
+	eq(t, list(t, dest), []string{"a/", "a/f.txt", "a/sub/", "a/sub/g.txt"})
+
+	// A line from under it moved out in the same save: before the edit
+	// too. The edit deletes the host alone, and this Editor's leaves the
+	// root it held: the file is removed from it, as a move does (one that
+	// removes the root, as ghq's, finds nothing to remove).
+	s, es, b, dirA, _ = openEditShelf(t)
+	dest = t.TempDir()
+	d = open(t, s, 2, dest)
+	b.expand("a/")
+	f := strings.TrimLeft(b.lines[b.find("f.txt")], " ")
+	b.lines = b.lines[b.find("b/"):] // a/ and the lines under it
+	d.add(f)
+	p, err = s.Plan(ctx, []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: d.lines, Visible: d.visible},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, opsOf(p), []string{"edit drop a", "move local:" + filepath.Join(dirA, "f.txt") + " > local:" + filepath.Join(dest, "f.txt")})
+	if r, err := s.Apply(ctx, p.ID); err != nil || !r.OK {
+		t.Fatalf("apply: %v %+v", err, r)
+	}
+	eq(t, list(t, dest), []string{"f.txt"})
+	eq(t, list(t, dest), []string{"f.txt"})
+	eq(t, list(t, dirA), []string{"sub/", "sub/g.txt"}) // this Editor removes nothing: moved, the file left
+	if len(es.edits) != 1 || !slices.Equal(es.edits[0].Gone, []string{"a"}) {
+		t.Errorf("edit = %+v", es.edits)
+	}
+
+	// Under a directory the save makes: copied beside the nearest one
+	// that is there, put in place after.
+	s, es, b, _, _ = openEditShelf(t)
+	es.remove = func(p string) {
+		os.RemoveAll(strings.TrimPrefix(es.nests[p], "local:"))
+	}
+	dest = t.TempDir()
+	d = open(t, s, 2, dest)
+	host := strings.TrimLeft(b.lines[b.find("a/")], " ")
+	d.add("new/")
+	d.add("  " + host)
+	b.del("a/")
+	r = save(t, s, b, d)
+	eq(t, list(t, dest), []string{"new/", "new/a/", "new/a/f.txt", "new/a/sub/", "new/a/sub/g.txt"})
+	if len(r.Left) != 0 {
+		t.Errorf("left: %q", r.Left)
+	}
+
+	// Into the root a deleted host holds: refused, as nothing may be
+	// left there.
+	s, _, b, dirA, _ = openEditShelf(t)
+	b.expand("a/")
+	in := open(t, s, 3, filepath.Join(dirA, "sub"))
+	in.add("new.txt")
+	b.lines = b.lines[b.find("b/"):]
+	_, err = s.Plan(ctx, []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 3, Lines: in.lines, Visible: in.visible},
+	})
+	var pe *filer.ProblemsError
+	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Code != "nest-gone" || pe.Problems[0].Buf != 3 {
+		t.Fatalf("a new line in a nest the save deletes: %v", err)
+	}
+	eq(t, list(t, dirA), []string{"f.txt", "sub/", "sub/g.txt"})
+
+	// An owner of ghq (a directory of the tree, an Editor's entry) cut
+	// with its repositories expanded and put in another buffer: the
+	// repositories go with it, each what it holds.
+	root, dirA, dirB := t.TempDir(), t.TempDir(), t.TempDir()
+	tree(t, dirA, "f.txt")
+	tree(t, dirB, "h.txt")
+	tree(t, root, "good/r1/", "good/r2/", "broken/r3/", "broken/bad/")
+	et := &editTree{}
+	*et = editTree{treeNester: treeNester{FS: local.New(), hosts: treeHosts(root, dirA, dirB)}}
+	hosts := et.hosts
+	et.remove = func(dir string) {
+		// As ghq: the repository goes, its clone with it.
+		os.RemoveAll("/" + filepath.FromSlash(dir))
+		if spec, ok := hosts[dir]; ok {
+			os.RemoveAll(strings.TrimPrefix(spec, "local:"))
+		}
+	}
+	s = filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"local": local.Opener(),
+		"tree": treeOpener(root, hosts, func(b backend.Backend) backend.Backend {
+			et.treeNester = b.(treeNester)
+			return et
+		}),
+	}})
+	if _, err := s.Open(ctx, 1, "tree:"); err != nil {
+		t.Fatal(err)
+	}
+	o := &buf{t: t, s: s, n: 1}
+	o.render()
+	eq(t, o.shown(), []string{"broken/", "good/"})
+	o.expand("good/")
+	block = slices.Clone(o.lines[o.find("good/"):])
+	o.lines = o.lines[:o.find("good/")]
+	dest = t.TempDir()
+	d = open(t, s, 2, dest)
+	d.lines = append(d.lines, block...)
+	base := backend.Clean(root)
+	p, err = s.Plan(ctx, []filer.Edit{
+		{Buf: 1, Lines: o.lines, Visible: o.visible},
+		{Buf: 2, Lines: d.lines, Visible: d.visible},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, opsOf(p), []string{
+		"edit drop " + base + "/good", "edit drop " + base + "/good/r1", "edit drop " + base + "/good/r2",
+		"copy tree:/" + base + "/good > local:" + filepath.Join(dest, "good"),
+		"copy tree:/" + base + "/good/r1 > local:" + filepath.Join(dest, "good", "r1"),
+		"copy tree:/" + base + "/good/r2 > local:" + filepath.Join(dest, "good", "r2"),
+	})
+	r, err = s.Apply(ctx, p.ID)
+	if err != nil || !r.OK {
+		for _, op := range r.Ops {
+			t.Logf("%s %s -> %s: %s %s", op.Kind, op.Src, op.Dst, op.Status, op.Error)
+		}
+		t.Fatalf("apply: %v %+v", err, r)
+	}
+	eq(t, list(t, dest), []string{"good/", "good/r1/", "good/r1/f.txt", "good/r2/", "good/r2/h.txt"})
+	eq(t, list(t, root), []string{"broken/", "broken/bad/", "broken/r3/"})
+	if len(r.Left) != 0 {
+		t.Errorf("left: %q", r.Left)
+	}
+}
+
+// Two hosts of one root (two mounts of one directory), one of them
+// deleted in the save: the root stays, held by the other, and a line goes
+// in it under the other.
+func TestNestTwoHostsOneRoot(t *testing.T) {
+	s, es, b, dirA, _ := openEditShelf(t)
+	es.nests["b"] = "local:" + dirA
+	b.render()
+	eq(t, b.shown(), []string{"a/", "b/"})
+	b.expand("a/")
+	b.expand("b/")
+	// a/ cut with the lines under it; a new line under b/.
+	i := b.find("a/")
+	b.lines = slices.Delete(b.lines, i, i+3)
+	b.lines = slices.Insert(b.lines, b.find("b/")+1, "  new.txt")
+	save(t, s, b)
+	eq(t, list(t, dirA), []string{"f.txt", "new.txt", "sub/", "sub/g.txt"})
 }

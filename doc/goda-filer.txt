@@ -256,6 +256,13 @@ its backend's: deleted, that backend says what it does (what is nested is
 not deleted line by line). An entry cannot be moved or copied into the root
 it holds (as a directory into itself).
 
+A copy of such an entry, or of a directory that holds such entries, is a
+copy of what each holds (the files of a repository, with its .git). The
+entry's line deleted in the same save as it is put in another buffer moves
+it out: the copy is made before the deletion does what it does to what the
+entry holds (ghq moves the clone to the trash). A line cannot go in a nest
+whose entry the same save deletes: save that apart.
+
 |<Plug>(goda-filer-open)| enters the root. The buffer is named by the spec
 of the entry, and |<Plug>(goda-filer-parent)| goes back to the parent of
 the entry. So does the root seen in a nest, opened by its own spec.

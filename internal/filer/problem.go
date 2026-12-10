@@ -61,6 +61,8 @@ const (
 //	nest           the root an entry holds cannot be opened, or it holds
 //	               it no more
 //	nest-closed    a line under the entry of a nest that is not open
+//	nest-gone      a line goes in a nest whose host an Editor's edit of
+//	               the same save deletes
 //	read-only      a change to a read-only backend
 //	gone           the buffer's directory is gone
 //	bad-edit       a backend.Editor refuses the lines

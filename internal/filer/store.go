@@ -273,6 +273,15 @@ func (s *Session) moved(key, from, key2, to string) {
 		}
 		s.byPath[pathKey(n.Key, n.Path)] = n.ID
 	}
+	if key != key2 {
+		// An entry that held a root, in another backend now, holds it
+		// no more: what it held is there as its contents.
+		for _, n := range ns {
+			if _, ok := s.nests[n.ID]; ok {
+				s.forgetNests(n.ID)
+			}
+		}
+	}
 	// The views of a directory moved show it where it is now (in another
 	// backend, perhaps).
 	for _, v := range s.views {

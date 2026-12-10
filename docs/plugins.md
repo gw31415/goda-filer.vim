@@ -176,6 +176,16 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   cannot be opened fails the copy, never an empty directory. Moving or
   copying a host into its own nested root is `into-itself`; a copy whose
   entries hold each other (a cycle) fails too.
+- The edits of the Editors run before the lines (`Apply`, step 3 before
+  step 4). A line that copies or moves what such an edit deletes (the
+  line of a repository deleted in the tree of ghq and put in a local
+  buffer: the way to move it out of ghq) is served from a copy made first,
+  under a hidden name in the backend it goes to (`aside`); the source is
+  left to the edit, which does what deleting the host means (ghq trashes
+  the clone, the mount list unmounts). A move of one entry from under a
+  deleted host removes it from the root when the edit left it there. A
+  line whose place is in the nest of a host the same save deletes is
+  refused (`nest-gone`).
 - Cycles: a nested root that is (or contains) a container shown above it
   (the view's root, the directories and nested roots on the way down) is
   not opened; the host line gets the error as its mark
