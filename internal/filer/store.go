@@ -69,7 +69,8 @@ type View struct {
 	// hidden ones not shown.
 	hiddenIn map[int]int
 	// badNames: by directory listed last, how many of its entries are not
-	// shown as their names are not UTF-8 (a line could not name them).
+	// shown for their names: not UTF-8, or given to two entries (a line
+	// could not name them).
 	badNames map[int]int
 }
 
@@ -685,9 +686,13 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	above = append(slices.Clip(above), dir)
 	hidden, bad := 0, 0
 	defer func() { v.hiddenIn[dir.ID], v.badNames[dir.ID] = hidden, bad }()
+	twice := repeated(es)
 	for _, e := range es {
-		// A name a line cannot hold (not UTF-8, a newline): left out.
-		if !utf8.ValidString(e.Name) || strings.ContainsAny(e.Name, "\n\r\x00") {
+		// A name a line cannot hold (not UTF-8, a newline), or one that
+		// a path cannot tell apart from another entry of the directory
+		// (two entries of one name, as Google Drive allows): left out.
+		// Every edit is of a path, and would reach either of the two.
+		if !utf8.ValidString(e.Name) || strings.ContainsAny(e.Name, "\n\r\x00") || twice[e.Name] {
 			bad++
 			continue
 		}
@@ -997,8 +1002,8 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 		"backend": bi.Name,
 		// How many entries of the root are hidden ones not shown.
 		"hidden_count": v.hiddenIn[v.Root],
-		// How many entries of the directories listed cannot be shown, their
-		// names not being UTF-8.
+		// How many entries of the directories listed cannot be shown for
+		// their names: not UTF-8, or given to two entries.
 		"bad_names": v.badCount(),
 		// The lines of a labeled view are edited only through an Editor.
 		"read_only": !s.canWrite(v.Key) || (v.Labeled && !v.Edited),
@@ -1079,6 +1084,22 @@ func (s *Session) Write(ctx context.Context, spec string, data []byte) error {
 	}
 	_, err = w.Put(ctx, r.Dir, bytes.NewReader(data), backend.PutHint{Size: int64(len(data)), Overwrite: true})
 	return err
+}
+
+// repeated: the names that two entries or more of es have.
+func repeated(es []backend.Entry) map[string]bool {
+	seen := make(map[string]bool, len(es))
+	var twice map[string]bool
+	for _, e := range es {
+		if seen[e.Name] {
+			if twice == nil {
+				twice = map[string]bool{}
+			}
+			twice[e.Name] = true
+		}
+		seen[e.Name] = true
+	}
+	return twice
 }
 
 // badCount: how many entries of the directories listed last are not shown

@@ -167,9 +167,16 @@ func (f *bfs) List(ctx context.Context, dir string) (fs.DirEntries, error) {
 		return nil, err
 	}
 	out := make(fs.DirEntries, 0, len(es))
+	seen := make(map[string]int, len(es))
+	for _, e := range es {
+		seen[e.Name]++
+	}
 	for _, e := range es {
 		remote := path.Join(dir, e.Name)
-		if f.hidden(remote) {
+		// Two entries of one name (as Google Drive allows) are one path,
+		// which every operation is of: left out, as the filer leaves
+		// them out.
+		if f.hidden(remote) || seen[e.Name] > 1 {
 			continue
 		}
 		f.note(remote, e)

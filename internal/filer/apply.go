@@ -553,6 +553,11 @@ func (r *run) copyFrom(k1 string, b1 backend.Backend, p1, k2, p2 string, path []
 		if err != nil {
 			return err
 		}
+		// Two entries of one name are one path: the copy would read one
+		// of them twice and leave the other out.
+		for name := range repeated(es) {
+			return fmt.Errorf("%s holds two entries named %q, which a path cannot tell apart: %w", r.s.display(k1, p1), name, backend.ErrNotSupported)
+		}
 		for _, c := range es {
 			if err := r.copyFrom(k1, b1, backend.Join(p1, c.Name), k2, backend.Join(p2, c.Name), path); err != nil {
 				return err

@@ -1059,7 +1059,7 @@ local function load(buf, spec, reason)
   bufs[buf].name = host.buf_name(buf)
   if (page.root.bad_names or 0) > 0 then
     notify(
-      ('%d entries are not shown: their names are not UTF-8 or hold a line break'):format(page.root.bad_names),
+      ('%d entries are not shown: their names are not UTF-8, hold a line break, or are given to two entries of one directory'):format(page.root.bad_names),
       host.levels.WARN
     )
   end

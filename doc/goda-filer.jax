@@ -451,8 +451,10 @@ info([{buf}])
 	{spec, domain, key, path, backend, read_only, labeled, parent,
 	parent_name, local_path, show_hidden, hidden_count, bad_names}。
 	show_hidden は隠しファイルを見せているか、hidden_count は root の隠
-	れた項目の数、bad_names は名前が UTF-8 でないか改行を含むために出せな
-	い項目の数。{buf} がファイラのバッファでなければ nil。
+	れた項目の数、bad_names は名前が UTF-8 でない、改行を含む、または同じ
+	ディレクトリの 2 つの項目に付いている（Google Drive はこれを許す。編集
+	はどれもパスで行うので、パスでは見分けられない）ために出せない項目の
+	数。{buf} がファイラのバッファでなければ nil。
 
                                                           *goda_filer.entry()*
 entry([{buf} [, {lnum}]])
