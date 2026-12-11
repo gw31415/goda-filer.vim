@@ -208,7 +208,7 @@ The API has 3 packages.
 | `github.com/gw31415/goda-filer.vim/plugins`   | The trash and marker API                                                    |
 | `github.com/gw31415/goda-filer.vim/godafiler` | The types and functions the configuration module uses (`Options`, `Plugin`) |
 
-Packages under `internal/` cannot be imported. For all of them, the latest definitions are in the code and its doc comments.
+For all of them, the latest definitions are in the code and its doc comments.
 
 ### Specs and Root
 

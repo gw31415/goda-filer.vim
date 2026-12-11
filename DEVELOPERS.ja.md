@@ -208,7 +208,7 @@ API のパッケージは 3 つです。
 | `github.com/gw31415/goda-filer.vim/plugins`   | ゴミ箱とマーカーの API                                |
 | `github.com/gw31415/goda-filer.vim/godafiler` | 設定のモジュールが使う型と関数（`Options`、`Plugin`） |
 
-`internal/` の下は import できません。どれも最新の定義はコードとそのドキュメントのコメントにあります。
+どれも最新の定義はコードとそのドキュメントのコメントにあります。
 
 ### spec と Root
 
