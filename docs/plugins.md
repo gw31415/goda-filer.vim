@@ -125,6 +125,13 @@ The contract:
   lines moved away).
 - A `Writer`, `Mover` or `Copier` given such a name as a destination or a
   source fails with `fs.ErrExist` and touches neither entry.
+- A step on a path acts on the entry that the path named when the core
+  looked (its listing), not on whatever another entry of the name, come
+  since, the remote finds there when the step runs. A backend that keeps
+  listings a while acts by the entry's own handle (rclonefs: the object
+  listed, by its ID) and checks what it can only reach by path (rclonefs:
+  a folder, against its parent listed again just before), failing with
+  `fs.ErrExist` when the name has changed hands.
 - A `Pager` part may lack the `Ref` of an entry whose name a later part
   repeats; `backend.ListPages` then lists the directory whole with `List`.
 - A `Copier` copies a directory holding entries of one name with both, or
