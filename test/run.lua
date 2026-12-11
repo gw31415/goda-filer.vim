@@ -3475,7 +3475,6 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
   check('read: not the entry\'s yet', (filer.info(rb) or {}).parent ~= 'nest:' .. dir, true)
   -- (The function that sessions of an earlier version call.)
   vim.fn['goda_filer#internal#session#vias']({ [root] = 'nest:' .. dir .. '/box.nest' })
-  vim.cmd('doautocmd SessionLoadPost')
   vim.wait(4000, function () return (filer.info(rb) or {}).parent == 'nest:' .. dir end, 20)
   check('read: the entry its host', filer.info(rb).parent, 'nest:' .. dir)
   act.parent()

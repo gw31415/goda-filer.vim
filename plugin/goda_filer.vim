@@ -86,25 +86,17 @@ function s:session_written() abort
     return
   endif
   " One line, of both legacy Vim script and Vim9 script (a session of Vim
-  " may be either), that only keeps it, for SessionLoadPost: the plugin
-  " may be loaded only then (lazily, on SessionLoadPost), and the windows
-  " of the session are all made by then.
-  call writefile(['silent! call extend(g:, {"goda_filer#internal#session": json_decode('
-        \ . string(json_encode(state)) . ')})'], file, 'a')
+  " may be either). It comes after the session's own SessionLoadPost (the
+  " plugin loaded by then, lazily too), when its windows are all made.
+  call writefile(['silent! call goda_filer#internal#session#restore(json_decode('
+        \ . string(json_encode(state)) . '))'], file, 'a')
 endfunction
 
-" A session restored: what it kept of the filer given back, and the filer
-" buffers of its windows read.
+" A session restored: the filer buffers of its windows read.
 function s:session_loaded() abort
-  let state = get(g:, 'goda_filer#internal#session', {})
-  unlet! g:goda_filer#internal#session
-  if type(state) != v:t_dict
-    let state = {}
+  if !empty(filter(getwininfo(), {_, w -> bufname(w.bufnr) =~# '^goda-filer://'}))
+    call luaeval(s:restore, {})
   endif
-  if empty(state) && empty(filter(getwininfo(), {_, w -> bufname(w.bufnr) =~# '^goda-filer://'}))
-    return
-  endif
-  call luaeval(s:restore, state)
 endfunction
 
 function s:renamed(buf) abort

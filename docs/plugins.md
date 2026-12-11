@@ -327,13 +327,14 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   the windows of the tabs that 'sessionoptions' keeps, tab 0 for the
   current one without "tabpages"; a buffer or window restored and not
   read yet keeps its own). The line, read by both legacy and Vim9 script,
-  only sets `g:goda_filer#internal#session`, since the plugin may be
-  loaded only on `SessionLoadPost`; `SessionLoadPost` gives it to
-  `M._restore(state)`, which reads the windows' buffers and gives each
-  window its view once its buffer is read (`show_opened`). More state of
-  a session goes in that table. Sessions written by an earlier version
+  calls `goda_filer#internal#session#restore(state)`; it runs after the
+  session's own `doautoall SessionLoadPost` (which has read the windows'
+  buffers, and loaded a lazy plugin), and gives the state to
+  `M._restore(state)`: the entries, and each window its view once its
+  buffer is read (`show_opened`). More state of a session goes in that
+  table; keep the function's name. Sessions written by an earlier version
   call `goda_filer#internal#session#vias({name: spec})`: keep it
-  accepted (it sets the same variable).
+  accepted.
 - The parent of a nested root is the host's parent (`Session.parentOf`),
   also when the root is opened by its own spec: the host that opened it
   last in the session (a listing, an expand or an open), when two hold the
