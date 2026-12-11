@@ -360,41 +360,35 @@ type Resolved struct {
 	Dir       bool   `json:"dir"`
 	Exists    bool   `json:"exists"`
 	LocalPath string `json:"local_path,omitempty"`
+	// Nest: the spec of the root that the entry holds (backend.Nester,
+	// backend.LocalNester), as its backend gives it: the entry opens as
+	// that root (Open), so a buffer of it shows the entry already. Not
+	// opened here: Resolve stays quick.
+	Nest string `json:"nest,omitempty"`
 }
 
 // Resolve is the spec written the one way ("local:~/src" ->
 // "local:/home/me/src"), for the name of its buffer, and whether it is a
-// directory (a spec that does not exist is a file, to be written).
+// directory (a spec that does not exist is a file, to be written). An
+// entry that holds the root of another backend is a directory, whatever
+// it is itself, and gives the spec of that root (Nest).
 func (s *Session) Resolve(ctx context.Context, spec string) (Resolved, error) {
 	r, err := s.openRoot(ctx, spec)
 	if err != nil {
 		return Resolved{}, err
 	}
 	out := Resolved{Spec: Display(r.Key, r.Dir)}
-	b, dir := r.B, r.Dir
 	if e, err := r.B.Stat(ctx, r.Dir); err == nil {
 		out.Dir = e.Type == backend.Dir || e.LinkDir
 		out.Exists = true
-		if _, ok, _ := s.holds(r.B, r.Dir); ok && out.Dir {
-			// An entry that holds the root of another backend is that
-			// root: its spec, so that one buffer shows it however it was
-			// reached.
-			s.mu.Lock()
-			s.backends[r.Key] = r.B
-			n, err := s.unnest(ctx, s.node(r.Key, r.Dir, backend.Dir, e.LinkDir))
-			if err == nil {
-				out.Spec, b, dir = s.display(n.Key, n.Path), s.backends[n.Key], n.Path
-			}
-			s.mu.Unlock()
-			if err != nil {
-				return Resolved{}, err
-			}
+		if nest, ok, err := s.holds(r.B, r.Dir); ok && err == nil {
+			out.Dir, out.Nest = true, nest
 		}
 	} else if !isNotExist(err) {
 		return Resolved{}, fmt.Errorf("%s: %w", spec, err)
 	}
-	if l, ok := backend.As[backend.Localizer](b); ok {
-		if p, ok := l.LocalPath(dir); ok {
+	if l, ok := backend.As[backend.Localizer](r.B); ok {
+		if p, ok := l.LocalPath(r.Dir); ok {
 			out.LocalPath = p
 		}
 	}
@@ -416,15 +410,22 @@ func (s *Session) Open(ctx context.Context, buf int, spec string) (*View, error)
 	if err != nil {
 		return nil, err
 	}
-	if e.Type != backend.Dir && !e.LinkDir {
+	dir := e.Type == backend.Dir || e.LinkDir
+	_, holds, _ := s.holds(r.B, r.Dir)
+	if !dir && !holds {
 		return nil, fmt.Errorf("%s: not a directory", spec)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.backends[r.Key] = r.B
-	// An entry that holds the root of another backend opens as that root
-	// (Resolve names the buffer by it).
-	host := s.node(r.Key, r.Dir, backend.Dir, e.LinkDir)
+	// An entry that holds the root of another backend opens as that root:
+	// the view is of the root, by its own spec (RootInfo), and its parent
+	// is the parent of the entry (parentOf).
+	typ := e.Type
+	if dir {
+		typ = backend.Dir
+	}
+	host := s.node(r.Key, r.Dir, typ, e.LinkDir)
 	root, err := s.unnest(ctx, host)
 	if err != nil {
 		return nil, err
@@ -1144,7 +1145,10 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := s.nodes[v.Root]
+	n, ok := s.nodes[v.Root]
+	if !ok {
+		return nil, fmt.Errorf("%s is gone", v.Spec)
+	}
 	b := s.backends[v.Key]
 	bi := b.Info()
 	domain, key := splitKey(n.Key)

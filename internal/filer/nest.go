@@ -160,26 +160,33 @@ func (s *Session) heldRoot(ctx context.Context, spec string) (backend.Root, back
 // unnest is the root that n holds, and the root that one holds, and so on
 // (n itself when it holds none): what opening the spec of n shows. The
 // nests are opened (kept), so that the parent of the root is the parent of
-// n (parentOf). Roots that hold each other in a ring have no end: n itself
-// then, as the spec of each opens the same view whichever it was. s.mu is
-// held, and let go around the openers.
+// n (parentOf). Roots that hold each other in a ring have no end: the
+// root of the ring reached first then (n itself, when n is in the ring).
+// s.mu is held, and let go around the openers.
 func (s *Session) unnest(ctx context.Context, n *Node) (*Node, error) {
-	start := n
-	for seen := map[int]bool{}; ; {
+	seen := map[int]bool{n.ID: true}
+	for depth := 0; ; depth++ {
 		if _, ok := s.nestSpec(n); !ok {
 			return n, nil
 		}
-		if seen[n.ID] {
-			return start, nil
+		if depth == maxNest {
+			return nil, fmt.Errorf("%s: roots nested more than %d deep", s.display(n.Key, n.Path), maxNest)
 		}
-		seen[n.ID] = true
 		t, err := s.openNest(ctx, n, true)
 		if err != nil {
 			return nil, err
 		}
+		if seen[t.ID] {
+			return t, nil
+		}
+		seen[t.ID] = true
 		n = t
 	}
 }
+
+// maxNest: how deep unnest goes (a backend whose roots hold new roots
+// without end).
+const maxNest = 32
 
 // cycle: the root t, nested under the containers above (the root of the
 // view, the directories and the nested roots on the way down), would show

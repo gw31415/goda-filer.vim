@@ -3250,6 +3250,42 @@ run('a nest slow to open is opened in the background', function ()
   end
 end)
 
+run('a nest entered unopened is opened in the background, in the root\'s buffer', function ()
+  local dir = tmp .. '/nest2'
+  write(dir, { 'box.nest/a', 'box.nest/b', 'top' })
+  local buf = filer.open('nest:' .. dir)
+  local root = 'goda-filer:///slowopen:' .. dir .. '/box.nest'
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'box.nest/'), 0 })
+  local start = vim.uv.hrtime()
+  act.open()
+  check('not waited for', (vim.uv.hrtime() - start) / 1e6 < 350, true)
+  vim.wait(4000, function () return not loading() end, 10)
+  check('named by the root', vim.api.nvim_buf_get_name(0), root)
+  check('the root', shown(0), { 'a', 'b' })
+  check('its spec', filer.info().spec, 'slowopen:' .. dir .. '/box.nest')
+  local rb = vim.api.nvim_get_current_buf()
+  -- Kept with an edit, so that the parent opens in a new buffer.
+  vim.api.nvim_buf_set_lines(rb, -1, -1, false, { 'c' })
+  act.parent()
+  vim.wait(4000, function () return not loading() end, 10)
+  check('parent: the entry\'s', vim.api.nvim_buf_get_name(0), 'goda-filer:///nest:' .. dir)
+  check('parent: on the entry', vim.api.nvim_get_current_line():match('box%.nest/') ~= nil, true)
+  -- Entered again, and the entry's spec edited: the root's buffer, as it is.
+  act.open()
+  check('again: the same buffer', vim.api.nvim_get_current_buf(), rb)
+  vim.cmd('buffer ' .. vim.fn.bufnr('goda-filer:///nest:' .. dir))
+  vim.cmd('edit goda-filer:///nest:' .. dir .. '/box.nest')
+  check(':edit the entry: the same buffer', vim.api.nvim_get_current_buf(), rb)
+  check(':edit the entry: its edit kept', shown(rb), { 'a', 'b', 'c' })
+  check(':edit the entry: no buffer of the entry', vim.fn.bufexists('goda-filer:///nest:' .. dir .. '/box.nest'), 0)
+  vim.cmd('enew!')
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(b):find(dir, 1, true) then
+      vim.api.nvim_buf_delete(b, { force = true })
+    end
+  end
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

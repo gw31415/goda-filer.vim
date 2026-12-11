@@ -223,13 +223,19 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   returns the error (the Lua side notifies), as it does for an entry that
   is not of the buffer's tree (`inView`: a stale ID, one of another
   buffer). Deep expands do not open hosts.
-- Opening the spec of a host opens the nested root itself: `Resolve`
-  gives the nested root's spec (and its `local_path`), so the buffer is
-  the one of that spec, however it was reached (`<CR>` on the host,
-  `:edit` of the host's spec). Its parent is the host's parent: a root
-  seen nested in the session has that parent when opened by its own spec
-  (`Session.parentOf`; where roots nest each other, it goes up no further
-  than once).
+- Opening the spec of a host opens the nested root itself (`Open`, in
+  the background), and `RootInfo.spec` is the root's: the Lua side names
+  the buffer by it once it is read, so one buffer shows a root however it
+  was reached (`<CR>` on the host, `:edit` of the host's spec). `Resolve`
+  gives the spec of the root the host holds (`Resolved.Nest`, not opened)
+  to find a buffer that shows it already. A host is a directory whatever
+  its own type. Nests of nests are followed (`unnest`, at most 32 deep;
+  a ring stops at the first root reached again).
+- The parent of a nested root is the host's parent (`Session.parentOf`),
+  also when the root is opened by its own spec: the host that opened it
+  last in the session (a listing, an expand or an open), when two hold the
+  same root. Where roots nest each other, it goes up no further than
+  once.
 - `Line.labeled` says, per line, whether its text is a label (a nest of a
   non-labeled backend in a labeled buffer, the mount list, has names);
   `Line.nest` and `EntryInfo.nest` mark hosts.

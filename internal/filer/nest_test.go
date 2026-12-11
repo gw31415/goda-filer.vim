@@ -385,20 +385,20 @@ func TestNestCopyHost(t *testing.T) {
 	eq(t, list(t, w.dirB), []string{"h.txt"})
 }
 
-// The spec of the entry of a nest opens the root it holds, named by the
-// entry, whose parent is the entry's parent; so does the root itself once
-// it was nested.
+// The spec of the entry of a nest opens the root it holds, by the root's
+// own spec, whose parent is the entry's parent; so does the root itself
+// once it was nested.
 func TestNestParent(t *testing.T) {
 	w := newNestWorld(t)
-	// The spec of the entry is the root it holds: its buffer.
+	// Resolved, the entry names the root it holds (not opened yet).
 	r, err := w.s.Resolve(ctx, "shelf:a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Spec != "local:"+w.dirA || !r.Dir || !r.Exists || r.LocalPath != w.dirA {
+	if r.Spec != "shelf:a" || r.Nest != "local:"+w.dirA || !r.Dir || !r.Exists {
 		t.Errorf("resolved = %+v", r)
 	}
-	if r, err := w.s.Resolve(ctx, "shelf:"); err != nil || r.Spec != "shelf:" {
+	if r, err := w.s.Resolve(ctx, "shelf:"); err != nil || r.Spec != "shelf:" || r.Nest != "" {
 		t.Errorf("resolved shelf: = %+v, %v", r, err)
 	}
 	b := w.open(t, 1, "shelf:a")
@@ -430,8 +430,8 @@ func TestNestParent(t *testing.T) {
 	if _, err := w.s.Open(ctx, 4, "shelf:bad"); err == nil {
 		t.Error("opened shelf:bad")
 	}
-	if _, err := w.s.Resolve(ctx, "shelf:bad"); err == nil {
-		t.Error("resolved shelf:bad")
+	if r, err := w.s.Resolve(ctx, "shelf:bad"); err != nil || r.Nest == "" {
+		t.Errorf("resolved shelf:bad = %+v, %v (opened only when opened)", r, err)
 	}
 }
 
@@ -1101,9 +1101,9 @@ func TestNestParentCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A ring has no end to go to: each spec is its own root.
-	for _, spec := range []string{"a:", "b:"} {
-		if r, err := s.Resolve(ctx, spec); err != nil || r.Spec != spec {
-			t.Errorf("resolved %s: %+v %v", spec, r, err)
+	for n, spec := range map[int]string{1: "a:", 2: "b:"} {
+		if info, err := s.RootInfo(n); err != nil || info["spec"] != spec {
+			t.Errorf("buffer %d: %v %v", n, info, err)
 		}
 	}
 	for _, n := range []int{1, 2} {

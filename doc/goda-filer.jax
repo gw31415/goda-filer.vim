@@ -490,7 +490,9 @@ lsp_info()
                                                         *goda_filer.resolve()*
 resolve({spec})
 	{spec} を 1 通りの書き方にしたものと、それが何か: {spec, exists, dir,
-	local_path}。失敗したら nil とエラー。
+	local_path, nest}。nest は、その項目が入れ子に持つ root の spec
+	（|goda-filer-nest|）で、{spec} を開くとその root が出る（ここでは開かな
+	い）。そういう項目はディレクトリとする。失敗したら nil とエラー。
 
                                                            *goda_filer.info()*
 info([{buf}])

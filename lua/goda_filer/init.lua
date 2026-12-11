@@ -1604,6 +1604,10 @@ show_opened = function (buf, st, page, was, restored, hidden, reason, merged)
   end
   attach_lsp(buf)
   bufs[buf].name = host.buf_name(buf)
+  -- An entry that holds the root of another backend was opened: the
+  -- buffer is the root's, named by its spec (and goes by it from now).
+  root_moved(st, page.root)
+  rename_moved({ buf })
   warn_bad(page.root.bad_names)
   read_event(buf, reason or 'open')
 end
@@ -1646,8 +1650,10 @@ function M._rehost()
 end
 
 -- The spec written the one way ("local:~/src" -> "local:/home/me/src"),
--- and what it names: {spec, dir, local_path}. nil and an error when it
--- cannot be opened. A spec always names its backend ("domain:path").
+-- and what it names: {spec, dir, local_path, nest} (nest: the spec of the
+-- root an entry holds, which opening spec shows; not opened here). nil and
+-- an error when it cannot be opened. A spec always names its backend
+-- ("domain:path").
 function M.resolve(spec)
   local ok, out = pcall(req_wait, 'resolve', spec or '')
   if not ok then
@@ -1974,10 +1980,11 @@ local function open_dir(spec, opts, moving, ready)
     end
     return load(buf, spec, nil, done)
   end
-  -- Shown already: show it again, read again unless it has edits.
+  -- Shown already: show it again, read again unless it has edits. (An
+  -- entry that holds the root of another backend: that root.)
   if not opts.new then
     for b, st in pairs(bufs) do
-      if st.spec == spec and is_filer(b) then
+      if (st.spec == spec or st.spec == r.nest) and is_filer(b) then
         local stand, alt = standin(opts.replace)
         show(b)
         if stand then
@@ -2607,8 +2614,8 @@ local function open_entry(e)
   end
   if e.dir then
     -- An entry that holds the root of another backend (e.nest) opens as
-    -- that root: the buffer of its own spec (resolve gives it), whose
-    -- parent is the parent of the entry.
+    -- that root: the buffer is named by the root's own spec once it is
+    -- read (show_opened), and its parent is the parent of the entry.
     return move(e.spec)
   end
   return open_file_buffer(e.spec, e.local_path)
@@ -4000,23 +4007,20 @@ function M._read(buf)
     end)
   elseif r.dir then
     local name = host.buf_name(buf)
-    local renamed = r.spec ~= spec or not util.startswith(name, M._scheme)
+    local renamed = r.spec ~= spec or r.nest or not util.startswith(name, M._scheme)
       and bufname({ spec = r.spec, dir = true, n = 1 }) ~= name
     if renamed and buf == host.current_buf() then
-      -- A spec written another way (local:~/src, a / at the end), or a
-      -- name of the old form (goda-filer://{spec}, whose spec may make
-      -- no URI): the buffer of the spec as written once, shown again if
-      -- there is one.
+      -- A spec written another way (local:~/src, a / at the end), a name
+      -- of the old form (goda-filer://{spec}, whose spec may make no
+      -- URI), or an entry that holds a root (the buffer of that root): the
+      -- buffer of the spec as written once, shown again if there is one.
       open_dir(r.spec, { replace = buf })
     else
-      local new = (r.spec ~= spec or not util.startswith(name, M._scheme))
-        and bufname({ spec = r.spec, dir = true, n = 1 })
+      local new = not util.startswith(name, M._scheme) and bufname({ spec = r.spec, dir = true, n = 1 })
       if new and new ~= name and not buf_named(new) and set_name(buf, new, true) then
-        -- An old name, or a spec written another way (an entry that
-        -- holds the root of another backend: that root), in a window that
-        -- is not the current one (a session restored): named the new way
-        -- before it is read. (:file left a buffer of the old name,
-        -- unread.)
+        -- An old name, in a window that is not the current one (a session
+        -- restored): named the new way before it is read. (:file left a
+        -- buffer of the old name, unread.)
         local old = buf_named(name)
         if old and old ~= buf and not host.buf_loaded(old) then
           pcall(host.wipe_buf, old)
