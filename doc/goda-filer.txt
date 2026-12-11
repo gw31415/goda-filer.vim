@@ -1066,8 +1066,8 @@ A domain name starts with a lowercase letter and has only lowercase
 letters, digits, "-" and "_".
 
 How to add each built-in plugin is in its help (|goda-filer-backends|). The
-API for writing your own backend is the backend package (see its Go
-documentation).
+way to write your own Go plugins is in DEVELOPERS.md in the repository. That
+API changes without notice.
 
 LUA PLUGINS                                               *goda-filer-plugins*
 
