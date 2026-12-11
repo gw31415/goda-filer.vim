@@ -1925,6 +1925,11 @@ local function read_in(buf, spec, name, ready)
   if not got then
     return nil
   end
+  if bufs[buf] and bufs[buf].spec ~= spec then
+    -- Read already, as the root of another backend that spec holds: named
+    -- by that root (show_opened).
+    return buf
+  end
   renamed = true
   rename(name, old)
   return buf
