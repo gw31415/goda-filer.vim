@@ -294,6 +294,14 @@ type Localizer interface {
 	LocalPath(p string) (string, bool)
 }
 
+// LocalPathser is a Localizer whose p is more than one directory of the
+// local file system, side by side (the roots of ghq, each with a
+// github.com): LocalPaths is each of them that is there. Deleting p
+// deletes in all of them; LocalPath is one.
+type LocalPathser interface {
+	LocalPaths(p string) []string
+}
+
 // Editor is a backend that saves its buffers itself. The filer saves the
 // buffers of other backends line by line (a new line is a Put or a Mkdir,
 // a line moved a Move, a line gone a Remove); an Editor gets the edited

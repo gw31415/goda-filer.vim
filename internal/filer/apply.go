@@ -432,7 +432,7 @@ func (r *run) leftIfThere(l loc) {
 
 // stageAt is a free hidden name for where pl goes: beside it, or beside
 // the nearest directory above it that is there (the ones between are
-// made by the save), and that step 3 does not delete (spared).
+// made by the save), and that the save leaves where it is (spared).
 func (r *run) stageAt(pl *pline) (string, error) {
 	b := r.s.backends[pl.key]
 	for dir := backend.Parent(pl.final); ; dir = backend.Parent(dir) {
@@ -449,25 +449,28 @@ func (r *run) stageAt(pl *pline) (string, error) {
 	}
 }
 
-// spared is dir, or the nearest directory above it, that step 3 does not
-// delete (doomed): a copy made in step 1 is made there, not where it
-// would go with what step 3 deletes (an Editor deletes what is in the
-// directory it deletes as it finds it then: the copy too, perhaps).
+// spared is dir, or the nearest directory above it, that nothing of the
+// save takes along with what is in it (stirred): a copy made in step 1
+// is made there. Not where step 3 deletes (an Editor deletes what is in
+// the directory it deletes as it finds it then: the copy too, perhaps),
+// nor in what a line moves or what step 1 copies (the copy would go with
+// it, where it is not looked for, or be copied with it).
 func (r *run) spared(key, dir string) (string, error) {
 	for d := dir; ; d = backend.Parent(d) {
-		if !r.doomed(key, d) {
+		if !r.stirred(key, d) {
 			return d, nil
 		}
 		if d == "" {
-			return "", fmt.Errorf("%s: no directory to copy to first that this save does not delete", r.s.display(key, dir))
+			return "", fmt.Errorf("%s: no directory to copy to first that this save leaves where it is", r.s.display(key, dir))
 		}
 	}
 }
 
-// doomed: step 3 deletes the directory (key, dir), or one it is in: by
-// the line of an Editor's edit (of it, or of the same local directory),
-// by the root of a host deleted, or by a delete.
-func (r *run) doomed(key, dir string) bool {
+// stirred: the directory (key, dir) is in, or is, what the save deletes
+// (an Editor's edit by its line, or by the same local directory; the
+// root of a host deleted; a delete), what a line moves, or what step 1
+// copies.
+func (r *run) stirred(key, dir string) bool {
 	ld := r.s.localPath(key, dir)
 	in := func(k, p string) bool {
 		if k == key && backend.Within(dir, p) {
@@ -476,8 +479,12 @@ func (r *run) doomed(key, dir string) bool {
 		if ld == "" {
 			return false
 		}
-		lp := r.s.localPath(k, p)
-		return lp != "" && backend.Within(ld, lp)
+		for _, lp := range r.s.localPaths(k, p) {
+			if backend.Within(ld, lp) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, o := range r.plan.Ops {
 		if j := o.edit; j != nil {
@@ -486,6 +493,10 @@ func (r *run) doomed(key, dir string) bool {
 					return true
 				}
 			}
+			continue
+		}
+		if o.pl != nil && o.node != nil && (o.Kind == "move" || o.Kind == "copy") && in(o.node.Key, o.node.Path) {
+			return true
 		}
 	}
 	for _, d := range r.plan.deletes {
