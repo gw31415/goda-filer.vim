@@ -27,8 +27,8 @@ let s:file_read = "require('goda_filer')._file_read(_A[1], _A[2])"
 let s:write_buf = "require('goda_filer')._write(_A[1], _A[2], 1, _A[3])"
 let s:write = "require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4])"
 let s:write_append = "require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4], true)"
-let s:restore = "require('goda_filer')._restore()"
-let s:session = "require('goda_filer')._session_vias()"
+let s:restore = "require('goda_filer')._restore(_A)"
+let s:session = "require('goda_filer')._session_state()"
 if !has('nvim')
   call goda_filer#internal#host#for_vim(s:, ['read', 'file_read', 'write_buf', 'write', 'write_append', 'restore', 'session'])
 endif
@@ -57,12 +57,11 @@ augroup goda_filer
   " give it back when :saveas is refused (E13): cleared once the command
   " is done.
   autocmd BufFilePre * call s:renamed(str2nr(expand('<abuf>')))
-  autocmd SessionLoadPost * ++nested
-        \ if !empty(filter(getwininfo(), {_, w -> bufname(w.bufnr) =~# '^goda-filer://'}))
-        \ | call luaeval(s:restore) | endif
-  " A session written (:mksession): the entries the roots of its filer
-  " buffers were entered by go at its end, so that a root restored goes
-  " back to its entry (|goda-filer-nest|).
+  autocmd SessionLoadPost * ++nested call s:session_loaded()
+  " A session written (:mksession): what it does not keep of the filer
+  " goes at its end (the entries the roots of its filer buffers were
+  " entered by, |goda-filer-nest|, and the cursor and the view of their
+  " windows), given back as it is restored.
   if exists('##SessionWritePre')
     autocmd SessionWritePre * let s:session_pre = 1
   endif
@@ -82,14 +81,28 @@ function s:session_written() abort
         \ || !luaeval("package.loaded['goda_filer'] ~= nil")
     return
   endif
-  let vias = luaeval(s:session)
-  if empty(vias)
+  let state = luaeval(s:session)
+  if empty(state)
     return
   endif
   " One line, of both legacy Vim script and Vim9 script (a session of Vim
-  " may be either). The name of the function is kept: sessions call it.
-  call writefile(['silent! call goda_filer#internal#session#vias(json_decode('
-        \ . string(json_encode(vias)) . '))'], file, 'a')
+  " may be either). It comes after the session's own SessionLoadPost (the
+  " plugin loaded by then, lazily too), when its windows are all made.
+  " (A name json_encode() refuses: nothing is added.)
+  try
+    let line = 'silent! call goda_filer#internal#session#restore(json_decode('
+          \ . string(json_encode(state)) . '))'
+  catch
+    return
+  endtry
+  call writefile([line], file, 'a')
+endfunction
+
+" A session restored: the filer buffers of its windows read.
+function s:session_loaded() abort
+  if !empty(filter(getwininfo(), {_, w -> bufname(w.bufnr) =~# '^goda-filer://'}))
+    call luaeval(s:restore, {})
+  endif
 endfunction
 
 function s:renamed(buf) abort

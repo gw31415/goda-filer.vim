@@ -3451,7 +3451,7 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
   check('session: the root', vim.api.nvim_buf_get_name(0), root)
   vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
   local text = table.concat(vim.fn.readfile(session), '\n')
-  check('session: the entry written', text:find('goda_filer#internal#session#vias', 1, true) ~= nil, true)
+  check('session: the entry written', text:find('goda_filer#internal#session', 1, true) ~= nil and text:find('box.nest', 1, true) ~= nil, true)
   -- The root in a window (read as the session is restored, slowly: the
   -- entry comes while it is being read), and read again before it is.
   restore(true)
@@ -3473,6 +3473,7 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
   rb = filer.open('slowopen:' .. dir .. '/box.nest')
   vim.wait(4000, function () return not loading() end, 10)
   check('read: not the entry\'s yet', (filer.info(rb) or {}).parent ~= 'nest:' .. dir, true)
+  -- (The function that sessions of an earlier version call.)
   vim.fn['goda_filer#internal#session#vias']({ [root] = 'nest:' .. dir .. '/box.nest' })
   vim.wait(4000, function () return (filer.info(rb) or {}).parent == 'nest:' .. dir end, 20)
   check('read: the entry its host', filer.info(rb).parent, 'nest:' .. dir)
@@ -3518,6 +3519,111 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
   vim.wait(4000, function () return not loading() end, 10)
   vim.wait(300, function () return false end)
   check('wiped: not the entry\'s', (filer.info(rb) or {}).parent ~= 'nest:' .. dir, true)
+  vim.cmd('silent! %bwipeout!')
+  vim.fn.delete(session)
+end)
+
+run('a session keeps the cursor and the view of a filer window', function ()
+  local dir = tmp .. '/sessview'
+  local names = {}
+  for i = 1, 40 do
+    table.insert(names, string.format('f%02d', i))
+  end
+  for i = 1, 5 do
+    table.insert(names, 'a/c' .. i)
+  end
+  write(dir, names)
+  local session = tmp .. '/sessview.vim'
+  local ssop = vim.o.sessionoptions
+  vim.wait(100, function () return false end)
+  vim.cmd('silent! only')
+  vim.cmd('silent! tabonly')
+  vim.cmd('silent! %bwipeout!')
+  local function restore()
+    vim.wait(100, function () return false end)
+    vim.cmd('silent! %bwipeout!')
+    vim.fn['goda#stop']('filer')
+    pcall(vim.wait, 200, function () return false end)
+    vim.cmd('source ' .. vim.fn.fnameescape(session))
+    vim.wait(4000, function () return not loading() end, 10)
+  end
+  local fb = filer.open('local:' .. dir)
+  vim.wait(4000, function () return not loading() end, 10)
+  local name = vim.api.nvim_buf_get_name(fb)
+  local line = find(fb, 'f30')
+  vim.api.nvim_win_set_cursor(0, { line, 0 })
+  vim.cmd('normal! zt')
+  local top = vim.fn.line('w0')
+  vim.cmd('set sessionoptions+=tabpages')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  restore()
+  check('view: the buffer', vim.api.nvim_buf_get_name(0), name)
+  check('view: the cursor', vim.fn.line('.'), line)
+  check('view: the top line', vim.fn.line('w0'), top)
+  -- The filer read with a directory open: the cursor goes back to its
+  -- entry in the buffer read again (closed), or to the nearest parent shown.
+  local function cur_name()
+    return vim.trim(shown(0)[vim.fn.line('.')])
+  end
+  vim.api.nvim_win_set_cursor(0, { find(0, 'a/'), 0 })
+  act.select()
+  vim.wait(4000, function () return not loading() end, 10)
+  vim.api.nvim_win_set_cursor(0, { find(0, 'f30'), 0 })
+  vim.cmd('normal! zt')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  restore()
+  check('view: the entry, a directory open above', cur_name(), 'f30')
+  check('view: the entry at the top', vim.fn.line('w0'), vim.fn.line('.'))
+  vim.api.nvim_win_set_cursor(0, { find(0, 'a/'), 0 })
+  act.select()
+  vim.wait(4000, function () return not loading() end, 10)
+  vim.api.nvim_win_set_cursor(0, { find(0, 'c3'), 0 })
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  restore()
+  check('view: the parent of an entry not shown', cur_name(), 'a/')
+  -- Two filer windows under a help window that the session skips (no
+  -- "help"), which numbers them anew: each gets its own view.
+  vim.cmd('vsplit')
+  vim.api.nvim_win_set_cursor(0, { find(0, 'f10'), 0 })
+  vim.cmd('wincmd l')
+  filer.open('local:' .. dir .. '/a')
+  vim.wait(4000, function () return not loading() end, 10)
+  vim.api.nvim_win_set_cursor(0, { find(0, 'c4'), 0 })
+  vim.cmd('help help')
+  vim.cmd('set sessionoptions-=help')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  restore()
+  local got = {}
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    table.insert(got, vim.api.nvim_win_call(w, cur_name))
+  end
+  check('view: windows numbered anew', got, { 'f10', 'c4' })
+  vim.o.sessionoptions = ssop
+  vim.cmd('silent! only')
+  -- Without "blank", a session keeps no filer window: no view is written.
+  vim.cmd('set sessionoptions-=blank')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  check('view: none without "blank"', table.concat(vim.fn.readfile(session), '\n'):find('"views"', 1, true) == nil, true)
+  vim.o.sessionoptions = ssop
+  -- Without "tabpages", the current tab only, restored into the current
+  -- one.
+  vim.cmd('tabnew')
+  filer.open('local:' .. dir)
+  vim.wait(4000, function () return not loading() end, 10)
+  vim.api.nvim_win_set_cursor(0, { find(0, 'f20'), 0 })
+  vim.cmd('set sessionoptions-=tabpages')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  vim.cmd('silent! tabonly')
+  restore()
+  check('view: the current tab without "tabpages"', cur_name(), 'f20')
+  -- Without "tabpages", the windows of the other tab pages are not kept
+  -- (the session keeps the current tab only).
+  vim.cmd('tabnew')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  local text = table.concat(vim.fn.readfile(session), '\n')
+  check('view: not of another tab', text:find('"views"', 1, true) == nil, true)
+  vim.o.sessionoptions = ssop
+  vim.cmd('silent! tabonly')
   vim.cmd('silent! %bwipeout!')
   vim.fn.delete(session)
 end)

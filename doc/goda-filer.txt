@@ -350,11 +350,26 @@ whose entry the same save deletes: save that apart.
 |<Plug>(goda-filer-open)| enters the root: the buffer is the root's own,
 named by its spec (as is |:edit| of the spec of the entry), and
 |<Plug>(goda-filer-parent)| goes back to the parent of the entry. So does
-the root seen in a nest, opened by its own spec. A session (|:mksession|;
-in Neovim, also the one that :restart writes, where it writes one) keeps
-the entry too: the plugin adds a line at the end of the session file
-(|SessionWritePost|), and a root restored goes back to that entry while the
-entry still holds it.
+the root seen in a nest, opened by its own spec. A session keeps the entry
+too (|goda-filer-session|): a root restored goes back to that entry while
+the entry still holds it.
+
+                                                          *goda-filer-session*
+A session (|:mksession|; in Neovim, also the one that :restart writes, where
+it writes one) makes a filer buffer by its name only, and keeps no cursor
+for its window ('buftype' "acwrite"). The plugin adds one line at the end of
+the session file (|SessionWritePost|) with what the filer needs: the entry
+each root was entered by (|goda-filer-nest|), and the cursor and the view
+(|winsaveview()|) of each window of a filer buffer. They are given back once
+the buffer is read as the session is restored (after |SessionLoadPost|).
+The buffer is read with its directories closed: the cursor goes to the
+entry it was on, or to the nearest of its parents that is shown.
+Only windows are given their view back, not hidden buffers.
+'sessionoptions' decides which windows, as for the session itself: none
+without "blank" (a session keeps no window of a filer buffer then), those
+of every tab page with "tabpages", of the current one otherwise.
+Nothing else is added, and nothing is written for a session the plugin is
+not loaded in.
 
                                                            *goda-filer-indent*
 The 'indentexpr' of the filer (indent/goda_filer.vim) puts a line added with
