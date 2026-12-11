@@ -96,6 +96,7 @@ local restarted = 'goda-filer: the Go side stopped (goda_filer#build(), or it en
 -- The requests that name a buffer or an entry of the Go side that was
 -- stopped (the others do not need what it knew).
 local of_old = {
+  adopt = true,
   apply = true,
   check = true,
   close = true,
@@ -1137,18 +1138,13 @@ end
 -- before (a listing kept, or the buffer shown again): what changed is put
 -- in among the edits (reconcile), unless the buffer was read again,
 -- opened or closed a directory in the meantime.
-local function revalidate(buf, via)
+local function revalidate(buf)
   local st = bufs[buf]
   if saving or not (st and st.base) or loading[buf] or not live(buf) then
     return
   end
   local gen, state = st.gen, state_of(st.base)
-  list(buf, 'render', { state = state, fresh = true, via = via }, function (page, err)
-    if not err and via and bufs[buf] == st and st.root and page.root.spec == st.spec then
-      -- The entry made the root's host: its parent, even when the lines
-      -- read are dropped below.
-      st.root.parent, st.root.parent_name = page.root.parent, page.root.parent_name
-    end
+  list(buf, 'render', { state = state, fresh = true }, function (page, err)
     if err or bufs[buf] ~= st or not live(buf) or st.gen ~= gen or loading[buf] then
       return
     end
@@ -2033,12 +2029,13 @@ local function open_dir(spec, opts, moving, ready)
           drop_standin(stand, alt)
         end
         -- Shown as it is, and read again in the background. Entered by
-        -- the entry, the entry is the root's host (its parent) from now.
-        local via
-        if r.nest and st.spec ~= spec then
-          st.via, via = spec, spec
+        -- the entry, the entry is the root's host (its parent) from now:
+        -- in the background, as it may open roots (the parent asks).
+        if r.nest and st.spec == r.nest then
+          st.via = spec
+          pcall(req, 'adopt', b, spec)
         end
-        revalidate(b, via)
+        revalidate(b)
         if not loading[b] then
           done(b)
         end
@@ -3006,11 +3003,18 @@ end
 function actions.parent()
   local buf = host.current_buf()
   local st = bufs[buf]
-  if not (st.root and st.root.parent) then
+  -- The parent as the Go side has it now: an entry that holds the root
+  -- (entered or expanded since it was read) is its host.
+  local root = st.root
+  local ok, now = pcall(req, 'root', buf)
+  if ok and type(now) == 'table' and root and now.spec == root.spec then
+    root = now
+  end
+  if not (root and root.parent) then
     return
   end
-  local name = st.root.parent_name
-  open_dir(st.root.parent, {}, true, function (nb)
+  local name = root.parent_name
+  open_dir(root.parent, {}, true, function (nb)
     if name then
       view.cursor_to_name(nb, name, bufs[nb] and bufs[nb].meta)
     end

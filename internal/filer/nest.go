@@ -188,25 +188,26 @@ func (s *Session) unnest(ctx context.Context, n *Node) (*Node, error) {
 // holds that root (or holds one that holds it, unnest): the root's parent
 // is then via's (parentOf), as when via was opened. Nothing when via holds
 // another root or none, or cannot be opened: the root's parent stays its
-// own. The Lua side gives via when it shows the root for via (the entry
-// entered while a buffer shows its root, or a buffer read again on a new
-// Go side). Openers run with s.mu let go.
-func (s *Session) Adopt(ctx context.Context, buf int, via string) {
+// own (false). The nests opened on the way are kept, as an expand of via
+// keeps them. The Lua side gives via when it shows the root for via (the
+// entry entered while a buffer shows its root, or a buffer read again on a
+// new Go side). Openers run with s.mu let go.
+func (s *Session) Adopt(ctx context.Context, buf int, via string) bool {
 	r, err := s.openRoot(ctx, via)
 	if err != nil {
-		return
+		return false
 	}
 	if _, ok, err := s.holds(r.B, r.Dir); !ok || err != nil {
-		return
+		return false
 	}
 	e, err := r.B.Stat(ctx, r.Dir)
 	if err != nil {
-		return
+		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.views[buf]; !ok {
-		return
+		return false
 	}
 	s.backends[r.Key] = r.B
 	typ := e.Type
@@ -217,21 +218,19 @@ func (s *Session) Adopt(ctx context.Context, buf int, via string) {
 	root, err := s.unnest(ctx, n)
 	v, ok := s.views[buf]
 	if err != nil || !ok || root.ID != v.Root {
-		return
+		return false
 	}
-	// The host of the root is the last of the way down from via, even
-	// when another host opened the root since (nested kept it as it was).
+	// Each root on the way down from via is hosted by the one above it,
+	// even where another host opened it since (nested kept it as it was).
 	for depth := 0; n != root && depth <= maxNest; depth++ {
 		t := s.nested(n.ID)
 		if t == nil {
-			return
+			return false
 		}
-		if t == root {
-			s.nestOf[root.ID] = n.ID
-			return
-		}
+		s.nestOf[t.ID] = n.ID
 		n = t
 	}
+	return n == root
 }
 
 // maxNest: how deep unnest goes (a backend whose roots hold new roots

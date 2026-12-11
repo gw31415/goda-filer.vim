@@ -301,6 +301,20 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 		},
 		// render(buf, state) -> {root, lines}: the view again, as state
 		// shows it (the directories open, the dot files).
+		// adopt(buf, via): the entry via made the host of the root that buf
+		// shows, when it holds it (Session.Adopt), in the background: it
+		// may open roots. Not a listing of buf, so no listing cancels it.
+		"adopt": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var (
+				buf int
+				via string
+			)
+			if err := sdk.DecodeArgs(params, &buf, &via); err != nil {
+				return nil, err
+			}
+			go p.s.Adopt(context.WithoutCancel(ctx), buf, via)
+			return nil, nil
+		},
 		// root(buf) -> info: the root of buf as it is now (a save may have
 		// moved it), without listing it.
 		"root": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
@@ -512,8 +526,8 @@ func (p *plugin) page(ctx context.Context, buf int, st filer.State) (any, error)
 // "expand" (the directory ID at Depth, every directory in it with Deep).
 // Wait: how long, in milliseconds, the request waits for it before it
 // answers that it is pending. Parts: once pending, the lines of the
-// directory are sent as they come (see parts). Via (open, render): an
-// entry that holds the root shown, made its host (Session.Adopt).
+// directory are sent as they come (see parts). Via (open): an entry that
+// holds the root opened, made its host (Session.Adopt).
 type listReq struct {
 	Wait  int         `json:"wait"`
 	Parts bool        `json:"parts"`
@@ -762,9 +776,6 @@ func (p *plugin) listNow(ctx context.Context, buf int, kind string, r listReq, p
 		}
 		fallthrough
 	case "render":
-		if kind == "render" && r.Via != "" {
-			p.s.Adopt(ctx, buf, r.Via)
-		}
 		lines, kept, err := p.s.RenderWith(ctx, buf, r.State, o)
 		if err != nil {
 			return nil, err

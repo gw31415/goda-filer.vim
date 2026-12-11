@@ -455,17 +455,23 @@ func TestNestAdopt(t *testing.T) {
 		t.Fatalf("parent before Adopt = %s", own)
 	}
 	for _, via := range []string{"shelf:", "shelf:b", "shelf:bad", "shelf:none", "nope:x"} {
-		w.s.Adopt(ctx, 1, via)
+		if w.s.Adopt(ctx, 1, via) {
+			t.Errorf("Adopt %s: adopted", via)
+		}
 		if got := parent(); got != own {
 			t.Errorf("Adopt %s: parent = %s, want %s", via, got, own)
 		}
 	}
-	w.s.Adopt(ctx, 1, "shelf:a")
+	if !w.s.Adopt(ctx, 1, "shelf:a") {
+		t.Error("Adopt shelf:a: not adopted")
+	}
 	if got := parent(); got != "shelf: a" {
 		t.Errorf("Adopt shelf:a: parent = %s", got)
 	}
 	// A buffer that is not open: nothing.
-	w.s.Adopt(ctx, 9, "shelf:a")
+	if w.s.Adopt(ctx, 9, "shelf:a") {
+		t.Error("Adopt of buffer 9: adopted")
+	}
 }
 
 // In the buffer of an Editor, its own lines are its own (saved as a
