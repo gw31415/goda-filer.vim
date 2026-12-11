@@ -3,6 +3,7 @@ goda_filer._action_names field
 goda_filer._applied(id, res, err)
 goda_filer._both(name, ...)
 goda_filer._bufs field
+goda_filer._file_ids field
 goda_filer._file_read(name, cmdarg)
 goda_filer._files field
 goda_filer._host_gone()
