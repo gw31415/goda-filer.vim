@@ -367,6 +367,7 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		return a.deletes[i].Path < a.deletes[j].Path
 	})
 
+	s.checkFixed(a, visible, &ps)
 	s.checkInside(a.lines, &ps)
 	s.checkRoots(views, a, &ps)
 	s.checkGoneNests(a, &ps)
@@ -394,6 +395,37 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		a.lines = append(a.lines, pl)
 	}
 	return a, ps
+}
+
+// checkFixed: an entry that the backend cannot rename, move nor delete
+// itself (backend.Entry.Fixed) is not, here rather than in the middle of
+// a save: a move (into another backend too, a copy and a delete, whose
+// delete would fail after the copy) at its line, a delete in the buffer
+// that showed it. What it holds is edited as any; a copy of it is made.
+func (s *Session) checkFixed(a *analysis, visible map[int]map[int]bool, ps *problems) {
+	msg := func(n *Node, what string) string {
+		return fmt.Sprintf("%s cannot be %s: the backend cannot rename, move or delete this entry itself (what is in it can be changed)", s.display(n.Key, n.Path), what)
+	}
+	for _, pl := range a.lines {
+		if n := s.nodes[pl.id]; pl.kind == kMove && n != nil && n.Fixed {
+			what := "renamed"
+			if pl.key != n.Key || backend.Parent(pl.final) != backend.Parent(n.Path) {
+				what = "moved"
+			}
+			ps.at(pl, "fixed", msg(n, what))
+		}
+	}
+	for _, n := range a.deletes {
+		if !n.Fixed {
+			continue
+		}
+		for _, buf := range a.bufs {
+			if visible[buf][n.ID] {
+				ps.atBuf(buf, "fixed", msg(n, "deleted"))
+				break
+			}
+		}
+	}
 }
 
 // leftHost is the entry, if any, that holds the root nested that n is

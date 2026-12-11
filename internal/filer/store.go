@@ -44,7 +44,10 @@ type Node struct {
 	// EntryID is the ID of the entry (backend.Entry.ID), as last read;
 	// "" for none.
 	EntryID string
-	Type    backend.Type
+	// Fixed: the entry itself cannot be renamed, moved or deleted
+	// (backend.Entry.Fixed), as last read.
+	Fixed bool
+	Type  backend.Type
 	// LinkDir: a symbolic link to a directory (expandable).
 	LinkDir bool
 	// Label: the whole label (backend.Entry.Label), as last read.
@@ -263,7 +266,7 @@ func (n *Node) named(e backend.Entry) {
 	if e.Name != "" {
 		n.Name = e.Name
 	}
-	n.EntryID = e.ID
+	n.EntryID, n.Fixed = e.ID, e.Fixed
 }
 
 func (s *Session) lookup(key, p string) *Node {
@@ -936,7 +939,7 @@ func (s *Session) line(v *View, key, p string, depth int, e backend.Entry) (Line
 		return Line{}, false
 	}
 	n := s.node(key, backend.Join(p, e.Elem()), e.Type, e.LinkDir)
-	n.Label, n.Name, n.EntryID = e.Label, e.Name, e.ID
+	n.Label, n.Name, n.EntryID, n.Fixed = e.Label, e.Name, e.ID, e.Fixed
 	_, nests := s.nestSpec(n)
 	labeled := s.backends[key].Info().Labeled
 	text := LineText(depth, n.ID, e.Name, n.isDir() || nests)

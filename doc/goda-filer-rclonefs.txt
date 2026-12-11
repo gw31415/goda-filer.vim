@@ -103,12 +103,13 @@ After one of them is renamed, a buffer that has the other open by
 "{name}@{ID}" goes on working. A path of the name alone points to none of
 the entries of that name, and a write to it is an error too ("exists").
 
-These cannot be done. The save stops there with an error and does nothing
-to the entry.
-- Rename, move or remove a folder of a repeated name itself. rclone can
-  handle that folder only as a root, which it neither moves nor removes.
+These cannot be done.
+- Rename, move (also into another backend) or delete a folder of a
+  repeated name itself. rclone can handle that folder only as a root,
+  which it neither moves nor removes. Such a line is a diagnostic
+  ("fixed") as soon as it is edited, and |:write| refuses to save it.
   Rename one of them in the remote's own app (the entries in them work as
-  usual).
+  usual, and the folder can be copied).
 - Copy a directory that holds entries of one name (one of them would be
   lost).
 - Open what a folder of a repeated name holds, only when the rclone

@@ -130,10 +130,15 @@ The contract:
 - A `Copier` copies a directory holding entries of one name with both, or
   refuses with `ErrNotSupported` (the core's entry by entry copy refuses
   such a directory too).
-- A step the backend cannot do on such an entry fails with an error that
-  does not wrap `ErrNotSupported`, so the core does not fall back to
-  copy and remove (rclonefs: a Drive folder of a repeated name is moved
-  and removed only as a root, which rclone does not do).
+- An entry that the backend cannot rename, move or remove itself has
+  `Entry.Fixed` (rclonefs: a Drive folder of a repeated name, which
+  rclone reaches only as a root and does not move nor remove; what it
+  holds can be changed). The core refuses a line that renames, moves
+  (into another backend too: a copy, then a remove) or deletes it when
+  the edit is made, as the diagnostic `fixed`, never in the middle of a
+  save; a copy of it is made. If the step is asked all the same, it
+  fails with an error that does not wrap `ErrNotSupported`, so the core
+  does not fall back to copy and remove.
 
 `Node.Name` in the core keeps the real name; `Base(Node.Path)` is the
 element. `info().parent_id` lets `(goda-filer-parent)` find the right one

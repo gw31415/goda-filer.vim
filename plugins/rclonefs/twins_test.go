@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	iofs "io/fs"
+	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +24,7 @@ import (
 
 	"github.com/gw31415/goda-filer.vim/backend"
 	"github.com/gw31415/goda-filer.vim/internal/filer"
+	"github.com/gw31415/goda-filer.vim/plugins/local"
 	"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 )
 
@@ -630,15 +633,10 @@ func TestTwinsFiler(t *testing.T) {
 	eqs(t, st.dump(), []string{"a.txt:one", "b.txt:b", "c.txt:two", "e/", "e/", "e/x.txt:x", "e/y.txt:y"})
 }
 
-// In the filer, a folder of a repeated name is not renamed (rclone does
-// not move it), and nothing is lost.
-func TestTwinsFilerDir(t *testing.T) {
-	st, _, _ := twinStore(t, false)
-	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{"rclone": rclonefs.Opener()}})
-	if _, err := s.Open(ctx, 1, fmt.Sprintf("rclone::gfvtwins,store=s%d:", runs)); err != nil {
-		t.Fatal(err)
-	}
-	ls, err := s.Render(ctx, 1, filer.State{Hidden: true})
+// render renders the buffer n of s: its lines and their IDs.
+func render(t *testing.T, s *filer.Session, n int) ([]string, []int) {
+	t.Helper()
+	ls, err := s.Render(ctx, n, filer.State{Hidden: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -648,16 +646,75 @@ func TestTwinsFilerDir(t *testing.T) {
 		lines = append(lines, l.Text)
 		visible = append(visible, l.ID)
 	}
-	lines[1] = strings.Replace(lines[1], "e/", "g/", 1)
-	p, err := s.Plan(ctx, []filer.Edit{{Buf: 1, Lines: lines, Visible: visible}})
-	if err != nil {
-		t.Fatal(err)
+	return lines, visible
+}
+
+// In the filer, a folder of a repeated name (Entry.Fixed) is not renamed,
+// moved (into another backend too: a copy, then a remove that rclone
+// does not do) nor deleted: refused at the line, as it is edited, and
+// nothing is done. What it holds is edited, and it is copied.
+func TestTwinsFilerDir(t *testing.T) {
+	setup := func(t *testing.T) (*store, *filer.Session, string) {
+		st, _, _ := twinStore(t, false)
+		dst := t.TempDir()
+		s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+			"rclone": rclonefs.Opener(), "local": local.Opener(),
+		}})
+		if _, err := s.Open(ctx, 1, fmt.Sprintf("rclone::gfvtwins,store=s%d:", runs)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Open(ctx, 2, "local:"+dst); err != nil {
+			t.Fatal(err)
+		}
+		return st, s, dst
 	}
-	res, err := s.Apply(ctx, p.ID)
-	if err == nil && res.OK {
-		t.Fatal("renamed a folder of a repeated name")
+	refused := func(t *testing.T, s *filer.Session, edits ...filer.Edit) {
+		t.Helper()
+		var pe *filer.ProblemsError
+		_, err := s.Plan(ctx, edits)
+		if !errors.As(err, &pe) || !slices.ContainsFunc(pe.Problems, func(p filer.Problem) bool { return p.Code == "fixed" }) {
+			t.Fatalf("not refused as fixed: %v", err)
+		}
 	}
-	eqs(t, st.dump(), []string{"a.txt:one", "a.txt:two", "b.txt:b", "e/", "e/", "e/x.txt:x", "e/y.txt:y"})
+	whole := []string{"a.txt:one", "a.txt:two", "b.txt:b", "e/", "e/", "e/x.txt:x", "e/y.txt:y"}
+	t.Run("rename", func(t *testing.T) {
+		st, s, _ := setup(t)
+		lines, visible := render(t, s, 1)
+		lines[1] = strings.Replace(lines[1], "e/", "g/", 1)
+		refused(t, s, filer.Edit{Buf: 1, Lines: lines, Visible: visible})
+		eqs(t, st.dump(), whole)
+	})
+	t.Run("delete", func(t *testing.T) {
+		st, s, _ := setup(t)
+		lines, visible := render(t, s, 1)
+		refused(t, s, filer.Edit{Buf: 1, Lines: append(lines[:1:1], lines[2:]...), Visible: visible})
+		eqs(t, st.dump(), whole)
+	})
+	t.Run("into another backend", func(t *testing.T) {
+		st, s, dst := setup(t)
+		lines, visible := render(t, s, 1)
+		local, lv := render(t, s, 2)
+		moved := strings.TrimSpace(lines[1])
+		refused(t, s,
+			filer.Edit{Buf: 1, Lines: append(lines[:1:1], lines[2:]...), Visible: visible},
+			filer.Edit{Buf: 2, Lines: append(local, moved), Visible: lv})
+		eqs(t, st.dump(), whole)
+		if des, _ := os.ReadDir(dst); len(des) != 0 {
+			t.Fatal("copied")
+		}
+		// A copy of it (the line put again, the other left): made.
+		p, err := s.Plan(ctx, []filer.Edit{{Buf: 2, Lines: append(local, moved), Visible: lv}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := s.Apply(ctx, p.ID); err != nil || !res.OK {
+			t.Fatal(err, res)
+		}
+		if data, err := os.ReadFile(dst + "/e/y.txt"); err != nil || string(data) != "y" {
+			t.Fatal(string(data), err)
+		}
+		eqs(t, st.dump(), whole)
+	})
 }
 
 // raceStore is a store of its own with a file b.txt and folders d (with

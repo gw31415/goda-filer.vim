@@ -110,6 +110,12 @@ type Entry struct {
 	// and a mount shows it and refuses it). The entry itself may still be
 	// renamed or removed, as its parent allows (a directory only empty).
 	ReadOnly bool
+	// Fixed: the entry itself cannot be renamed, moved or removed (nor
+	// put in another backend, a copy and a remove), what it holds can
+	// (a folder of a repeated name that a remote reaches only as a root,
+	// rclonefs). The filer refuses such an edit when it is made (a
+	// diagnostic), not in the middle of a save; a copy of it is made.
+	Fixed bool
 	// Hidden: an entry not shown unless the user asks for hidden ones
 	// (g:goda_filer_show_hidden, <Plug>(goda-filer-toggle-hidden)). What is
 	// hidden is the backend's to say: the file systems hide the dot files,

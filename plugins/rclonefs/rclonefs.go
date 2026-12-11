@@ -573,7 +573,7 @@ func (r *Remote) Stat(ctx context.Context, p string) (backend.Entry, error) {
 		}
 		if s.ref {
 			e := r.entries(ctx, fs.DirEntries{s.e})[0]
-			e.Ref = backend.Base(p)
+			e.Ref, e.Fixed = backend.Base(p), e.Type == backend.Dir
 			return e, nil
 		}
 		return find(ctx, es, backend.Base(p))
@@ -693,6 +693,9 @@ func (r *Remote) refs(ctx context.Context, es fs.DirEntries, seen map[string]int
 	for i, e := range out {
 		if seen[e.Name] > 1 && !noID[e.Name] {
 			out[i].Ref = e.Name + "@" + refID(ids[i])
+			// Reached as the root of the Fs rooted at it (sub), which
+			// rclone does not move nor remove (errDirTwin).
+			out[i].Fixed = e.Type == backend.Dir
 		}
 	}
 	return out
