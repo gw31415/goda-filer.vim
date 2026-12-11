@@ -800,9 +800,12 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		}
 		if l.Part != nil && dir.ID == l.partDir {
 			ordered := b.Info().Ordered
-			// The paths of the entries seen in the parts before: a second
-			// entry of one is not shown (the whole listing leaves out both,
-			// below).
+			// The paths of the entries shown in the parts before: one seen
+			// already is not shown again, and one that its part does not
+			// tell apart from another (pathless) waits for the whole
+			// listing (below), which shows the entries of a repeated name
+			// each by its Ref (one that came in an earlier part without
+			// it, by its name, is replaced then), or leaves them out.
 			seen := map[string]bool{}
 			es, err = backend.ListPages(lctx, b, p, func(part []backend.Entry) error {
 				if !ordered {
