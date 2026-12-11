@@ -96,7 +96,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			nest := (pr.Code == "nest-gone" || pr.Code == "nest") && !slices.ContainsFunc(aps, func(q Problem) bool {
 				return q.Buf == pr.Buf && q.Line == pr.Line && q.Code == pr.Code && q.Message == pr.Message
 			})
-			if pr.Code == "exists" || pr.Code == "read-only" || pr.Code == "bad-edit" || nest {
+			if pr.Code == "exists" || pr.Code == "read-only" || pr.Code == "changed" || pr.Code == "bad-edit" || nest {
 				by[pr.Buf] = append(by[pr.Buf], pr)
 			}
 		}
@@ -526,6 +526,9 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 				if err := s.dirWritable(ctx, op.node.Key, backend.Parent(op.node.Path), op.Src); err != nil {
 					ps.at(pl, "read-only", err.Error())
 				}
+				if err := s.sameEntry(ctx, op.node); err != nil {
+					ps.at(pl, "changed", err.Error())
+				}
 			}
 			if _, nests := s.nestSpec(op.node); nests {
 				// What it holds is what is copied: opened now, if it
@@ -557,6 +560,9 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	for _, n := range a.deletes {
 		src := s.display(n.Key, n.Path)
 		if err := s.dirWritable(ctx, n.Key, backend.Parent(n.Path), src); err != nil {
+			return nil, err
+		}
+		if err := s.sameEntry(ctx, n); err != nil {
 			return nil, err
 		}
 		if n.isDir() {

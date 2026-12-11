@@ -311,11 +311,15 @@ func (s *Session) follow(key, from, key2, to string) {
 }
 
 // moved records that (key, from) is now (key2, to), with what is in it.
+// A node of an entry that was at a path before another (line), no more
+// the node of its path, stays: it is not of what moved. Moved to another
+// backend, the entries are others there (a copy): their IDs are not
+// known until they are read.
 func (s *Session) moved(key, from, key2, to string) {
 	s.follow(key, from, key2, to)
 	var ns []*Node
 	for _, n := range s.nodes {
-		if n.Key == key && backend.Within(n.Path, from) {
+		if n.Key == key && backend.Within(n.Path, from) && s.byPath[pathKey(n.Key, n.Path)] == n.ID {
 			ns = append(ns, n)
 		}
 	}
@@ -325,6 +329,9 @@ func (s *Session) moved(key, from, key2, to string) {
 	for _, n := range ns {
 		if n.Path == from {
 			n.Name = backend.Base(to) // to is of the name, not of a Ref
+		}
+		if key != key2 {
+			n.EntryID = ""
 		}
 		n.Key = key2
 		n.Path = to + n.Path[len(from):]
@@ -941,7 +948,16 @@ func (s *Session) line(v *View, key, p string, depth int, e backend.Entry) (Line
 	if !goodName(e.Name) || !v.ShowHidden && e.Hidden {
 		return Line{}, false
 	}
-	n := s.node(key, backend.Join(p, e.Elem()), e.Type, e.LinkDir)
+	at := backend.Join(p, e.Elem())
+	if old := s.lookup(key, at); old != nil && old.EntryID != "" && old.EntryID != e.ID {
+		// Another entry at the path (the one read gone, another of its
+		// name come): a node of its own. The lines of the old one, in
+		// the buffers that still show them, stay of the entry they
+		// showed (its ID), and a save of them is refused (sameEntry)
+		// rather than done to this one.
+		delete(s.byPath, pathKey(key, at))
+	}
+	n := s.node(key, at, e.Type, e.LinkDir)
 	n.Label, n.Name, n.EntryID, n.Fixed = e.Label, e.Name, e.ID, e.Fixed
 	_, nests := s.nestSpec(n)
 	labeled := s.backends[key].Info().Labeled
@@ -1265,9 +1281,29 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 
 func isNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
+// sameEntry checks that the entry at the path of n is the entry n was
+// read as, by its ID (Node.EntryID; nothing is checked for a node without
+// one): another entry there now (the one read gone, another of its name
+// come) is not the line's to rename, move or delete, and is refused with
+// an error wrapping ErrChanged. An entry not found is left to the step.
+func (s *Session) sameEntry(ctx context.Context, n *Node) error {
+	if n.EntryID == "" {
+		return nil
+	}
+	b, ok := s.backends[n.Key]
+	if !ok {
+		return nil
+	}
+	e, err := b.Stat(ctx, n.Path)
+	if err != nil || e.ID == "" || e.ID == n.EntryID {
+		return nil
+	}
+	return fmt.Errorf("%s: %w (another entry has its path now: read the buffer again, :edit!)", s.display(n.Key, n.Path), ErrChanged)
+}
+
 // ErrChanged: the entry at the path of a buffer is not the one the buffer
 // read (Write).
-var ErrChanged = errors.New("the file is not the one read: it was renamed, moved or deleted since, or the name is another entry's now")
+var ErrChanged = errors.New("the entry is not the one read: it was renamed, moved or deleted since, or its path is another entry's now")
 
 // File is the content of a file of a backend without a local path, and
 // whether it can be written back. Data is the bytes as they are (in JSON,

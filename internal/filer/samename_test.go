@@ -646,3 +646,99 @@ func TestSameNamesRefTyped(t *testing.T) {
 	}
 	eq(t, list(t, dir), []string{"a.txt#1", "a.txt#2", "b.txt"})
 }
+
+// failed is the error of a save (r, err) that did nothing: its plan's, or
+// that of the op that failed.
+func failed(t *testing.T, r *filer.Result, err error) error {
+	t.Helper()
+	if err != nil {
+		return err
+	}
+	if r.OK {
+		t.Fatal("saved")
+	}
+	for _, op := range r.Ops {
+		if op.Status == "failed" {
+			return errors.New(op.Error)
+		}
+	}
+	t.Fatal("no op failed")
+	return nil
+}
+
+// A line is of the entry it showed (its ID), not of what its path is now:
+// another entry at the path since (the one shown gone, another of its
+// name come) is not deleted nor moved by it, whether another buffer
+// shows the new one or not, and whether it came before the save was
+// planned or after.
+func TestSameNamesLineOfItsEntry(t *testing.T) {
+	setup := func(t *testing.T) (string, *filer.Session, *buf) {
+		dir := t.TempDir()
+		tree(t, dir, "a.txt#1", "b.txt")
+		s := twinsSession(true)
+		a := openSpec(t, s, 1, "twins:"+dir)
+		eq(t, a.shown(), []string{"a.txt", "b.txt"})
+		tree(t, dir, "a.txt#2")
+		if err := os.Remove(dir + "/a.txt#1"); err != nil {
+			t.Fatal(err)
+		}
+		return dir, s, a
+	}
+	changed := func(t *testing.T, err error) {
+		t.Helper()
+		if !strings.Contains(err.Error(), filer.ErrChanged.Error()) {
+			t.Fatalf("not refused as changed: %v", err)
+		}
+	}
+	t.Run("deleted, shown again in another buffer", func(t *testing.T) {
+		dir, s, a := setup(t)
+		b := openSpec(t, s, 2, "twins:"+dir)
+		eq(t, b.shown(), []string{"a.txt", "b.txt"})
+		if b.idAt(b.find("a.txt")) == a.idAt(a.find("a.txt")) {
+			t.Fatal("one line ID for two entries")
+		}
+		a.del("a.txt")
+		r, err := trySave(s, a)
+		changed(t, failed(t, r, err))
+		eq(t, list(t, dir), []string{"a.txt#2", "b.txt"})
+		// The line of the other buffer is of the one there: deleted.
+		b.del("a.txt")
+		save(t, s, b)
+		eq(t, list(t, dir), []string{"b.txt"})
+	})
+	t.Run("renamed", func(t *testing.T) {
+		dir, s, a := setup(t)
+		a.rename(a.find("a.txt"), "c.txt")
+		r, err := trySave(s, a)
+		changed(t, failed(t, r, err))
+		eq(t, list(t, dir), []string{"a.txt#2", "b.txt"})
+	})
+	t.Run("after the plan", func(t *testing.T) {
+		dir := t.TempDir()
+		tree(t, dir, "a.txt#1", "b.txt", "d/")
+		s := twinsSession(true)
+		a := openSpec(t, s, 1, "twins:"+dir)
+		a.rename(a.find("a.txt"), "c.txt")
+		p, err := s.Plan(ctx, []filer.Edit{{Buf: 1, Lines: a.lines, Visible: a.visible}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree(t, dir, "a.txt#2")
+		if err := os.Remove(dir + "/a.txt#1"); err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.Apply(ctx, p.ID)
+		changed(t, failed(t, r, err))
+		eq(t, list(t, dir), []string{"a.txt#2", "b.txt", "d/"})
+		// Deleted, the same.
+		a.render()
+		tree(t, dir, "a.txt#3")
+		if err := os.Remove(dir + "/a.txt#2"); err != nil {
+			t.Fatal(err)
+		}
+		a.del("a.txt")
+		r, err = trySave(s, a)
+		changed(t, failed(t, r, err))
+		eq(t, list(t, dir), []string{"a.txt#3", "b.txt", "d/"})
+	})
+}

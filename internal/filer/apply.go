@@ -123,6 +123,11 @@ func (r *run) do(p *Plan) error {
 		// it goes: in itself, perhaps), as the next one is.
 		gi := op.Kind == "copy" && r.goneIn(op)
 		if r.destroyed(op.node, map[int]bool{}) || gi && (op.node.Key != op.pl.key || !s.canWrite(op.node.Key) || s.nested(op.node.ID) != nil) {
+			if op.Kind == "move" {
+				if err := r.same(op.node); err != nil {
+					return fail(op, err)
+				}
+			}
 			if brought(op, aside) {
 				r.brought[op.pl] = true
 			} else if err := r.aside(op); err != nil {
@@ -192,6 +197,9 @@ func (r *run) do(p *Plan) error {
 		if err := r.ctx.Err(); err != nil {
 			return fail(op, err)
 		}
+		if err := r.same(n); err != nil {
+			return fail(op, err)
+		}
 		var err error
 		if op.Kind == "trash" {
 			err = op.trash.Trash(r.ctx, s.backends[n.Key], n.Path)
@@ -248,6 +256,11 @@ func (r *run) do(p *Plan) error {
 			if r.brought[pl] && r.there(key, pl.final) {
 				delete(r.pending, n.ID)
 				break // brought by the line it is in, copied
+			}
+			if _, ok := r.staged[pl]; !ok {
+				if err := r.same(n); err != nil {
+					return fail(op, err)
+				}
 			}
 			if err := r.ensureFree(key, pl.final, n); err != nil {
 				return fail(op, err)
@@ -549,9 +562,19 @@ func (r *run) stage(key, dir string) (string, error) {
 	}
 }
 
+// same checks, just before a step renames, moves or deletes the entry
+// of n by its path, that the entry there is still the one n was read
+// as (Session.sameEntry), the backend asked now (backend.Fresh).
+func (r *run) same(n *Node) error {
+	return r.s.sameEntry(backend.Fresh(r.ctx), n)
+}
+
 // evict moves n out of the way, to a hidden name in dir; it is moved to
 // its place later.
 func (r *run) evict(n *Node, dir string) error {
+	if err := r.same(n); err != nil {
+		return err
+	}
 	st, err := r.stage(n.Key, dir)
 	if err != nil {
 		return err
