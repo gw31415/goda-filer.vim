@@ -80,15 +80,17 @@ A backend whose entry holds another backend's root (ghq's repository and
 its local files, a mount and what was mounted) nests it in place
 (`backend.Nester`) instead of jumping to it (`Neighbor.Enter`), so the
 user edits both in one buffer and one save (2026-12-10). The spec grammar
-and the buffer names do not change: a nest is a way to show and resolve,
-and the spec of the entry opens the nested root under the entry's name.
+does not change: a nest is a way to show and resolve, and the spec of the
+entry resolves to the nested root, whose own buffer opens (one buffer for
+a root however it is reached, 2026-12-11).
 Jumps stay where the other root is another view of the entry rather than
 its contents (gitlog's commit and its whole tree). Details: `plugins.md`.
-Opening the nested root is part of the listing of the expand (or of the
-open, for the entry's spec), so it runs in the background like any
-listing (below): a slow opener never holds the editor. The root's
-listing is the one that pages (`partDir` is the nested root, not the
-entry). The e2e test uses `nest:` of test/goda, whose `*.nest`
+Opening the nested root is part of the listing of the expand, so it runs
+in the background like any listing (below): a slow opener never holds the
+editor there. The entry's spec resolves to the root by opening it, as the
+root's own spec resolves (the resolve of any spec waits for its opener).
+The root's listing is the one that pages (`partDir` is the nested root,
+not the entry). The e2e test uses `nest:` of test/goda, whose `*.nest`
 directories hold `slowopen:` (slow to open and to list) of themselves.
 
 ## Errors and the language server

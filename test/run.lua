@@ -1607,12 +1607,12 @@ run('mount: the local path of a spec, through a mount', function ()
   save()
   vim.wait(20000, function () return #mount.list() == 1 end)
   check('unmounted by the list', vim.tbl_map(function (m) return m.root end, mount.list()), { root })
-  -- Entered: the root nested, named by its line, whose parent is the list.
+  -- Entered: the root nested, its own buffer, whose parent is the list.
   vim.api.nvim_set_current_buf(mounts)
   vim.api.nvim_win_set_cursor(0, { find(mounts, root), 0 })
   filer.run('open')
   local info = filer.info()
-  check('mount entered', info and { info.domain, info.parent, info.spec:match('^mounts:') ~= nil }, { 'local', 'mounts:', true })
+  check('mount entered', info and { info.domain, info.parent, info.spec }, { 'local', 'mounts:', root })
   check('mount entered lines', shown(vim.api.nvim_get_current_buf()), { 'sub/', 'a.txt' })
   filer.run('parent')
   check('back to the list', filer.info() and filer.info().spec, 'mounts:')
@@ -3224,8 +3224,30 @@ run('a nest slow to open is opened in the background', function ()
     check('missing: told', #msgs == 1 and msgs[1]:find('nothing-here', 1, true) ~= nil, true)
     check('missing: not modified', changed(buf), false)
   end)
+  -- Entered, the root is its own buffer; its parent is the entry's.
+  local root = 'goda-filer:///slowopen:' .. dir .. '/box.nest'
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'box.nest/'), 0 })
+  act.open()
+  vim.wait(4000, function () return not loading() end, 10)
+  check('entered: named by the root', vim.api.nvim_buf_get_name(0), root)
+  check('entered: the root', shown(0), { 'a', 'b' })
+  act.parent()
+  vim.wait(4000, function () return not loading() end, 10)
+  check('parent: the entry\'s', vim.api.nvim_buf_get_name(0), 'goda-filer:///nest:' .. dir)
+  check('parent: on the entry', vim.api.nvim_win_get_cursor(0)[1], find(buf, 'box.nest/'))
+  -- The entry's spec edited: the buffer of the root.
+  vim.cmd('edit goda-filer:///nest:' .. dir .. '/box.nest')
+  vim.wait(4000, function () return not loading() end, 10)
+  check(':edit the entry: named by the root', vim.api.nvim_buf_get_name(0), root)
+  check(':edit the entry: the root', shown(0), { 'a', 'b' })
+  check(':edit the entry: no buffer of the entry', vim.fn.bufexists('goda-filer:///nest:' .. dir .. '/box.nest'), 0)
+  local eb = vim.api.nvim_get_current_buf()
   vim.cmd('enew!')
-  vim.api.nvim_buf_delete(buf, { force = true })
+  for _, b in ipairs({ buf, eb }) do
+    if vim.api.nvim_buf_is_valid(b) then
+      vim.api.nvim_buf_delete(b, { force = true })
+    end
+  end
 end)
 
 if #failures > 0 then

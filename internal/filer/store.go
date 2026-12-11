@@ -52,7 +52,7 @@ func (n *Node) isDir() bool { return n.Type == backend.Dir || n.LinkDir }
 // buffer last read the disk, and sends it with each rendering (State).
 type View struct {
 	Buf        int
-	Spec       string // as the user gave it
+	Spec       string // as the user gave it (the nested root's, given a host)
 	Key        string
 	Root       int // the node of the root directory
 	ShowHidden bool
@@ -61,10 +61,6 @@ type View struct {
 	Labeled bool
 	// Edited: the backend is a backend.Editor, which saves the buffer.
 	Edited bool
-	// Host: the node of the entry whose nested root the view shows (its
-	// spec was opened: backend.Nester), 0 for none. The view is named by
-	// it, and its parent is the parent of it.
-	Host int
 	// hiddenIn: by directory listed last, how many of its entries are
 	// hidden ones not shown.
 	hiddenIn map[int]int
@@ -294,7 +290,7 @@ func (s *Session) moved(key, from, key2, to string) {
 	// The views of a directory moved show it where it is now (in another
 	// backend, perhaps).
 	for _, v := range s.views {
-		if n, ok := s.nodes[v.Root]; ok && slices.Contains(ns, n) && v.Host == 0 {
+		if n, ok := s.nodes[v.Root]; ok && slices.Contains(ns, n) {
 			v.Spec = s.display(n.Key, n.Path)
 			if v.Key != key2 {
 				if b, ok := s.backends[key2]; ok {
@@ -375,14 +371,30 @@ func (s *Session) Resolve(ctx context.Context, spec string) (Resolved, error) {
 		return Resolved{}, err
 	}
 	out := Resolved{Spec: Display(r.Key, r.Dir)}
+	b, dir := r.B, r.Dir
 	if e, err := r.B.Stat(ctx, r.Dir); err == nil {
 		out.Dir = e.Type == backend.Dir || e.LinkDir
 		out.Exists = true
+		if _, ok, _ := s.holds(r.B, r.Dir); ok && out.Dir {
+			// An entry that holds the root of another backend is that
+			// root: its spec, so that one buffer shows it however it was
+			// reached.
+			s.mu.Lock()
+			s.backends[r.Key] = r.B
+			n, err := s.unnest(ctx, s.node(r.Key, r.Dir, backend.Dir, e.LinkDir))
+			if err == nil {
+				out.Spec, b, dir = s.display(n.Key, n.Path), s.backends[n.Key], n.Path
+			}
+			s.mu.Unlock()
+			if err != nil {
+				return Resolved{}, err
+			}
+		}
 	} else if !isNotExist(err) {
 		return Resolved{}, fmt.Errorf("%s: %w", spec, err)
 	}
-	if l, ok := backend.As[backend.Localizer](r.B); ok {
-		if p, ok := l.LocalPath(r.Dir); ok {
+	if l, ok := backend.As[backend.Localizer](b); ok {
+		if p, ok := l.LocalPath(dir); ok {
 			out.LocalPath = p
 		}
 	}
@@ -410,19 +422,18 @@ func (s *Session) Open(ctx context.Context, buf int, spec string) (*View, error)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.backends[r.Key] = r.B
-	root := s.node(r.Key, r.Dir, backend.Dir, e.LinkDir)
-	host := 0
-	if _, ok := s.nestSpec(root); ok {
-		// The entry holds the root of another backend: the view is of
-		// that root, named by the entry.
-		t, err := s.openNest(ctx, root, true)
-		if err != nil {
-			return nil, err
-		}
-		host, root = root.ID, t
+	// An entry that holds the root of another backend opens as that root
+	// (Resolve names the buffer by it).
+	host := s.node(r.Key, r.Dir, backend.Dir, e.LinkDir)
+	root, err := s.unnest(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	if root != host {
+		spec = s.display(root.Key, root.Path)
 	}
 	b := s.backends[root.Key]
-	v := &View{Buf: buf, Spec: spec, Key: root.Key, Root: root.ID, Expanded: map[int]bool{}, Labeled: b.Info().Labeled, Host: host}
+	v := &View{Buf: buf, Spec: spec, Key: root.Key, Root: root.ID, Expanded: map[int]bool{}, Labeled: b.Info().Labeled}
 	_, v.Edited = backend.As[backend.Editor](b)
 	s.views[buf] = v
 	return v, nil
@@ -984,9 +995,6 @@ func (v *View) badIn(id, in int) {
 // aboveRoot: the root of v, for the cycles of the nests (render). Locked.
 func (s *Session) aboveRoot(v *View) []*Node {
 	var out []*Node
-	if h, ok := s.nodes[v.Host]; ok {
-		out = append(out, h)
-	}
 	if r, ok := s.nodes[v.Root]; ok {
 		out = append(out, r)
 	}
@@ -1141,10 +1149,6 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	bi := b.Info()
 	domain, key := splitKey(n.Key)
 	spec := s.display(n.Key, n.Path)
-	if h, ok := s.nodes[v.Host]; ok {
-		// Opened as the entry that holds it: named by the entry.
-		spec = s.display(h.Key, h.Path)
-	}
 	info := map[string]any{
 		"spec":    spec,
 		"domain":  domain,
@@ -1165,11 +1169,7 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	// The parent, and the name of the root in it, for the cursor there:
 	// for a root nested in an entry (opened through it, or seen nested),
 	// the parent of the entry.
-	parent := n
-	if h, ok := s.nodes[v.Host]; ok {
-		parent = h
-	}
-	if spec, name, ok := s.parentOf(parent); ok {
+	if spec, name, ok := s.parentOf(n); ok {
 		info["parent"], info["parent_name"] = spec, name
 	}
 	if l, ok := backend.As[backend.Localizer](b); ok {

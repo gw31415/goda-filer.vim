@@ -299,9 +299,10 @@ domain の名前によらず開くので、そのための設定は要らない�
 響を受けない。同じ保存で消す項目の入れ子の中へ行を入れることはできない（分けて
 保存する）。
 
-|<Plug>(goda-filer-open)| で入ると相手の root を開く。バッファの名前は項目の
-spec のままで、|<Plug>(goda-filer-parent)| は項目の親に戻る。入れ子で見た
-root をその spec で開いたときも、親は項目の親になる。
+|<Plug>(goda-filer-open)| で入ると相手の root そのもののバッファを開き、名前
+はその root の spec になる（項目の spec を |:edit| しても同じ）。
+|<Plug>(goda-filer-parent)| は項目の親に戻る。入れ子で見た root をその spec
+で開いたときも、親は項目の親になる。
 
                                                            *goda-filer-indent*
 ファイラの 'indentexpr'（indent/goda_filer.vim）は、開いたディレクトリの行で

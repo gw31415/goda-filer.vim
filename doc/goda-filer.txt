@@ -315,9 +315,10 @@ it out: the copy is made before the deletion does what it does to what the
 entry holds (ghq moves the clone to the trash). A line cannot go in a nest
 whose entry the same save deletes: save that apart.
 
-|<Plug>(goda-filer-open)| enters the root. The buffer is named by the spec
-of the entry, and |<Plug>(goda-filer-parent)| goes back to the parent of
-the entry. So does the root seen in a nest, opened by its own spec.
+|<Plug>(goda-filer-open)| enters the root: the buffer is the root's own,
+named by its spec (as is |:edit| of the spec of the entry), and
+|<Plug>(goda-filer-parent)| goes back to the parent of the entry. So does
+the root seen in a nest, opened by its own spec.
 
                                                            *goda-filer-indent*
 The 'indentexpr' of the filer (indent/goda_filer.vim) puts a line added with

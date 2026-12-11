@@ -2607,7 +2607,8 @@ local function open_entry(e)
   end
   if e.dir then
     -- An entry that holds the root of another backend (e.nest) opens as
-    -- that root, named by the entry.
+    -- that root: the buffer of its own spec (resolve gives it), whose
+    -- parent is the parent of the entry.
     return move(e.spec)
   end
   return open_file_buffer(e.spec, e.local_path)
@@ -4008,11 +4009,14 @@ function M._read(buf)
       -- there is one.
       open_dir(r.spec, { replace = buf })
     else
-      local new = not util.startswith(name, M._scheme) and bufname({ spec = r.spec, dir = true, n = 1 })
+      local new = (r.spec ~= spec or not util.startswith(name, M._scheme))
+        and bufname({ spec = r.spec, dir = true, n = 1 })
       if new and new ~= name and not buf_named(new) and set_name(buf, new, true) then
-        -- An old name, in a window that is not the current one (a session
-        -- restored): named the new way before it is read. (:file left a
-        -- buffer of the old name, unread.)
+        -- An old name, or a spec written another way (an entry that
+        -- holds the root of another backend: that root), in a window that
+        -- is not the current one (a session restored): named the new way
+        -- before it is read. (:file left a buffer of the old name,
+        -- unread.)
         local old = buf_named(name)
         if old and old ~= buf and not host.buf_loaded(old) then
           pcall(host.wipe_buf, old)

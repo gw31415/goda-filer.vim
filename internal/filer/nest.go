@@ -157,6 +157,27 @@ func (s *Session) heldRoot(ctx context.Context, spec string) (backend.Root, back
 	return r, e, nil
 }
 
+// unnest is the root that n holds, and the root that one holds, and so on
+// (n itself when it holds none): what opening the spec of n shows. The
+// nests are opened (kept), so that the parent of the root is the parent of
+// n (parentOf). s.mu is held, and let go around the openers.
+func (s *Session) unnest(ctx context.Context, n *Node) (*Node, error) {
+	for seen := map[int]bool{}; ; {
+		if _, ok := s.nestSpec(n); !ok {
+			return n, nil
+		}
+		if seen[n.ID] {
+			return nil, fmt.Errorf("%s: %w", s.display(n.Key, n.Path), errCycle)
+		}
+		seen[n.ID] = true
+		t, err := s.openNest(ctx, n, true)
+		if err != nil {
+			return nil, err
+		}
+		n = t
+	}
+}
+
 // cycle: the root t, nested under the containers above (the root of the
 // view, the directories and the nested roots on the way down), would show
 // one of them again inside itself.

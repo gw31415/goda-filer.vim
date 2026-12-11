@@ -390,13 +390,24 @@ func TestNestCopyHost(t *testing.T) {
 // it was nested.
 func TestNestParent(t *testing.T) {
 	w := newNestWorld(t)
+	// The spec of the entry is the root it holds: its buffer.
+	r, err := w.s.Resolve(ctx, "shelf:a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Spec != "local:"+w.dirA || !r.Dir || !r.Exists || r.LocalPath != w.dirA {
+		t.Errorf("resolved = %+v", r)
+	}
+	if r, err := w.s.Resolve(ctx, "shelf:"); err != nil || r.Spec != "shelf:" {
+		t.Errorf("resolved shelf: = %+v, %v", r, err)
+	}
 	b := w.open(t, 1, "shelf:a")
 	eq(t, b.shown(), []string{"sub/", "f.txt"})
 	info, err := w.s.RootInfo(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info["spec"] != "shelf:a" || info["parent"] != "shelf:" || info["parent_name"] != "a" || info["domain"] != "local" || info["local_path"] != w.dirA {
+	if info["spec"] != "local:"+w.dirA || info["parent"] != "shelf:" || info["parent_name"] != "a" || info["domain"] != "local" || info["local_path"] != w.dirA {
 		t.Errorf("root = %v", info)
 	}
 	// Saved there, as a local directory.
@@ -418,6 +429,9 @@ func TestNestParent(t *testing.T) {
 	// A spec of a nest that cannot be opened is an error.
 	if _, err := w.s.Open(ctx, 4, "shelf:bad"); err == nil {
 		t.Error("opened shelf:bad")
+	}
+	if _, err := w.s.Resolve(ctx, "shelf:bad"); err == nil {
+		t.Error("resolved shelf:bad")
 	}
 }
 
