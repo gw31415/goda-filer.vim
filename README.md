@@ -303,6 +303,8 @@ endfunction
 
 See `:help goda-filer` (in Japanese, `:help goda-filer@ja`).
 
+For writing Go plugins, see [DEVELOPERS.md](DEVELOPERS.md). The API changes without notice.
+
 ## License
 
 Apache-2.0
