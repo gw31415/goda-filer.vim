@@ -836,6 +836,42 @@ func TestTwinsOnTheWayKept(t *testing.T) {
 	eqs(t, st.dump(), []string{"b.txt:b", "d/", "d/", "d/in.txt:in", "d/in.txt:other", "g/"})
 }
 
+// A Ref whose entry went, its name now another entry's, is not made as
+// a name (a file or a folder named "a.txt@id001" beside a.txt): a put, a
+// mkdir, a move there are refused (fs.ErrNotExist), and nothing is made.
+func TestTwinsRefGone(t *testing.T) {
+	st, b, ids := twinStore(t, false)
+	a1 := "a.txt@" + ids["a1"]
+	eqs(t, refs(t, b, ""), []string{"a.txt " + a1, "a.txt a.txt@" + ids["a2"], "b.txt", "e e@" + ids["e1"], "e e@" + ids["e2"]})
+	if err := b.(backend.Writer).Remove(ctx, a1); err != nil {
+		t.Fatal(err)
+	}
+	w := b.(backend.Writer)
+	for what, err := range map[string]error{
+		"over": func() error {
+			_, err := w.Put(ctx, a1, strings.NewReader("z"), backend.PutHint{Size: 1, Overwrite: true})
+			return err
+		}(),
+		"put": func() error {
+			_, err := w.Put(ctx, a1, strings.NewReader("z"), backend.PutHint{Size: 1})
+			return err
+		}(),
+		"mkdir": w.Mkdir(ctx, a1),
+		"move":  b.(backend.Mover).Move(ctx, "b.txt", a1),
+		"copy":  b.(backend.Copier).Copy(ctx, "b.txt", a1),
+		"in":    w.Mkdir(ctx, a1+"/new"),
+	} {
+		if !errors.Is(err, iofs.ErrNotExist) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	eqs(t, st.dump(), []string{"a.txt:two", "b.txt:b", "e/", "e/", "e/x.txt:x", "e/y.txt:y"})
+	// A name with an @ of no entry's name is a name.
+	if err := w.Mkdir(ctx, "c@d"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The ID of a Drive shortcut has a TAB (two IDs joined): its Ref has it
 // percent-encoded, one element on one line, and reaches it.
 func TestTwinsShortcutID(t *testing.T) {

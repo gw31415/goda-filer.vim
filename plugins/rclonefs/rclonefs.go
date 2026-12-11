@@ -375,7 +375,9 @@ type spot struct {
 // its directory is listed (as kept, see list): a last element that is a
 // Ref is that entry, else a name that two entries have is an error
 // (errTwins, wrapping io/fs.ErrExist): it is a path of neither. write: p
-// is to be changed: the directories on its way are checked too (dirAt).
+// is to be changed: the directories on its way are checked too (dirAt),
+// and a last element that is the Ref of no entry, of a name an entry
+// has, is an error (errRefGone), not a name to make.
 func (r *Remote) at(ctx context.Context, p string, write bool) (spot, error) {
 	if !r.dup() || p == "" {
 		return spot{f: r.f, rel: p}, nil
@@ -395,6 +397,10 @@ func (r *Remote) at(ctx context.Context, p string, write bool) (spot, error) {
 	if e := byRef(es, el); e != nil {
 		return spot{f: f, rel: backend.Join(rel, backend.Base(e.Remote())), e: e, ref: true, n: 1}, nil
 	}
+	if write && refGone(es, el) {
+		// Not made as a name beside the entry of the name.
+		return spot{}, fmt.Errorf("%s: %w: %w", p, errRefGone, iofs.ErrNotExist)
+	}
 	s := spot{f: f, rel: backend.Join(rel, el)}
 	for _, e := range es {
 		if backend.Base(e.Remote()) == el {
@@ -410,11 +416,12 @@ func (r *Remote) at(ctx context.Context, p string, write bool) (spot, error) {
 
 // target is where p is, for a step that changes the entry there (at): in
 // a remote that can hold two entries of one name, when the listing kept
-// has none at p, the remote is asked again (an entry may have come since
-// the listing), so that the step has the entry it acts on.
+// has none at p (or none of its Ref), the remote is asked again (an
+// entry may have come since the listing), so that the step has the entry
+// it acts on.
 func (r *Remote) target(ctx context.Context, p string) (spot, error) {
 	s, err := r.at(ctx, p, true)
-	if err != nil || !r.dup() || s.e != nil || p == "" {
+	if !r.dup() || p == "" || err == nil && s.e != nil || err != nil && !errors.Is(err, errRefGone) {
 		return s, err
 	}
 	return r.at(backend.Fresh(ctx), p, true)
