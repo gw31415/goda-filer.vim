@@ -318,9 +318,11 @@ whose entry the same save deletes: save that apart.
 |<Plug>(goda-filer-open)| enters the root: the buffer is the root's own,
 named by its spec (as is |:edit| of the spec of the entry), and
 |<Plug>(goda-filer-parent)| goes back to the parent of the entry. So does
-the root seen in a nest, opened by its own spec. A buffer restored from a
-session (|:mksession|) is opened by the root's spec, and goes back to the
-root's own parent until the entry is opened or expanded again.
+the root seen in a nest, opened by its own spec. A session (|:mksession|;
+in Neovim, also the one that :restart writes, where it writes one) keeps
+the entry too: the plugin adds a line at the end of the session file
+(|SessionWritePost|), and a root restored goes back to that entry while the
+entry still holds it.
 
                                                            *goda-filer-indent*
 The 'indentexpr' of the filer (indent/goda_filer.vim) puts a line added with
