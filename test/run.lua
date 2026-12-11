@@ -3338,8 +3338,11 @@ run('a nest: a buffer that only holds the root\'s name is taken over; a new Go s
   act.open()
   vim.wait(4000, function () return not loading() end, 10)
   check('entered: that buffer', vim.api.nvim_get_current_buf(), rb)
-  -- (Read again in the background, which makes the entry its host.)
-  vim.wait(4000, function () return filer.info(rb).parent == 'nest:' .. dir end, 10)
+  -- (The entry is made its host in the background; the parent asks.)
+  vim.wait(4000, function ()
+    local root = vim.fn['goda_filer#internal#goda#request']('root', { rb }, true)
+    return type(root) == 'table' and root.parent == 'nest:' .. dir
+  end, 20)
   act.parent()
   vim.wait(4000, function () return not loading() end, 10)
   check('entered: parent the entry\'s', vim.api.nvim_buf_get_name(0), 'goda-filer:///nest:' .. dir)
