@@ -73,24 +73,24 @@ func (t Type) String() string {
 // Entry is one entry of a directory.
 type Entry struct {
 	Name string
-	// Ref, in a backend whose directory can hold two entries of one Name
-	// (Google Drive): the entry's name in paths, which tells it from the
-	// others of its Name. Every method takes it in a path in place of
-	// Name, also as an element of the paths of what a directory holds,
-	// and keeps taking it for that entry while the entry is there (its
-	// Name no longer repeated, too). Empty: Name. A backend gives one to
-	// each entry of a repeated name, none like the Name or the Ref of
-	// another entry of the directory; without them the filer leaves the
-	// entries of that name out (it cannot tell them apart).
+	// Ref, in a backend whose directory can hold two entries of one Name:
+	// the entry's name in paths, which tells it from the others of its
+	// Name. Every method takes it in a path in place of Name, also as an
+	// element of the paths of what a directory holds, and keeps taking it
+	// for that entry while the entry is there (its Name no longer
+	// repeated, too). Empty: Name. A backend gives one to each entry of a
+	// repeated name, none like the Name or the Ref of another entry of
+	// the directory; without them the filer leaves the entries of that
+	// name out (it cannot tell them apart).
 	Ref string
-	// ID, in a backend that has one for its entries (an rclone remote
-	// that gives IDs, as Google Drive): what tells the entry from every
-	// other while it is there, whatever its name or path; opaque, and
-	// kept when the entry is renamed or moved in the backend. Empty: none
-	// (the entry is told by its path). The filer checks with it that a
-	// buffer of a file writes over the entry it read (see the File and
-	// Write of the filer), and that a buffer follows its entry when a
-	// save moves it.
+	// ID, in a backend that has one for its entries: what tells the entry
+	// from every other entry of the backend while it is there, whatever
+	// its name or path; opaque, and kept when the entry is renamed or
+	// moved in the backend. Empty: none (the entry is told by its path).
+	// The filer checks with it that a line renames, moves or deletes the
+	// entry it showed and that a buffer of a file writes over the entry
+	// it read (see the File and Write of the filer), and a buffer follows
+	// its entry by it when a save moves it.
 	ID      string
 	Type    Type
 	Size    int64 // -1 when unknown
@@ -111,9 +111,9 @@ type Entry struct {
 	// renamed or removed, as its parent allows (a directory only empty).
 	ReadOnly bool
 	// Fixed: the entry itself cannot be renamed, moved or removed (nor
-	// put in another backend, a copy and a remove), what it holds can
-	// (a folder of a repeated name that a remote reaches only as a root,
-	// rclonefs). The filer refuses such an edit when it is made (a
+	// put in another backend, a copy and a remove), what it holds can (a
+	// directory of a repeated name that the backend reaches only as a
+	// root of its own). The filer refuses such an edit when it is made (a
 	// diagnostic), not in the middle of a save; a copy of it is made.
 	Fixed bool
 	// Hidden: an entry not shown unless the user asks for hidden ones
