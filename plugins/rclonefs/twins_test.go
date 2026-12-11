@@ -834,3 +834,35 @@ func TestTwinsShortcutID(t *testing.T) {
 		t.Fatal("the ID as it is is a Ref")
 	}
 }
+
+// In the filer, the twins listed a part at a time, in different parts:
+// the whole listing shows each once, by its Ref, whatever the parts
+// showed of them before it.
+func TestTwinsFilerPages(t *testing.T) {
+	_, _, ids := twinStore(t, false)
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{"rclone": rclonefs.Opener()}})
+	if _, err := s.Open(ctx, 1, fmt.Sprintf("rclone::gfvtwins,store=s%d:", runs)); err != nil {
+		t.Fatal(err)
+	}
+	parts := 0
+	ls, _, err := s.RenderWith(ctx, 1, filer.State{Hidden: true}, filer.ListOpts{Part: func([]filer.Line, bool) { parts++ }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parts < 2 {
+		t.Fatalf("%d parts", parts)
+	}
+	var names, specs []string
+	seen := map[int]bool{}
+	for _, l := range ls {
+		if seen[l.ID] {
+			t.Fatalf("line %d twice", l.ID)
+		}
+		seen[l.ID] = true
+		names = append(names, l.Name)
+		spec := s.Entries([]int{l.ID})[0].Spec
+		specs = append(specs, spec[strings.LastIndexAny(spec, ":/")+1:])
+	}
+	eqs(t, names, []string{"e", "e", "a.txt", "a.txt", "b.txt"})
+	eqs(t, specs, []string{"e@" + ids["e1"], "e@" + ids["e2"], "a.txt@" + ids["a1"], "a.txt@" + ids["a2"], "b.txt"})
+}
