@@ -555,8 +555,10 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 				if err := s.dirWritable(ctx, op.node.Key, backend.Parent(op.node.Path), op.Src); err != nil {
 					ps.at(pl, "read-only", err.Error())
 				}
-				if err := s.sameEntry(ctx, op.node); err != nil {
+				if err := s.sameEntry(ctx, op.node); errors.Is(err, ErrChanged) {
 					ps.at(pl, "changed", err.Error())
+				} else if err != nil {
+					return nil, err
 				}
 			}
 			if _, nests := s.nestSpec(op.node); nests {

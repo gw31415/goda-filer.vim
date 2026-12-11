@@ -1027,7 +1027,9 @@ func (r *Remote) copyDir(ctx context.Context, sf fs.Fs, src string, df fs.Fs, ds
 	twice := ""
 	err := walk.ListR(ctx, sf, src, true, -1, walk.ListAll, func(es fs.DirEntries) error {
 		for _, e := range es {
-			if seen[e.Remote()] && twice == "" {
+			// (Only where names can repeat: in a bucket a key and a
+			// prefix of one name, a file and a directory, copy as both.)
+			if sf.Features().DuplicateFiles && seen[e.Remote()] && twice == "" {
 				twice = e.Remote()
 			}
 			seen[e.Remote()] = true
