@@ -298,7 +298,26 @@ func idOf(e fs.DirEntry) string {
 	return ""
 }
 
-// splitRef splits an element of a path that may be a Ref (name@ID).
+// refID is the ID of an entry as its Ref writes it: "%", "/", "@" and the
+// control characters percent-encoded ("%09"), so that a Ref is one
+// element of a path, on one line, read back the one way. (The ID of a
+// Google Drive shortcut is two IDs joined by a TAB, "actual\tshortcut";
+// the IDs of Drive have none of these otherwise.)
+func refID(id string) string {
+	var b strings.Builder
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if c == '%' || c == '/' || c == '@' || c < 0x20 || c == 0x7f {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// splitRef splits an element of a path that may be a Ref (name@ID, the ID
+// as refID writes it).
 func splitRef(el string) (name, id string, ok bool) {
 	i := strings.LastIndexByte(el, '@')
 	if i <= 0 || i == len(el)-1 {
@@ -314,7 +333,7 @@ func byRef(es fs.DirEntries, el string) fs.DirEntry {
 		return nil
 	}
 	for _, e := range es {
-		if backend.Base(e.Remote()) == name && idOf(e) == id {
+		if backend.Base(e.Remote()) == name && refID(idOf(e)) == id {
 			return e
 		}
 	}
@@ -644,7 +663,7 @@ func (r *Remote) entries(ctx context.Context, es fs.DirEntries) []backend.Entry 
 // refs are the entries es of a listing, given the names seen in the parts
 // of it before (counted, and counted with es): in a remote that can hold
 // two entries of one name, each of a name that two have (so far) gets the
-// Ref name@ID, unless one of them has no ID (then none does: the filer
+// Ref name@ID (refID), unless one of them has no ID (then none does: the filer
 // leaves them out).
 func (r *Remote) refs(ctx context.Context, es fs.DirEntries, seen map[string]int) []backend.Entry {
 	out := make([]backend.Entry, 0, len(es))
@@ -672,7 +691,7 @@ func (r *Remote) refs(ctx context.Context, es fs.DirEntries, seen map[string]int
 	}
 	for i, e := range out {
 		if seen[e.Name] > 1 && !noID[e.Name] {
-			out[i].Ref = e.Name + "@" + ids[i]
+			out[i].Ref = e.Name + "@" + refID(ids[i])
 		}
 	}
 	return out

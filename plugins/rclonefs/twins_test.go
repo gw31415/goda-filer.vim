@@ -753,3 +753,27 @@ func TestTwinsOnTheWay(t *testing.T) {
 	}
 	eqs(t, st.dump(), []string{"b.txt:b", "d/", "d/", "d/in.txt:in", "d/in.txt:other", "g/"})
 }
+
+// The ID of a Drive shortcut has a TAB (two IDs joined): its Ref has it
+// percent-encoded, one element on one line, and reaches it.
+func TestTwinsShortcutID(t *testing.T) {
+	st, b, _ := raceStore(t)
+	st.addID("act\tsh", "root", "b.txt", false, "shortcut")
+	st.addID("p%/@q", "root", "b.txt", false, "odd")
+	var got []string
+	for _, r := range refs(t, b, "") {
+		if strings.HasPrefix(r, "b.txt ") {
+			got = append(got, r)
+		}
+	}
+	eqs(t, got, []string{"b.txt b.txt@act%09sh", "b.txt b.txt@id001", "b.txt b.txt@p%25%2F%40q"})
+	if got := read(t, b, "b.txt@act%09sh"); got != "shortcut" {
+		t.Fatal(got)
+	}
+	if got := read(t, b, "b.txt@p%25%2F%40q"); got != "odd" {
+		t.Fatal(got)
+	}
+	if _, err := b.Stat(ctx, "b.txt@act\tsh"); err == nil {
+		t.Fatal("the ID as it is is a Ref")
+	}
+}
