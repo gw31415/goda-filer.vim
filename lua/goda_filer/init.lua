@@ -1335,8 +1335,11 @@ local function setup_buffer(buf, again)
       end
       -- Not read yet (it was being opened): read it from the start.
       if not bufs[buf].opened then
-        bufs[buf].unloaded = nil
-        load(buf, bufs[buf].spec, 'reload')
+        local st = bufs[buf]
+        st.unloaded = nil
+        -- (The entry it was entered by kept: load keeps one that a session
+        -- gave and that waits for the listing.)
+        load(buf, st.spec, 'reload', nil, not st.adopt and st.via or nil)
         return
       end
       -- Read again after :bdelete: the text and its edits are gone.
@@ -1520,7 +1523,8 @@ load = function (buf, spec, reason, ready, via)
   -- A buffer of a session, read now: the entry it was entered by then,
   -- made the root's host once it is read (show_opened: the host's backend
   -- does not hold up the listing of the root).
-  local adopt = not via and take_session_via(buf) or nil
+  local prev = bufs[buf]
+  local adopt = not via and (take_session_via(buf) or prev and prev.adopt and prev.via) or nil
   if M._files and M._files[buf] then
     M._files[buf] = nil
     pcall(host.del_augroup, 'goda_filer_file_' .. buf)

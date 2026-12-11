@@ -3411,7 +3411,7 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
   rb = filer.open('slowopen:' .. dir .. '/box.nest')
   vim.wait(4000, function () return not loading() end, 10)
   check('read: not the entry\'s yet', (filer.info(rb) or {}).parent ~= 'nest:' .. dir, true)
-  vim.fn['goda_filer#internal#session#vias']({ [root] = 'nest:' .. dir })
+  vim.fn['goda_filer#internal#session#vias']({ [root] = 'nest:' .. dir .. '/box.nest' })
   vim.wait(4000, function () return (filer.info(rb) or {}).parent == 'nest:' .. dir end, 20)
   check('read: the entry its host', filer.info(rb).parent, 'nest:' .. dir)
   act.parent()
