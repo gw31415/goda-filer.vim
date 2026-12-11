@@ -949,7 +949,7 @@ func TestTwinsWriteFresh(t *testing.T) {
 	}
 	st.del(ids["b"])
 	st.addID("id000", "root", "b.txt", false, "other")
-	if _, err := s.Write(ctx, spec, []byte("mine"), f.ID); !errors.Is(err, filer.ErrChanged) {
+	if _, err := s.Write(ctx, spec, []byte("mine"), filer.WriteOpts{ID: f.ID, Name: "b.txt"}); !errors.Is(err, filer.ErrChanged) {
 		t.Fatal(err)
 	}
 	eqs(t, st.dump(), []string{"b.txt:other", "d/", "d/in.txt:in", "g/"})

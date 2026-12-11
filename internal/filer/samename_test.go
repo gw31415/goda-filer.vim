@@ -283,7 +283,7 @@ func TestSameNamesShown(t *testing.T) {
 	if string(f.Data) != "content of a.txt#2" || backend.Base(f.Path) != "a.txt" {
 		t.Fatalf("read %q (%s)", f.Data, f.Path)
 	}
-	if _, err := s.Write(ctx, es[1].Spec, []byte("new"), f.ID); err != nil {
+	if _, err := s.Write(ctx, es[1].Spec, []byte("new"), filer.WriteOpts{ID: f.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if content(t, dir+"/a.txt#2") != "new" || content(t, dir+"/a.txt#1") != "content of a.txt#1" {
@@ -553,7 +553,7 @@ func TestSameNamesWriteByID(t *testing.T) {
 			t.Fatalf("move of %s (%q)", op.Src, op.SrcID)
 		}
 		// Not followed: the name is the other's now.
-		if _, err := s.Write(ctx, spec, []byte("mine"), f.ID); !errors.Is(err, filer.ErrChanged) {
+		if _, err := s.Write(ctx, spec, []byte("mine"), filer.WriteOpts{ID: f.ID, Name: backend.Base(f.Path), Anew: true}); !errors.Is(err, filer.ErrChanged) {
 			t.Fatal(err)
 		}
 		eq(t, list(t, dir), []string{"a-old.txt#1", "a.txt#2"})
@@ -561,8 +561,8 @@ func TestSameNamesWriteByID(t *testing.T) {
 			t.Fatal("written over the other")
 		}
 		// Followed (the spec of the move): written.
-		if id, err := s.Write(ctx, op.Dst, []byte("mine"), f.ID); err != nil || id != "1" {
-			t.Fatal(id, err)
+		if w, err := s.Write(ctx, op.Dst, []byte("mine"), filer.WriteOpts{ID: f.ID}); err != nil || w.ID != "1" || w.Name != "a-old.txt" || w.Key != f.Key {
+			t.Fatal(w, err)
 		}
 		if content(t, dir+"/a-old.txt#1") != "mine" {
 			t.Fatal("not written")
@@ -588,7 +588,7 @@ func TestSameNamesWriteByID(t *testing.T) {
 		}
 		// Not followed: the Ref is a path of nothing now, and would be
 		// made as a name.
-		if _, err := s.Write(ctx, spec, []byte("mine"), f.ID); !errors.Is(err, filer.ErrChanged) {
+		if _, err := s.Write(ctx, spec, []byte("mine"), filer.WriteOpts{ID: f.ID, Name: backend.Base(f.Path), Anew: true}); !errors.Is(err, filer.ErrChanged) {
 			t.Fatal(err)
 		}
 		eq(t, list(t, dir), []string{"b.txt#1"})
@@ -597,7 +597,7 @@ func TestSameNamesWriteByID(t *testing.T) {
 		dir := t.TempDir()
 		tree(t, dir, "a.txt#1")
 		s := twinsSession(true)
-		if _, err := s.Write(ctx, "twins:"+dir+"/new.txt", []byte("new"), ""); err != nil {
+		if _, err := s.Write(ctx, "twins:"+dir+"/new.txt", []byte("new"), filer.WriteOpts{}); err != nil {
 			t.Fatal(err)
 		}
 		if content(t, dir+"/new.txt") != "new" {
@@ -741,4 +741,55 @@ func TestSameNamesLineOfItsEntry(t *testing.T) {
 		changed(t, failed(t, r, err))
 		eq(t, list(t, dir), []string{"a.txt#3", "b.txt", "d/"})
 	})
+}
+
+// A buffer's file gone (deleted elsewhere): its write is refused, and
+// says the ways out; :write! (WriteOpts.Anew) makes it anew where the
+// buffer's path is the file's name, never where it is a Ref (which would
+// be made as a name), nor over another entry there or a name of two.
+func TestSameNamesWriteAnew(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a.txt#1", "b.txt#3", "c.txt#5", "c.txt#6")
+	s := twinsSession(true)
+	read := func(spec string) filer.File {
+		t.Helper()
+		f, err := s.Read(ctx, spec)
+		if err != nil || f.ID == "" {
+			t.Fatal(f, err)
+		}
+		return f
+	}
+	opts := func(f filer.File, anew bool) filer.WriteOpts {
+		return filer.WriteOpts{ID: f.ID, Name: backend.Base(f.Path), Anew: anew}
+	}
+	refused := func(spec string, o filer.WriteOpts, says string) {
+		t.Helper()
+		_, err := s.Write(ctx, spec, []byte("mine"), o)
+		if !errors.Is(err, filer.ErrChanged) || !strings.Contains(err.Error(), says) {
+			t.Fatalf("%s: %v", spec, err)
+		}
+	}
+	// Gone, by its name.
+	a := read("twins:" + dir + "/a.txt")
+	os.Remove(dir + "/a.txt#1")
+	refused("twins:"+dir+"/a.txt", opts(a, false), ":write! writes it anew")
+	if w, err := s.Write(ctx, "twins:"+dir+"/a.txt", []byte("mine"), opts(a, true)); err != nil || w.Name != "a.txt" {
+		t.Fatal(w, err)
+	}
+	if content(t, dir+"/a.txt") != "mine" {
+		t.Fatal("not made")
+	}
+	// Another entry there: refused, :write! too.
+	b := read("twins:" + dir + "/b.txt")
+	os.Rename(dir+"/b.txt#3", dir+"/b.txt#4")
+	refused("twins:"+dir+"/b.txt", opts(b, true), ":edit! reads it")
+	// Its name two entries' now: refused, :write! too.
+	tree(t, dir, "b.txt#9")
+	refused("twins:"+dir+"/b.txt", opts(b, true), "open the one meant from the filer")
+	// Gone, by its Ref: refused, :write! too.
+	c := read("twins:" + dir + "/c.txt@5")
+	os.Remove(dir + "/c.txt#5")
+	os.Remove(dir + "/c.txt#6")
+	refused("twins:"+dir+"/c.txt@5", opts(c, true), ":saveas {name} writes it elsewhere")
+	eq(t, list(t, dir), []string{"a.txt", "b.txt#4", "b.txt#9"})
 }

@@ -1319,6 +1319,8 @@ type File struct {
 	// ID is the ID of the entry (backend.Entry.ID), for Write: omitted
 	// when the backend gives none.
 	ID string `json:"id,omitempty"`
+	// Key is the key of the backend of the entry (Written.Key).
+	Key string `json:"key"`
 }
 
 // Read reads the file of spec (an entry of a backend without a local path).
@@ -1336,7 +1338,7 @@ func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	f := File{Data: data, Path: r.Dir}
+	f := File{Data: data, Path: r.Dir, Key: r.Key}
 	_, writable := backend.Writable(r.B)
 	if e, err := r.B.Stat(ctx, r.Dir); err == nil {
 		f.ReadOnly = !writable || e.ReadOnly
@@ -1351,52 +1353,89 @@ func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 	return f, nil
 }
 
-// Write writes data to the file of spec, replacing it, and returns the ID
-// of the entry written (backend.Entry.ID; "" for none). id, when not "",
-// is the ID of the entry the buffer read (File.ID): the file is written
-// only over that entry. Another entry at spec (the entry read renamed or
-// moved away and another of its name there, or its name now of two
-// entries), or none (the entry read gone from spec, whose path, a Ref,
-// would be made as a name), is refused with an error wrapping
-// ErrChanged, as the editor refuses to write over a file changed since
-// it was read.
-func (s *Session) Write(ctx context.Context, spec string, data []byte, id string) (string, error) {
+// WriteOpts are what Write checks.
+type WriteOpts struct {
+	// ID, when not "", is the ID of the entry the buffer read (File.ID):
+	// the file is written only over that entry.
+	ID string
+	// Name is the name of the entry read (the last element of File.Path):
+	// the last element of spec is that name, not a Ref (name@ID), when
+	// the two are one.
+	Name string
+	// Anew (:write!): the entry read gone from spec (deleted, or moved
+	// away, and nothing there now), a file is made there anew, when spec
+	// ends with its Name: a Ref would be made as a name.
+	Anew bool
+}
+
+// Written is the entry Write wrote: its ID (backend.Entry.ID; "" for
+// none), the key of its backend (for a buffer to tell its entry from an
+// entry of another backend with the ID), and its name.
+type Written struct {
+	ID   string `json:"id,omitempty"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+// Write writes data to the file of spec, replacing it. With o.ID, the
+// file is written only over the entry the buffer read, the backend asked
+// now (backend.Fresh): another entry at spec (the entry read renamed or
+// moved away and another of its name there), its name now of two
+// entries, or none (the entry read gone) is refused with an error
+// wrapping ErrChanged, which says what the user can do, as the editor
+// refuses to write over a file changed since it was read. For none,
+// o.Anew makes the file anew where spec ends with the entry's name.
+func (s *Session) Write(ctx context.Context, spec string, data []byte, o WriteOpts) (Written, error) {
 	r, err := s.openRoot(ctx, spec)
 	if err != nil {
-		return "", err
+		return Written{}, err
 	}
 	w, ok := backend.Writable(r.B)
 	if !ok {
-		return "", fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
+		return Written{}, fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
 	}
-	if id != "" {
+	if o.ID != "" {
 		// The entry there now, not as a listing kept has it (one read a
 		// moment ago may be gone, another of its name there).
 		ctx = backend.Fresh(ctx)
 	}
+	named := o.Name != "" && backend.Base(r.Dir) == o.Name // not by a Ref
+	over := true
 	e, err := r.B.Stat(ctx, r.Dir)
 	switch {
 	case err == nil && e.ReadOnly:
-		return "", fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
-	case id != "" && err == nil && e.ID != "" && e.ID != id,
-		id != "" && (isNotExist(err) || errors.Is(err, fs.ErrExist)):
-		return "", fmt.Errorf("%s: %w", spec, ErrChanged)
+		return Written{}, fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
+	case o.ID == "":
+	case err == nil && e.ID != "" && e.ID != o.ID:
+		return Written{}, fmt.Errorf("%s: %w (another entry is there now: :edit! reads it; :saveas {name} writes this one elsewhere)", spec, ErrChanged)
+	case errors.Is(err, fs.ErrExist):
+		return Written{}, fmt.Errorf("%s: %w (its name is two entries' now: open the one meant from the filer, by its line; :saveas {name} writes this one elsewhere)", spec, ErrChanged)
+	case isNotExist(err) && named && o.Anew:
+		over = false // made anew, over nothing come meanwhile
+	case isNotExist(err) && named:
+		return Written{}, fmt.Errorf("%s: %w (it is gone: :write! writes it anew; :saveas {name} writes it elsewhere)", spec, ErrChanged)
+	case isNotExist(err):
+		return Written{}, fmt.Errorf("%s: %w (it is gone, and the path it was read by, its Ref, names it alone: :saveas {name} writes it elsewhere)", spec, ErrChanged)
 	}
-	e, err = w.Put(ctx, r.Dir, bytes.NewReader(data), backend.PutHint{Size: int64(len(data)), Overwrite: true})
+	e, err = w.Put(ctx, r.Dir, bytes.NewReader(data), backend.PutHint{Size: int64(len(data)), Overwrite: over})
 	s.mu.Lock()
 	s.listed = map[string][]backend.Entry{}
 	s.mu.Unlock()
 	if err != nil {
-		return "", err
+		return Written{}, err
 	}
-	if e.ID == "" && id != "" {
+	if e.ID == "" && o.ID != "" || e.Name == "" {
 		// (A Put that does not tell it: the ID the next write is checked
 		// with, which an update may have changed.)
-		if e, err := r.B.Stat(ctx, r.Dir); err == nil {
-			return e.ID, nil
+		if e2, err := r.B.Stat(ctx, r.Dir); err == nil {
+			e = e2
 		}
 	}
-	return e.ID, nil
+	out := Written{ID: e.ID, Key: r.Key, Name: e.Name}
+	if out.Name == "" {
+		out.Name = backend.Base(r.Dir)
+	}
+	return out, nil
 }
 
 // pathless: the entries of es (by index) that a path does not name alone:
