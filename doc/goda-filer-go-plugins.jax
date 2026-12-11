@@ -1,0 +1,414 @@
+*goda-filer-go-plugins.txt*	goda-filer の Go のプラグインを書く
+
+Author:  gw31415
+License: Apache-2.0
+
+==============================================================================
+CONTENTS                                      *goda-filer-go-plugins-contents*
+
+INTRODUCTION			|goda-filer-go-plugins|
+EXAMPLE				|goda-filer-go-plugins-example|
+BACKEND				|goda-filer-go-plugins-backend|
+  spec と Root			  |goda-filer-go-plugins-root|
+  必須のメソッド		  |goda-filer-go-plugins-methods|
+  任意の機能と As		  |goda-filer-go-plugins-as|
+  書き込み			  |goda-filer-go-plugins-write|
+  印				  |goda-filer-go-plugins-marks|
+  ラベルと Editor		  |goda-filer-go-plugins-editor|
+  補完とホバー			  |goda-filer-go-plugins-completion|
+  ほかの root へつなぐ		  |goda-filer-go-plugins-neighbor|
+  一覧を分けて返す		  |goda-filer-go-plugins-pager|
+TRASHES AND MARKERS		|goda-filer-go-plugins-trash|
+
+==============================================================================
+INTRODUCTION                                           *goda-filer-go-plugins*
+
+API はまだ固まっておらず、予告なく変わる。
+
+Go のプラグインは、設定のモジュール（|goda-filer-config|）の main.go が
+godafiler.Options に並べる値である。
+
+	Backends	map[string]backend.Opener。キーは domain
+	Trashes		[]plugins.Trash。消す項目は、並べた順にゴミ箱に聞き、
+			最初に受けたものに入れる。どれも受けなければ完全に消す
+	Markers		[]plugins.Marker。全部に聞く。同じ項目に 2 つが印を付
+			けたら先のものを使う
+
+==============================================================================
+EXAMPLE                                        *goda-filer-go-plugins-example*
+
+zip ファイルの中を読み取り専用で見せるバックエンド。spec は
+"zip:/path/to/a.zip:dir"。 >go
+	package zipfiler
+
+	import (
+		"archive/zip"
+		"context"
+		"io"
+		"io/fs"
+		"strings"
+		"sync"
+
+		"github.com/gw31415/goda-filer.vim/backend"
+	)
+
+	var (
+		mu     sync.Mutex
+		opened = map[string]*zipFS{}
+	)
+
+	func Opener() backend.Opener {
+		return backend.OpenerFunc(func(ctx context.Context,
+			path string) (backend.Root, error) {
+			file, dir, _ := strings.Cut(path, ".zip:")
+			file = strings.TrimSuffix(file, ".zip") + ".zip"
+			mu.Lock()
+			defer mu.Unlock()
+			z, ok := opened[file]
+			if !ok {
+				r, err := zip.OpenReader(file)
+				if err != nil {
+					return backend.Root{}, err
+				}
+				z = &zipFS{r: r, name: file}
+				opened[file] = z
+			}
+			return backend.Root{B: z, Key: file + ":",
+				Dir: backend.Clean(dir)}, nil
+		})
+	}
+
+	type zipFS struct {
+		r    *zip.ReadCloser
+		name string
+	}
+
+	func (z *zipFS) Info() backend.Info {
+		return backend.Info{Name: "zip " + z.name}
+	}
+
+	func fsPath(p string) string {
+		if p == "" {
+			return "."
+		}
+		return p
+	}
+
+	func entryOf(fi fs.FileInfo) backend.Entry {
+		e := backend.Entry{Name: fi.Name(), Type: backend.File,
+			Size: fi.Size(), ModTime: fi.ModTime(),
+			Mode: fi.Mode()}
+		if fi.IsDir() {
+			e.Type, e.Size = backend.Dir, -1
+		}
+		return e
+	}
+
+	func (z *zipFS) Stat(ctx context.Context,
+		p string) (backend.Entry, error) {
+		fi, err := fs.Stat(z.r, fsPath(p))
+		if err != nil {
+			return backend.Entry{}, err
+		}
+		return entryOf(fi), nil
+	}
+
+	func (z *zipFS) List(ctx context.Context,
+		dir string) ([]backend.Entry, error) {
+		des, err := fs.ReadDir(z.r, fsPath(dir))
+		if err != nil {
+			return nil, err
+		}
+		es := make([]backend.Entry, 0, len(des))
+		for _, de := range des {
+			fi, err := de.Info()
+			if err != nil {
+				return nil, err
+			}
+			es = append(es, entryOf(fi))
+		}
+		return es, nil
+	}
+
+	func (z *zipFS) Open(ctx context.Context,
+		p string) (io.ReadCloser, error) {
+		return z.r.Open(fsPath(p))
+	}
+<
+設定のモジュールの Backends に足す。 >go
+	"zip": zipfiler.Opener(),
+<
+Vim のプラグインとしても配るなら、go.mod をリポジトリの一番上に置く。そうし
+ないと、プラグインマネージャーで入れたコードは使われず、設定の go.mod に書い
+た版でビルドされる（|g:goda#workspace|）。
+
+==============================================================================
+BACKEND                                        *goda-filer-go-plugins-backend*
+
+------------------------------------------------------------------------------
+spec と Root                                      *goda-filer-go-plugins-root*
+
+ファイラは spec（|goda-filer-spec|）を最初の ":" で分け、その domain に登録
+された backend.Opener に残りを渡す。 >go
+	type Opener interface {
+		OpenRoot(ctx context.Context, path string) (Root, error)
+	}
+
+	type Root struct {
+		B   Backend
+		Key string
+		Dir string
+	}
+<
+- Dir は spec が指す B の中のパス。バッファが見せるディレクトリのほか、ファ
+  イルや、まだ無いパス（新しく書くファイル）のこともある。OpenRoot がエラー
+  を返すのは root 自体を開けないときだけにし、Dir が無いだけならエラーにし
+  ない。
+- spec の 1 通りの書き方（|goda_filer.resolve()|）は "domain:" + Key + Dir
+  になる。
+- 項目の spec も同じ形で作られ、開くときにまた OpenRoot に渡る。Key とパス
+  p をつなげたものを OpenRoot に渡したら、Key が同じで Dir が p の Root が返
+  るようにする。
+- OpenRoot は何度も呼ばれるので、すぐ返す。
+- domain と Key が同じ root は 1 つのバックエンドとして扱われるので、同じ
+  Key には同じバックエンドを返す。
+
+------------------------------------------------------------------------------
+必須のメソッド                                 *goda-filer-go-plugins-methods*
+>go
+	type Backend interface {
+		Info() Info
+		Stat(ctx context.Context, p string) (Entry, error)
+		List(ctx context.Context, dir string) ([]Entry, error)
+		Open(ctx context.Context, p string) (io.ReadCloser, error)
+	}
+<
+- Stat は ""（一番上）に Type が backend.Dir の Entry を返す。無いパスには
+  fs.ErrNotExist を包んだエラーを返す。
+
+パスはバックエンドの一番上からの相対パスで、"/" で区切り、先頭にも末尾にも
+"/" を付けず、"." と ".." を含まない（backend.Clean の形）。Root.Dir もこの
+形で返す。
+
+List と ListPages は、backend.IsFresh(ctx) が真なら、バックエンドが一覧を覚
+えていてもそれを使わず、今の中身を返す。
+
+OpenRoot と、バックエンド、ゴミ箱、マーカーのメソッドは、複数の goroutine
+から同時に呼ばれてもよいように書く。Info は行を描くたびに呼ばれるので、すぐ
+返す。
+
+Info のフィールド:
+
+	ReadOnly	Writer や Editor があっても今は変えられない
+	Cheap		変更が速く、このマシンの中で済む。何も消さない保存で、
+			関わるバックエンドが全部 Cheap なら、計画の simple が
+			真になる（|g:goda_filer_confirm|）
+	Ordered		List の順に並べる。偽ならファイラが並べ替える
+
+Entry のフィールド:
+
+	Name		"/" を含まない。改行（CR、LF）や NUL を含む名前、UTF-8
+			でない名前の項目は出ない
+	Size		分からなければ -1
+	LinkDir		真なら、このシンボリックリンクをディレクトリとして見
+			せ、開くとそのパスで List を呼ぶ。コピーと削除ではリン
+			クそのものを扱う
+	ReadOnly	書き込めるバックエンドの中の、書き込めないファイル、ま
+			たは中身を変えられないディレクトリ。Stat と List で同
+			じ値を返す
+	Hidden		ユーザーが頼むまで見せない項目。ドットファイルを隠すか
+			もバックエンドが決める
+
+------------------------------------------------------------------------------
+任意の機能と As                                     *goda-filer-go-plugins-as*
+
+ファイラは任意の機能を backend.As[T](b) で探す。As は、b に無い機能を、b が
+包むバックエンド（backend.Wrapper の Unwrap()）から順に探す。
+
+- パスも項目も変えない包みは、必須の 4 つのメソッドと Unwrap だけを書けば、
+  包んだものの任意の機能がそのまま使われる。
+- パスや項目を変える包みは、残す機能を自分で実装し、ほかを backend.Hider の
+  Hides(c reflect.Type) で隠す。c は機能のインターフェースの型。
+
+------------------------------------------------------------------------------
+書き込み                                         *goda-filer-go-plugins-write*
+>go
+	type Writer interface {
+		Put(ctx context.Context, p string, r io.Reader,
+			h PutHint) (Entry, error)
+		Mkdir(ctx context.Context, dir string) error
+		Remove(ctx context.Context, p string) error
+	}
+<
+- Put: h.Overwrite が偽で p があれば fs.ErrExist を包んだエラーを返す。
+  h.Size は -1 のこともある。ファイルのバッファを書くときは h.Overwrite が真
+  で、p の親が無いこともある。
+- Mkdir: 呼ばれるとき親はあり、dir は無い。
+- Remove: ファイルか空のディレクトリを消す。空でなければ
+  backend.ErrNotEmpty。
+
+任意の機能:
+
+- Mover（Move）、Copier（Copy）: src は項目 1 つ（ディレクトリは中身ごと）。
+  呼ばれるとき dst は無く、その親はある。
+- Purger（RemoveAll）: ディレクトリを中身ごと消す。
+- Localizer（LocalPath）: 項目そのもののローカルのパスを返す（写しのパスは
+  返さない）。パスがあれば、ファイラから開いたファイルはそのパスの普通のバッ
+  ファになり、ゴミ箱やマーカーもそのパスを項目として扱う。
+- Linker（Readlink）、Symlinker（Symlink）: ファイラが Open と Put でコピー
+  するとき、コピー元に Linker、コピー先に Symlinker があれば、シンボリック
+  リンクをリンクのままコピーする。どちらかが無ければ、ファイルへのリンクは
+  中身をコピーし、ディレクトリへのリンクのコピーは失敗する。
+
+Move、Copy、RemoveAll が backend.ErrNotSupported を返すと、ファイラはその機
+能が無いときと同じ方法で続ける。
+
+------------------------------------------------------------------------------
+印                                               *goda-filer-go-plugins-marks*
+
+backend.Mark のフィールド:
+
+	Text、Group	行の後ろに出す文字列とハイライトのグループ
+	Prefix、PrefixGroup
+			行の文字列の前に出す文字列とハイライトのグループ
+	Spans		行の文字列（名前かラベル）の先頭から数えたバイトの範囲
+			[Col, End) と、そのハイライトのグループ
+	NameGroup	Labeled のバッファで、行の後ろに出す名前のハイライ
+			トのグループ
+	Kind		項目の種類。Lua のアイコンのプラグインに kind として渡
+			る（|goda-filer-plugins|）
+
+バックエンドは自分の項目に SelfMarker（Marks）で印を付けられる。Marks はす
+ぐ返す。エラーは、印が無いのと同じに扱われる。同じ項目に SelfMarker とマー
+カー（plugins.Marker）の両方が印を付けたら、SelfMarker の印だけが使われる。
+
+------------------------------------------------------------------------------
+ラベルと Editor                                 *goda-filer-go-plugins-editor*
+
+Info.Labeled のバックエンドの行は Entry.Label を見せる
+（|goda-filer-labeled|）。Labeled のバッファは、バックエンドが Editor でなけ
+れば読み取り専用になる。
+
+Editor はバッファ全体を受け取って自分で保存する（ディレクトリのバッファの保
+存に Writer は使われない）。
+>go
+	type Editor interface {
+		Check(ctx context.Context, e Edit,
+			quick bool) ([]Change, []Problem)
+		Apply(ctx context.Context, e Edit) error
+	}
+<
+- Check は、保存すると何が起こるか（Change）と、保存を止める理由や警告
+  （Problem）を返す。何も変えてはいけない。quick が真なら編集中の呼び出しな
+  ので、すぐ返す。このとき Change は使われない。
+- Apply は、quick が偽の Check が Change を 1 つ以上返し、保存を止める問題を
+  返さなかったときだけ呼ばれる。Change が無ければ保存のときの警告も出ない。
+
+Edit のフィールド:
+
+	Root		バッファが見せるディレクトリ
+	Items		行（Item）。バッファの順
+	Gone		バッファにあったのに、どの行にも無くなった項目のパス。
+			閉じたディレクトリの中など、見せていなかった項目は入ら
+			ない（消されていない）。開いていたディレクトリを中の行
+			ごと消すと、そのディレクトリも中の項目も入る
+	Trash		ユーザーの設定のゴミ箱（EditTrash）。Apply で項目を消
+			すときは、Trash.Takes(p) が真なら自分で消さずに
+			Trash.Trash(ctx, p) を呼ぶ。ゴミ箱の設定が無ければ
+			nil
+
+Item のフィールド:
+
+	Path		読んだときの項目のパス。新しい行は ""。行を複製する
+			と、同じ Path の Item が 2 つ以上になる
+	At		今の場所。親の行（この行が字下げで下に入っている行）の
+			At（無ければ Root）に名前をつなげたもの。名前は、
+			Labeled のバックエンドの既にある項目では項目の名前、そ
+			れ以外は入力した文字列
+	Parent		親の行の Items での番号。無ければ -1
+	Dir		ディレクトリか。新しい行では、末尾に "/" を付けたか
+	Label		行の文字列（複数行のラベルは 2 行目以降も付く）
+	Old		読んだときのラベル。新しい行は ""
+
+Change は Item（Items での番号。無ければ -1）、説明 What、取り消せるか
+Undoable。Problem は Item（バッファ全体なら -1）、Msg、Warning。取り消せない
+変更か警告があると、ファイラは必ず確認する。
+
+------------------------------------------------------------------------------
+補完とホバー                                *goda-filer-go-plugins-completion*
+
+- Guide: Choices(ctx, p) は項目 p に付けられるラベル（Choice）を返す。
+  Describe(ctx, p, text) は、行の文字列が text になっている項目 p の説明
+  （Markdown）を返す。
+- Completer: Complete(ctx, dir, text) は新しい行の補完で、行の文字列全体を置
+  き換える候補を返す。dir はその行が入るディレクトリ（まだ無いこともあ
+  る）、text はカーソルまでの文字列。more が真なら、エディタは入力が進むたびに
+  また聞く。
+
+Choice.Meaning が空なら、Guide の Choice ではファイラが Describe に聞く。
+
+------------------------------------------------------------------------------
+ほかの root へつなぐ                          *goda-filer-go-plugins-neighbor*
+
+入れ子（Nester、LocalNester）: 項目の中身がほかの root（|goda-filer-nest|）。
+入れ子の項目の下の行は、入れ子を持つバックエンドが Editor でも、その Edit
+に入らない。
+
+- Nester.Nest(p) は p が持つ root の spec を、1 通りの書き方で返す。
+- LocalNester.NestLocal(p) はローカルのディレクトリの絶対パスを返す（spec
+  ではない）。ファイラは、LocalRoot(dir) が ok を返す backend.LocalOpener
+  の domain でそれを開く。そういう opener がちょうど 1 つでなければ開けない。
+  ローカルのファイルの opener を包む opener は LocalOpener も実装し、受け持た
+  ない dir には ok を偽で返す。
+- バックエンドはどちらか 1 つだけを持つ。
+- 入れ子を持つ項目 p の中身は、見せるときもコピーするときも、持っている
+  root から読む（List(p) は呼ばれない）。
+- Nest と NestLocal は項目ごとに何度も聞かれるので、すぐ返す。
+- Editor でないバックエンドで入れ子を持つ項目を消すとき、ファイラは中身を消
+  しに行かず、その項目をふつうの項目と同じ手順（ゴミ箱、Purger の
+  RemoveAll、Remove）で消す。
+
+Neighbor: Enter(p) は、項目 p を開いたときに代わりに開くディレクトリの
+spec。Parent() は、バックエンドの一番上（""）の親の spec と、その親の中でこ
+こへつながる項目の名前。
+
+domain の名前はユーザーの設定が決めるので、spec を返す機能（Nest、Enter、
+Parent）に決め打ちで書かない。opener を作る関数の引数で受け取る。
+
+------------------------------------------------------------------------------
+一覧を分けて返す                                 *goda-filer-go-plugins-pager*
+>go
+	type Pager interface {
+		ListPages(ctx context.Context, dir string,
+			page func([]Entry) error) error
+	}
+<
+- 1 つの項目は page の 1 回の呼び出しにだけ入れる。
+- page がエラーを返したら一覧をやめて、そのエラーを返す。
+- Pager があっても List は呼ばれるので、List も一覧全体を返す。
+- Info.Ordered なら、page に渡す項目も、その呼び出しの順も表示する順にする。
+
+==============================================================================
+TRASHES AND MARKERS                              *goda-filer-go-plugins-trash*
+>go
+	type Trash interface {
+		Takes(b backend.Backend, p string) bool
+		Trash(ctx context.Context, b backend.Backend, p string) error
+	}
+
+	type Marker interface {
+		Marks(ctx context.Context, b backend.Backend, dir string,
+			names []string) (map[string]backend.Mark, error)
+	}
+<
+- Trash.Takes は何も変えてはいけない。
+- p はディレクトリのこともある。消すディレクトリは一番上の 1 つだけが渡るの
+  で、Trash は中身ごと移す。
+- b の任意の機能は backend.As で探す。ローカルのパスは
+  plugins.LocalPath(b, p) で得る。
+- Marker.Marks は印（|goda-filer-go-plugins-marks|）を names の名前をキーに
+  して返す。エラーは、印が無いのと同じに扱われる。
+- 遅いマーカーは plugins.Late(m) で包む。一覧はその印を長くは待たずに出て、
+  遅れた印は後から付く。
+
+ vim:tw=78:ts=8:noet:ft=help:norl:
