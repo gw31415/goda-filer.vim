@@ -3543,19 +3543,41 @@ end
 local files = {}
 M._files = files
 
--- The ID of the entry the buffer of each holds, where the backend gives
--- IDs (read: file.id, and what a write answers): buf -> id. A write is
--- refused when the file at the spec is another entry (a twin of its name,
--- or the entry read moved away from the spec), and a save that moves the
--- entry is followed by it (M._rename_files), whatever path it was read by
--- (a name or a Ref, "name@ID").
+-- The entry the buffer of each holds, where the backend gives IDs (read:
+-- file.id, and what a write answers): buf -> { id = ID, key = the key of
+-- its backend, name = its name }. A write is refused when the file at the
+-- spec is another entry (a twin of its name, or the entry read moved away
+-- from the spec), :write! writes it anew where it is gone and the spec
+-- ends with its name, and a save that moves the entry is followed by it
+-- (M._rename_files), whatever path it was read by (a name or a Ref,
+-- "name@ID"): by its ID in its backend (an ID is of one backend).
 local file_ids = {}
 M._file_ids = file_ids
 
--- The ID of the entry a write answered (nil for none).
-local function written_id(res)
+-- The last element of a spec or a path.
+local function base_of(p)
+  return (p or ''):match('[^/:]*$')
+end
+
+-- The entry a read or a write answered ({ id, key, name }; nil for an
+-- entry with no ID).
+local function id_of(res)
   local id = type(res) == 'table' and res.id
-  return type(id) == 'string' and id ~= '' and id or nil
+  if type(id) ~= 'string' or id == '' then
+    return nil
+  end
+  local name = res.name
+  if type(name) ~= 'string' or name == '' then
+    name = base_of(res.path)
+  end
+  return { id = id, key = type(res.key) == 'string' and res.key or nil, name = name }
+end
+
+-- The arguments of the write request of buf's own file: the ID, the
+-- name and :write! (anew), as strings and a boolean (no hole).
+local function write_args(buf, anew)
+  local fid = file_ids[buf]
+  return fid and fid.id or '', fid and fid.name or '', (anew and fid ~= nil) or false
 end
 
 -- Split text into lines, and the 'fileformat' and 'endofline' of it.
@@ -3624,7 +3646,7 @@ local function read_file(buf, cmdarg)
   local ok, file = pcall(req_wait, 'read', spec)
   file_ids[buf] = nil
   if ok then
-    file_ids[buf] = written_id(file)
+    file_ids[buf] = id_of(file)
   end
   if not ok and fresh[buf] then
     -- Not there yet: an empty buffer, as :edit of a new file.
@@ -3668,17 +3690,18 @@ local function read_file(buf, cmdarg)
   return true
 end
 
-local function write_file(buf, cmdarg)
+-- anew: :write! (made anew where it is gone, see file_ids).
+local function write_file(buf, cmdarg, anew)
   local name = host.buf_name(buf)
   host.buf_call(buf, function ()
     host.cmd('silent doautocmd <nomodeline> BufWritePre ' .. host.fn.fnameescape(name))
   end)
   local bytes = bytes_of(buf, 1, host.line_count(buf), cmdarg)
-  local ok, res = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes), file_ids[buf])
+  local ok, res = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes), write_args(buf, anew))
   if not ok then
     error('goda-filer: ' .. errmsg(res), 0)
   end
-  file_ids[buf] = written_id(res) or file_ids[buf]
+  file_ids[buf] = id_of(res) or file_ids[buf]
   fresh[buf] = nil
   host.bo[buf].modified = false
   host.buf_call(buf, function ()
@@ -3868,7 +3891,7 @@ attach = function (buf)
           end
           error('E13: File exists (add ! to override)' .. (note or ''), 0)
         end
-        write_file(buf, host.v.cmdarg)
+        write_file(buf, host.v.cmdarg, host.v.cmdbang == 1)
         renamed[buf], renamed_ids[buf] = nil, nil
         return
       end
@@ -3886,11 +3909,11 @@ attach = function (buf)
         if host.v.cmdbang ~= 1 then
           error('E140: Use ! to write partial buffer', 0)
         end
-        local ok, res = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes_of(buf, l1, l2, host.v.cmdarg)), file_ids[buf])
+        local ok, res = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes_of(buf, l1, l2, host.v.cmdarg)), write_args(buf, false))
         if not ok then
           error(errmsg(res), 0)
         end
-        file_ids[buf] = written_id(res) or file_ids[buf]
+        file_ids[buf] = id_of(res) or file_ids[buf]
         return
       end
       if own(ev.match) then
@@ -3950,7 +3973,7 @@ write_to = function (buf, spec, l1, l2, append)
   if not ok then
     error(errmsg(res), 0)
   end
-  return r, written_id(res)
+  return r, id_of(res)
 end
 
 -- :write, :saveas, :{range}write and :write >> of a goda-filer://{spec}
@@ -4003,22 +4026,46 @@ end
 -- The buffers of files of backends moved by a save follow them: the new
 -- spec and its name (a move to a local path makes it a buffer of that
 -- path). A buffer of an entry with an ID (file_ids) follows the move of
--- that ID (op.src_id), whatever path it was read by (the entry's name, or
--- its Ref "name@ID" where two entries have the name), and not the move of
--- another entry of the spec it has.
+-- that ID in its backend (op.src_id, op.src_key), whatever path it was
+-- read by (the entry's name, or its Ref "name@ID" where two entries have
+-- the name), and not the move of another entry of the spec it has; it
+-- then holds the ID of the entry where it went (op.dst_id: another, into
+-- another backend). A buffer of a file in a directory moved follows it
+-- by the directory's spec, or another spec of it (op.src_also: its Ref,
+-- or its name), and holds no ID that it cannot know after a move into
+-- another backend.
 function M._rename_files(ops)
   for _, op in ipairs(ops or {}) do
     if op.kind == 'move' and op.status == 'done' and op.src and op.dst then
+      local froms = { op.src }
+      for _, a in ipairs(op.src_also or {}) do
+        table.insert(froms, a)
+      end
+      local other = op.src_key ~= op.dst_key
       for b, sp in pairs(files) do
-        local id, src_id = file_ids[b], op.src_id ~= '' and op.src_id or nil
+        local fid, src_id = file_ids[b], op.src_id ~= '' and op.src_id or nil
         local rel
-        if id and src_id then
-          rel = id == src_id and ''
+        if fid and src_id then
+          rel = fid.id == src_id and (not fid.key or not op.src_key or fid.key == op.src_key) and ''
         else
           rel = sp == op.src and ''
         end
-        if not rel and util.startswith(sp, op.src .. '/') then
-          rel = sp:sub(#op.src + 1)
+        if not rel then
+          for _, from in ipairs(froms) do
+            if util.startswith(sp, from .. '/') then
+              rel = sp:sub(#from + 1)
+              break
+            end
+          end
+        end
+        if rel and fid then
+          if rel == '' and op.dst_id and op.dst_id ~= '' then
+            file_ids[b] = { id = op.dst_id, key = op.dst_key, name = base_of(op.dst) }
+          elseif other then
+            file_ids[b] = nil
+          elseif rel == '' then
+            fid.name = base_of(op.dst)
+          end
         end
         if rel and host.buf_valid(b) then
           local old = host.buf_name(b)
