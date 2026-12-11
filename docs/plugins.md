@@ -244,10 +244,13 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   new parent (`adopted`, so `info()` has it). The parent action asks the Go side
   for the parent at the press (`root`), so a host entered or expanded
   since the buffer was read counts. A session restores the buffer by the
-  root's spec; the hosts go at the end of the session file
-  (`SessionWritePost`, by buffer name: `M._session`), and are adopted
-  again as it is restored (`M._vias`: a buffer read already now, one
-  being read once it is read, a hidden one when it is read).
+  root's spec; the hosts go at the end of the session file, one line
+  that both legacy and Vim9 script read (`SessionWritePost` after a
+  session just written, by buffer name: `M._session_vias`, with the hidden
+  buffers of the session restored last that are not read yet), and are
+  adopted again as it is restored (`M._vias`, by buffer number: a buffer
+  read already now, one being read once it is read, a hidden one when it
+  is read, by the asynchronous `adopt` after its listing).
 - The parent of a nested root is the host's parent (`Session.parentOf`),
   also when the root is opened by its own spec: the host that opened it
   last in the session (a listing, an expand or an open), when two hold the

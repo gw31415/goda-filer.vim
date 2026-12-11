@@ -28,7 +28,7 @@ let s:write_buf = "require('goda_filer')._write(_A[1], _A[2], 1, _A[3])"
 let s:write = "require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4])"
 let s:write_append = "require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4], true)"
 let s:restore = "require('goda_filer')._restore()"
-let s:session = "require('goda_filer')._session()"
+let s:session = "require('goda_filer')._session_vias()"
 if !has('nvim')
   call goda_filer#internal#host#for_vim(s:, ['read', 'file_read', 'write_buf', 'write', 'write_append', 'restore', 'session'])
 endif
@@ -60,25 +60,36 @@ augroup goda_filer
   autocmd SessionLoadPost * ++nested
         \ if !empty(filter(getwininfo(), {_, w -> bufname(w.bufnr) =~# '^goda-filer://'}))
         \ | call luaeval(s:restore) | endif
-  " A session written (:mksession, and :restart, which writes one): the
-  " entries the roots of its filer buffers were entered by go at its end,
-  " so that a root restored goes back to its entry (|goda-filer-nest|).
+  " A session written (:mksession): the entries the roots of its filer
+  " buffers were entered by go at its end, so that a root restored goes
+  " back to its entry (|goda-filer-nest|).
+  if exists('##SessionWritePre')
+    autocmd SessionWritePre * let s:session_pre = 1
+  endif
   autocmd SessionWritePost * call s:session_written()
 augroup END
 
 function s:session_written() abort
-  if empty(filter(getbufinfo(), {_, b -> b.name =~# '^goda-filer://'}))
+  " Vim gives SessionWritePost after :mkview, :mkvimrc and a :mksession
+  " that failed too (Neovim gives SessionWritePre only before a session is
+  " written), and sets v:this_session only when it writes one: only a
+  " session file just written, which ends with its modeline, is added to.
+  let pre = !exists('##SessionWritePre') || get(s:, 'session_pre', 0)
+  let s:session_pre = 0
+  let file = v:this_session
+  if !pre || file ==# '' || !filewritable(file) || getftime(file) < localtime() - 2
+        \ || get(readfile(file, '', -1), 0, '') !~# '^["#] vim: set ft=vim :$'
+        \ || empty(filter(getbufinfo(), {_, b -> b.name =~# '^goda-filer://'}))
     return
   endif
   let vias = luaeval(s:session)
   if empty(vias)
     return
   endif
-  call writefile([
-        \ '" goda-filer: the entries that the roots of its buffers were entered by',
-        \ 'if exists(''g:loaded_goda_filer'')',
-        \ '  call goda_filer#internal#session#vias(' . string(vias) . ')',
-        \ 'endif'], v:this_session, 'a')
+  " One line, of both legacy Vim script and Vim9 script (a session of Vim
+  " may be either). The name of the function is kept: sessions call it.
+  call writefile(['silent! call goda_filer#internal#session#vias(json_decode('
+        \ . string(json_encode(vias)) . '))'], file, 'a')
 endfunction
 
 function s:renamed(buf) abort
