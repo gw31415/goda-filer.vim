@@ -227,10 +227,18 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   the background), and `RootInfo.spec` is the root's: the Lua side names
   the buffer by it once it is read, so one buffer shows a root however it
   was reached (`<CR>` on the host, `:edit` of the host's spec). `Resolve`
-  gives the spec of the root the host holds (`Resolved.Nest`, not opened)
-  to find a buffer that shows it already. A host is a directory whatever
-  its own type. Nests of nests are followed (`unnest`, at most 32 deep;
-  a ring stops at the first root reached again).
+  gives the spec of the root the host holds itself (`Resolved.Nest`, not
+  opened): the Lua side finds a buffer that shows it already by it, and
+  names a new buffer by it from the start, taking the place of a buffer
+  that only holds that name (a session's `:badd`). So `Nester.Nest` gives
+  the spec as `Resolve` writes it. A host is a directory whatever its own
+  type, even one whose root cannot be opened (`Open` says why). Nests of
+  nests are followed (`unnest`, at most 32 deep; a ring stops at the first
+  root reached again); `Resolved.Nest` names only the first, so a root
+  reached through two hosts may get a second buffer (`goda-filer:///2/…`).
+  The Lua side keeps the host's spec (`via`) and opens the buffer by it
+  again when the Go side starts again, so that the parent stays the
+  host's; a session restores the buffer by the root's spec.
 - The parent of a nested root is the host's parent (`Session.parentOf`),
   also when the root is opened by its own spec: the host that opened it
   last in the session (a listing, an expand or an open), when two hold the

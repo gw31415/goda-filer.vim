@@ -1606,6 +1606,11 @@ show_opened = function (buf, st, page, was, restored, hidden, reason, merged)
   bufs[buf].name = host.buf_name(buf)
   -- An entry that holds the root of another backend was opened: the
   -- buffer is the root's, named by its spec (and goes by it from now).
+  -- The entry is kept (via), to be opened by it again when the Go side
+  -- starts again (M._rehost), so that the root's parent stays the entry's.
+  if page.root.spec and page.root.spec ~= st.spec then
+    st.via = st.spec
+  end
   root_moved(st, page.root)
   rename_moved({ buf })
   warn_bad(page.root.bad_names)
@@ -1632,7 +1637,7 @@ function M._rehost()
       if host.bo[b].modified then
         table.insert(lost, host.buf_name(b))
       end
-      load(b, st.spec, 'reload')
+      load(b, st.via or st.spec, 'reload')
     else
       bufs[b] = nil
     end
@@ -1651,7 +1656,8 @@ end
 
 -- The spec written the one way ("local:~/src" -> "local:/home/me/src"),
 -- and what it names: {spec, dir, local_path, nest} (nest: the spec of the
--- root an entry holds, which opening spec shows; not opened here). nil and
+-- root an entry holds itself, not opened here; opening spec shows it, or
+-- the root that one holds in turn). nil and
 -- an error when it cannot be opened. A spec always names its backend
 -- ("domain:path").
 function M.resolve(spec)
@@ -1720,15 +1726,28 @@ local function bufname(target)
   return M._scheme .. target.spec
 end
 
+-- A buffer that only holds its name (a hidden one of a session, added
+-- with :badd, or one whose read failed): no filer or file buffer, unedited
+-- and in no window. A filer buffer that is to have that name takes it.
+local function leftover(o)
+  return not bufs[o] and not (M._files and M._files[o]) and not host.bo[o].modified
+    and #host.fn.win_findbuf(o) == 0 and (not host.buf_loaded(o) or host.bo[o].buftype == 'nofile')
+end
+
 -- A name for spec that no buffer has: the first of n = 1, 2, ... (only 1
--- unless new).
-local function free_name(target, new)
+-- unless new). own: the buffer that is to have the name, whose own name is
+-- free for it, as is the first name when a leftover holds it (wiped).
+local function free_name(target, new, own)
   local n = 1
   local last
   while true do
     target.n = n
     local name = bufname(target)
-    if not new or not buf_named(name) then
+    local o = new and buf_named(name)
+    if o and own and o ~= own and n == 1 and leftover(o) and pcall(host.wipe_buf, o) then
+      o = nil
+    end
+    if not o or o == own then
       return name
     end
     if name == last or n > 99 then
@@ -1799,12 +1818,16 @@ rename_moved = function (list)
     local st = bufs[b]
     gone[host.buf_name(b)] = true
     gone[old] = true
-    local ok, name = pcall(free_name, target(b), true)
-    if not ok or not set_name(b, name) then
+    local ok, name = pcall(free_name, target(b), true, b)
+    if ok and name == host.buf_name(b) then
+      -- Named so already (a nest, named by its root before it was read).
+    elseif not ok or not set_name(b, name) then
       set_name(b, old)
     end
     st.name = host.buf_name(b)
-    attach_lsp(b)
+    if not lsp_uris[b] then
+      attach_lsp(b)
+    end
   end
   wipe(gone)
 end
@@ -2004,7 +2027,9 @@ local function open_dir(spec, opts, moving, ready)
       end
     end
   end
-  local name = free_name({ spec = spec, dir = true }, opts.new)
+  -- (An entry that holds a root: the buffer is named by the root from the
+  -- start, and takes the place of a buffer that only holds that name.)
+  local name = free_name({ spec = r.nest or spec, dir = true }, opts.new)
   local stand = standin(opts.replace)
   local into = stand or moving and not opts.new and reusable(spec) or nil
   if into and not buf_named(name) then

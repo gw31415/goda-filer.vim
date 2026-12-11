@@ -302,7 +302,9 @@ domain の名前によらず開くので、そのための設定は要らない�
 |<Plug>(goda-filer-open)| で入ると相手の root そのもののバッファを開き、名前
 はその root の spec になる（項目の spec を |:edit| しても同じ）。
 |<Plug>(goda-filer-parent)| は項目の親に戻る。入れ子で見た root をその spec
-で開いたときも、親は項目の親になる。
+で開いたときも、親は項目の親になる。セッション（|:mksession|）から戻した
+バッファは root の spec で開くので、項目をもう一度開くか展開するまでは、親は
+root そのものの親になる。
 
                                                            *goda-filer-indent*
 ファイラの 'indentexpr'（indent/goda_filer.vim）は、開いたディレクトリの行で
@@ -459,7 +461,9 @@ open({spec} [, {opts}])
 	{opts}:
 	  new		{spec} が開いていても新しいバッファに開く
 	  buf		{spec} をこのバッファに読み、ウィンドウには触れない。
-			自分の |BufReadCmd| から使う
+			自分の |BufReadCmd| から使う。root を入れ子に持つ項
+			目（|goda-filer-nest|）なら、ファイラのバッファと同
+			じくバッファの名前をその root の spec にする
 	  replace	今のウィンドウの、ディレクトリの代わりのバッファ
 			（|goda-filer-netrw|）
 
@@ -490,9 +494,10 @@ lsp_info()
                                                         *goda_filer.resolve()*
 resolve({spec})
 	{spec} を 1 通りの書き方にしたものと、それが何か: {spec, exists, dir,
-	local_path, nest}。nest は、その項目が入れ子に持つ root の spec
-	（|goda-filer-nest|）で、{spec} を開くとその root が出る（ここでは開かな
-	い）。そういう項目はディレクトリとする。失敗したら nil とエラー。
+	local_path, nest}。nest は、その項目そのものが入れ子に持つ root の
+	spec（|goda-filer-nest|。ここでは開かない）で、{spec} を開くとその root
+	か、その root がさらに持つ root が出る。そういう項目はディレクトリとす
+	る。失敗したら nil とエラー。
 
                                                            *goda_filer.info()*
 info([{buf}])

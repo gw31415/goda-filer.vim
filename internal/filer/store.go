@@ -360,10 +360,12 @@ type Resolved struct {
 	Dir       bool   `json:"dir"`
 	Exists    bool   `json:"exists"`
 	LocalPath string `json:"local_path,omitempty"`
-	// Nest: the spec of the root that the entry holds (backend.Nester,
-	// backend.LocalNester), as its backend gives it: the entry opens as
-	// that root (Open), so a buffer of it shows the entry already. Not
-	// opened here: Resolve stays quick.
+	// Nest: the spec of the root that the entry holds itself
+	// (backend.Nester, backend.LocalNester), as its backend gives it: the
+	// entry opens as that root (Open), so a buffer of it shows the entry
+	// already. Only the first: when that root holds another in turn, the
+	// entry opens as the last (unnest), which only the open names
+	// (RootInfo). Not opened here: Resolve stays quick.
 	Nest string `json:"nest,omitempty"`
 }
 
@@ -381,8 +383,13 @@ func (s *Session) Resolve(ctx context.Context, spec string) (Resolved, error) {
 	if e, err := r.B.Stat(ctx, r.Dir); err == nil {
 		out.Dir = e.Type == backend.Dir || e.LinkDir
 		out.Exists = true
-		if nest, ok, err := s.holds(r.B, r.Dir); ok && err == nil {
-			out.Dir, out.Nest = true, nest
+		if nest, ok, err := s.holds(r.B, r.Dir); ok {
+			// (One that cannot be opened is still a directory: Open says
+			// why.)
+			out.Dir = true
+			if err == nil {
+				out.Nest = nest
+			}
 		}
 	} else if !isNotExist(err) {
 		return Resolved{}, fmt.Errorf("%s: %w", spec, err)

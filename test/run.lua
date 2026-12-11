@@ -3286,6 +3286,45 @@ run('a nest entered unopened is opened in the background, in the root\'s buffer'
   end
 end)
 
+run('a nest: a buffer that only holds the root\'s name is taken over; a new Go side keeps the parent', function ()
+  local dir = tmp .. '/nest3'
+  write(dir, { 'box.nest/a', 'top' })
+  local root = 'goda-filer:///slowopen:' .. dir .. '/box.nest'
+  local function named()
+    return #vim.tbl_filter(function (b)
+      return vim.api.nvim_buf_get_name(b):find(dir .. '/box.nest', 1, true) ~= nil
+    end, vim.api.nvim_list_bufs())
+  end
+  -- A hidden buffer of the root's name, not read (a session's :badd).
+  vim.cmd('badd ' .. vim.fn.fnameescape(root))
+  local buf = filer.open('nest:' .. dir)
+  vim.api.nvim_win_set_cursor(0, { find(buf, 'box.nest/'), 0 })
+  act.open()
+  vim.wait(4000, function () return not loading() end, 10)
+  check('held name: named by the root', vim.api.nvim_buf_get_name(0), root)
+  check('held name: one buffer', named(), 1)
+  check('held name: the root', shown(0), { 'a' })
+  local rb = vim.api.nvim_get_current_buf()
+  -- The Go side started again (any request reads the buffers again): the
+  -- root is opened by the entry, so its parent is still the entry's.
+  vim.fn['goda#stop']('filer')
+  filer.resolve('nest:' .. dir)
+  vim.wait(4000, function () return not loading() end, 10)
+  check('new Go side: the same name', vim.api.nvim_buf_get_name(rb), root)
+  check('new Go side: the root', shown(rb), { 'a' })
+  check('new Go side: its spec', filer.info(rb).spec, 'slowopen:' .. dir .. '/box.nest')
+  vim.cmd('buffer ' .. rb)
+  act.parent()
+  vim.wait(4000, function () return not loading() end, 10)
+  check('new Go side: parent the entry\'s', vim.api.nvim_buf_get_name(0), 'goda-filer:///nest:' .. dir)
+  vim.cmd('enew!')
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(b):find(dir, 1, true) then
+      vim.api.nvim_buf_delete(b, { force = true })
+    end
+  end
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')
