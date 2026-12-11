@@ -1345,7 +1345,17 @@ func (s *Session) Write(ctx context.Context, spec string, data []byte, id string
 	s.mu.Lock()
 	s.listed = map[string][]backend.Entry{}
 	s.mu.Unlock()
-	return e.ID, err
+	if err != nil {
+		return "", err
+	}
+	if e.ID == "" && id != "" {
+		// (A Put that does not tell it: the ID the next write is checked
+		// with, which an update may have changed.)
+		if e, err := r.B.Stat(ctx, r.Dir); err == nil {
+			return e.ID, nil
+		}
+	}
+	return e.ID, nil
 }
 
 // pathless: the entries of es (by index) that a path does not name alone:
