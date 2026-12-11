@@ -285,6 +285,13 @@ func (r *run) do(p *Plan) error {
 			}
 			s.moved(n.Key, n.Path, key, pl.final)
 			delete(r.pending, n.ID)
+			if op.SrcID != "" {
+				// The ID there now (another, a copy into another
+				// backend), for a buffer that follows the move.
+				if e, err := s.backends[key].Stat(r.ctx, pl.final); err == nil {
+					op.DstID = e.ID
+				}
+			}
 		case kCopy:
 			if r.brought[pl] && r.there(key, pl.final) {
 				break // brought by the line it is in, copied

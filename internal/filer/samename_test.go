@@ -793,3 +793,43 @@ func TestSameNamesWriteAnew(t *testing.T) {
 	refused("twins:"+dir+"/c.txt@5", opts(c, true), ":saveas {name} writes it elsewhere")
 	eq(t, list(t, dir), []string{"a.txt", "b.txt#4", "b.txt#9"})
 }
+
+// A move tells the keys of the backends it is between, and the ID of the
+// entry where it went (another, into another backend: a copy), for the
+// buffers that follow it; and the other paths of the entry the session
+// knows (its Ref, read while its name was of two), for the buffers of
+// files in it read by them.
+func TestSameNamesMoveOps(t *testing.T) {
+	dir, out := t.TempDir(), t.TempDir()
+	tree(t, dir, "e#1/x.txt#2", "e#3/y.txt#4", "a.txt#5")
+	s := twinsSession(true)
+	b := openSpec(t, s, 1, "twins:"+dir)
+	eq(t, b.shown(), []string{"e/", "e/", "a.txt"})
+	ref := b.idAt(b.nth("e/", 1))
+	if sp := s.Entries([]int{ref})[0].Spec; !strings.HasSuffix(sp, "/e@1") {
+		t.Fatal(sp)
+	}
+	// e#3 gone: e is e#1's name alone, and its Ref is known still.
+	if err := os.RemoveAll(dir + "/e#3"); err != nil {
+		t.Fatal(err)
+	}
+	b.render()
+	b.rename(b.find("e/"), "f/")
+	op := moveOp(t, save(t, s, b))
+	if op.SrcID != "1" || op.DstID != "1" || op.SrcKey == "" || op.SrcKey != op.DstKey {
+		t.Fatalf("op: %+v", op)
+	}
+	if !slices.Equal(op.SrcAlso, []string{"twins:" + dir + "/e@1"}) {
+		t.Fatalf("also: %q", op.SrcAlso)
+	}
+	// Into another backend: another entry there.
+	l := openSpec(t, s, 2, "local:"+out)
+	b.render()
+	line := strings.TrimSpace(b.lines[b.find("a.txt")])
+	b.del("a.txt")
+	l.add(line)
+	op = moveOp(t, save(t, s, b, l))
+	if op.SrcID != "5" || op.DstID != "" || op.SrcKey == op.DstKey {
+		t.Fatalf("op: %+v", op)
+	}
+}

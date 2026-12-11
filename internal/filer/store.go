@@ -283,15 +283,10 @@ func (s *Session) lookup(key, p string) *Node {
 // that other path are left: a listing makes them again.) Locked.
 func (s *Session) follow(key, from, key2, to string) {
 	m := s.lookup(key, from)
-	if m == nil || m.EntryID == "" {
+	if m == nil {
 		return
 	}
-	var alias []string
-	for _, n := range s.nodes {
-		if n != m && n.Key == key && n.EntryID == m.EntryID && !backend.Within(n.Path, from) {
-			alias = append(alias, n.Path)
-		}
-	}
+	alias := s.aliases(m)
 	for _, v := range s.views {
 		r := s.nodes[v.Root]
 		if r == nil || r.Key != key {
@@ -308,6 +303,26 @@ func (s *Session) follow(key, from, key2, to string) {
 			break
 		}
 	}
+}
+
+// aliases are the other paths of the entry of m that the session knows,
+// by its ID (Node.EntryID): its Ref where it is of a name of its own now,
+// or its name where a Ref is its path now (backend.Entry.Ref). Not a path
+// that is another entry's now (a node that is no more the node of its
+// path, line), nor one in m. Sorted. Locked.
+func (s *Session) aliases(m *Node) []string {
+	if m.EntryID == "" {
+		return nil
+	}
+	var out []string
+	for _, n := range s.nodes {
+		if n != m && n.Key == m.Key && n.EntryID == m.EntryID && !backend.Within(n.Path, m.Path) &&
+			s.byPath[pathKey(n.Key, n.Path)] == n.ID {
+			out = append(out, n.Path)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // moved records that (key, from) is now (key2, to), with what is in it.
@@ -1369,8 +1384,9 @@ type WriteOpts struct {
 }
 
 // Written is the entry Write wrote: its ID (backend.Entry.ID; "" for
-// none), the key of its backend (for a buffer to tell its entry from an
-// entry of another backend with the ID), and its name.
+// none), the key of its backend (that of Op.SrcKey, for a buffer to
+// tell its entry from an entry of another backend with the ID), and its
+// name.
 type Written struct {
 	ID   string `json:"id,omitempty"`
 	Key  string `json:"key"`

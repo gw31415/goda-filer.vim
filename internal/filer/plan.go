@@ -44,7 +44,21 @@ type Op struct {
 	// backend gives one: what a buffer of the file (one read by another
 	// path of it, a Ref or its name) follows a move by.
 	SrcID string `json:"src_id,omitempty"`
-	Dir   bool   `json:"dir"`
+	// SrcKey and DstKey are the keys of the backends of Src and Dst
+	// (File.Key): an ID is of the entry in its backend alone.
+	SrcKey string `json:"src_key,omitempty"`
+	DstKey string `json:"dst_key,omitempty"`
+	// DstID is the ID of the entry at Dst once a move is done, when its
+	// backend gives one: SrcID's, or another when the move was a copy
+	// and a remove (into another backend), for a buffer that follows the
+	// move to write over.
+	DstID string `json:"dst_id,omitempty"`
+	// SrcAlso are the other specs that the session knows the entry of a
+	// move by (its Ref, where its name was of two entries when it was
+	// read; its name, where it is of two now): a buffer of a file in it,
+	// read by one of them, follows it too.
+	SrcAlso []string `json:"src_also,omitempty"`
+	Dir     bool     `json:"dir"`
 	// Note: what an edit does, as its backend.Editor says it; a warning.
 	Note string `json:"note,omitempty"`
 	// Undoable: an edit that can be undone.
@@ -508,7 +522,7 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		if pl.edited || pl.frozen {
 			continue
 		}
-		op := &Op{pl: pl, Dir: pl.dir, Dst: s.display(pl.key, pl.final)}
+		op := &Op{pl: pl, Dir: pl.dir, Dst: s.display(pl.key, pl.final), DstKey: pl.key}
 		switch pl.kind {
 		case kNew:
 			op.Kind = "create"
@@ -521,8 +535,11 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		}
 		if pl.id != 0 {
 			op.node = s.nodes[pl.id]
-			op.Src, op.SrcID = s.display(op.node.Key, op.node.Path), op.node.EntryID
+			op.Src, op.SrcID, op.SrcKey = s.display(op.node.Key, op.node.Path), op.node.EntryID, op.node.Key
 			if op.Kind == "move" {
+				for _, a := range s.aliases(op.node) {
+					op.SrcAlso = append(op.SrcAlso, s.display(op.node.Key, a))
+				}
 				if err := s.dirWritable(ctx, op.node.Key, backend.Parent(op.node.Path), op.Src); err != nil {
 					ps.at(pl, "read-only", err.Error())
 				}
@@ -574,7 +591,7 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 				}
 			}
 		}
-		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), SrcID: n.EntryID, Dir: n.isDir(), node: n, SrcLocal: s.localPath(n.Key, n.Path)}
+		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), SrcID: n.EntryID, SrcKey: n.Key, Dir: n.isDir(), node: n, SrcLocal: s.localPath(n.Key, n.Path)}
 		for _, t := range s.opts.Trashes {
 			if t.Takes(s.backends[n.Key], n.Path) {
 				op.Kind, op.trash = "trash", t
