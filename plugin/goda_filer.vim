@@ -88,8 +88,14 @@ function s:session_written() abort
   " One line, of both legacy Vim script and Vim9 script (a session of Vim
   " may be either). It comes after the session's own SessionLoadPost (the
   " plugin loaded by then, lazily too), when its windows are all made.
-  call writefile(['silent! call goda_filer#internal#session#restore(json_decode('
-        \ . string(json_encode(state)) . '))'], file, 'a')
+  " (A name json_encode() refuses: nothing is added.)
+  try
+    let line = 'silent! call goda_filer#internal#session#restore(json_decode('
+          \ . string(json_encode(state)) . '))'
+  catch
+    return
+  endtry
+  call writefile([line], file, 'a')
 endfunction
 
 " A session restored: the filer buffers of its windows read.

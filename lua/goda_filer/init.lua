@@ -1554,7 +1554,7 @@ local function session_view_back(win, buf)
   if above then
     v.topline = math.max(1, v.lnum - above)
   end
-  host.win_call(win, function () host.fn.winrestview(v) end)
+  pcall(host.win_call, win, function () host.fn.winrestview(v) end)
 end
 
 -- The entry kept for the buffer buf by a session restored, taken.
@@ -1599,6 +1599,12 @@ load = function (buf, spec, reason, ready, via)
     end
     st.reading = nil
     if err then
+      -- (A session's view is not given to a read of later.)
+      for w, p in pairs(session_views) do
+        if p.buf == buf then
+          session_views[w] = nil
+        end
+      end
       -- (What came of it goes with it.)
       if l and host.buf_loaded(buf) then
         view.reset(buf, {})
@@ -4348,10 +4354,11 @@ end
 -- :file and no cursor: vias, the entries the roots of the buffers were
 -- entered by (via), by the names of those buffers (the name, the root's
 -- spec, says nothing of the entry); views, the cursor and the view
--- (winsaveview()) and the entry under the cursor of each window of a filer
--- buffer that the session keeps (with "blank" in 'sessionoptions'), of the
--- tabs it keeps (all with "tabpages", the current one otherwise: tab 0),
--- each by its place among the windows of its tab that show its buffer. A buffer or a window of a session restored that is
+-- (winsaveview()) and the entry under the cursor of each window of a
+-- filer buffer that the session keeps (with "blank" in 'sessionoptions'),
+-- of the tabs it keeps (all with "tabpages", the current one otherwise:
+-- tab 0), each by its place among the windows of its tab that show its
+-- buffer. A buffer or a window of a session restored that is
 -- not read yet keeps them too. Nil: nothing to keep.
 function M._session_state()
   local vias, n = {}, 0
@@ -4381,6 +4388,26 @@ function M._session_state()
   table.sort(wins, function (a, b)
     return a.tabnr < b.tabnr or (a.tabnr == b.tabnr and a.winnr < b.winnr)
   end)
+  -- The paths of the entries of a buffer by line (one request a buffer;
+  -- none once the Go side has stopped, as a session written may be the
+  -- last thing before the editor quits).
+  local paths = {}
+  local function path_at(b, lnum)
+    if seen_gone() then
+      return nil
+    end
+    if not paths[b] then
+      paths[b] = {}
+      for _, e in ipairs((M.entries(b))) do
+        if e.lnum and type(e.path) == 'string' then
+          paths[b][e.lnum] = e.path
+        end
+      end
+    end
+    local p = paths[b][lnum]
+    -- (A name that is not UTF-8 is not kept: json_encode() refuses it.)
+    return p and pcall(host.fn.json_encode, p) and p or nil
+  end
   local seen = {}
   for _, w in ipairs(wins) do
     local b, win = w.bufnr, w.winid
@@ -4395,8 +4422,7 @@ function M._session_state()
         view, entry = p.view, p.entry
       elseif st.opened then
         view = host.win_call(win, function () return host.fn.winsaveview() end)
-        local e = M.entry(b, view.lnum)
-        entry = e and e.path or nil
+        entry = path_at(b, view.lnum)
       end
       if view then
         table.insert(views, { tab = tabs and w.tabnr or 0, nth = seen[k], name = name, view = view, entry = entry })

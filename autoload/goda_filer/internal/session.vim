@@ -1,6 +1,7 @@
 " Internal: the line that a session written ends with
-" (plugin/goda_filer.vim) calls this as the session is restored. Its name
-" is kept, as sessions written already call it.
+" (plugin/goda_filer.vim) calls restore() as the session is restored; vias()
+" is kept for sessions written by earlier versions. Their names are kept, as
+" sessions written already call them.
 
 let s:restore = "require('goda_filer')._restore(_A)"
 if !has('nvim')
