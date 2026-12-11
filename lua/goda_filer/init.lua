@@ -1066,7 +1066,7 @@ local rename_moved
 local function warn_bad(n)
   if (n or 0) > 0 then
     notify(
-      ('%d entries are not shown: their names are not UTF-8, hold a line break, or are given to two entries of one directory'):format(n),
+      ('%d entries are not shown: their names are not UTF-8, hold a line break, or are given to two entries of one directory that the backend cannot tell apart'):format(n),
       host.levels.WARN
     )
   end
@@ -2802,8 +2802,8 @@ end
 
 -- What the filer buffer buf (the current buffer by default) shows: {spec,
 -- domain, key, path, backend, read_only, labeled, parent, parent_name,
--- local_path, show_hidden, hidden_count, bad_names, bad_count}, as it was
--- last read; nil when buf is not a filer buffer. spec is "domain:" .. key .. path.
+-- parent_id, local_path, show_hidden, hidden_count, bad_names, bad_count},
+-- as it was last read; nil when buf is not a filer buffer. spec is "domain:" .. key .. path.
 function M.info(buf)
   buf = bufnr(buf)
   local st = is_filer(buf) and bufs[buf]
@@ -3041,10 +3041,10 @@ function actions.parent()
   if not (root and root.parent) then
     return
   end
-  local name = root.parent_name
+  local name, id = root.parent_name, root.parent_id
   open_dir(root.parent, {}, true, function (nb)
     if name then
-      view.cursor_to_name(nb, name, bufs[nb] and bufs[nb].meta)
+      view.cursor_to_name(nb, name, bufs[nb] and bufs[nb].meta, id)
     end
   end)
 end
@@ -4215,7 +4215,7 @@ end
 function M._adopted(buf, root)
   local st = bufs[buf]
   if st and st.root and type(root) == 'table' and root.spec == st.root.spec then
-    st.root.parent, st.root.parent_name = root.parent, root.parent_name
+    st.root.parent, st.root.parent_name, st.root.parent_id = root.parent, root.parent_name, root.parent_id
   end
 end
 

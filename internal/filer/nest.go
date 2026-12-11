@@ -134,6 +134,7 @@ func (s *Session) openNest(ctx context.Context, n *Node, unlock bool) (*Node, er
 	}
 	s.backends[r.Key] = r.B
 	t := s.node(r.Key, r.Dir, backend.Dir, e.LinkDir)
+	t.named(e)
 	s.nests[id] = nest{spec: spec, root: t.ID}
 	s.nestOf[t.ID] = id
 	return t, nil
@@ -215,6 +216,7 @@ func (s *Session) Adopt(ctx context.Context, buf int, via string) bool {
 		typ = backend.Dir
 	}
 	n := s.node(r.Key, r.Dir, typ, e.LinkDir)
+	n.named(e)
 	root, err := s.unnest(ctx, n)
 	v, ok := s.views[buf]
 	if err != nil || !ok || root.ID != v.Root {
@@ -271,11 +273,12 @@ func (s *Session) hostOf(id int) *Node {
 }
 
 // parentOf is the spec of the directory that holds the node n, with the
-// name of n there: the parent of its path, else the parent the backend
-// gives its root (backend.Neighbor), else, for a nested root, the parent
-// of its host. Where roots nest each other (A: holds B:, B: holds A:),
-// it goes up no further than once. Locked.
-func (s *Session) parentOf(n *Node) (spec, name string, ok bool) {
+// name of n there, and the entry there that is n (or its host; 0 for
+// none known): the parent of its path, else the parent the backend gives
+// its root (backend.Neighbor), else, for a nested root, the parent of its
+// host. Where roots nest each other (A: holds B:, B: holds A:), it goes
+// up no further than once. Locked.
+func (s *Session) parentOf(n *Node) (spec, name string, id int, ok bool) {
 	for seen := map[int]bool{n.ID: true}; ; {
 		h := s.hostOf(n.ID)
 		if h == nil || seen[h.ID] {
@@ -285,12 +288,13 @@ func (s *Session) parentOf(n *Node) (spec, name string, ok bool) {
 		n = h
 	}
 	if n.Path != "" {
-		return s.display(n.Key, backend.Parent(n.Path)), backend.Base(n.Path), true
+		return s.display(n.Key, backend.Parent(n.Path)), n.Name, n.ID, true
 	}
 	if nb, ok := backend.As[backend.Neighbor](s.backends[n.Key]); ok {
-		return nb.Parent()
+		spec, name, ok := nb.Parent()
+		return spec, name, 0, ok
 	}
-	return "", "", false
+	return "", "", 0, false
 }
 
 // forgetNests forgets the nests of the node id, gone.

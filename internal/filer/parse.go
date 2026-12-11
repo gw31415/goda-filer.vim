@@ -2,7 +2,6 @@ package filer
 
 import (
 	"fmt"
-	"path"
 	"strconv"
 	"strings"
 
@@ -26,9 +25,13 @@ type pline struct {
 	kind kind
 	// key and final: the backend the line is in, and the path it ends
 	// at there: the directory it is in (cdir, of the line above it: the
-	// root of the view for none) joined with its name. A line under the
-	// entry of a nest is in the root nested (another backend).
+	// root of the view for none) joined with its name, or, for its entry
+	// where it was in the line above it (carried), with the element of
+	// its path (a Ref, backend.Entry.Ref). A line under the entry of a
+	// nest is in the root nested (another backend). real is the name it
+	// ends with.
 	key, final string
+	real       string
 	cdir       string
 	cnode      int // the node of the directory it is in (0: a new one)
 
@@ -184,6 +187,13 @@ func (s *Session) parseLines(v *View, lines []string, labels map[int]string, ps 
 			pl.bad = true
 		}
 		pl.final = backend.Join(pl.cdir, pl.name)
+		pl.real = backend.Base(pl.final)
+		if s.carried(pl) {
+			// Its entry where it was: by its own path still, which tells
+			// it from another entry of its name.
+			n := s.nodes[pl.id]
+			pl.final, pl.real = backend.Join(pl.cdir, backend.Base(n.Path)), n.Name
+		}
 		pl.inKey, pl.inDir, pl.inNode = pl.key, pl.final, pl.id
 		if n, ok := s.nodes[pl.id]; ok && pl.id != 0 {
 			if _, nests := s.nestSpec(n); nests {
@@ -210,7 +220,7 @@ func (s *Session) parseNormal(v *View, pl *pline, text string, ps *problems) {
 	// too ("trail "): only typed text is trimmed.
 	if n, ok := s.nodes[pl.id]; ok && pl.id != 0 {
 		raw := strings.TrimRight(text, "\r")[pl.col:]
-		base := path.Base(n.Path)
+		base := n.Name
 		if raw == base || n.isDir() && raw == base+"/" {
 			pl.name, pl.endCol = base, pl.col+len(base)
 		}
@@ -250,7 +260,7 @@ func (s *Session) parseEdited(v *View, pl *pline, text string, labels map[int]st
 	default:
 		pl.dir, pl.old = n.isDir(), n.Label
 		if v.Labeled {
-			pl.name = backend.Base(n.Path)
+			pl.name = n.Name
 		} else if err := checkName(pl.name); err != nil {
 			ps.at(pl, "bad-name", err.Error())
 		}
@@ -277,7 +287,7 @@ func (s *Session) parseFrozen(pl *pline, text string, labeled bool, ps *problems
 		pl.id = 0
 		return
 	}
-	pl.dir, pl.name = n.isDir(), backend.Base(n.Path)
+	pl.dir, pl.name = n.isDir(), n.Name
 	raw := strings.TrimRight(text[pl.col:], "\r \t")
 	want := backend.FirstLine(n.Label)
 	if !labeled {

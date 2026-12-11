@@ -573,6 +573,20 @@ func (r *run) ensureFree(key, p string, self *Node) error {
 	if isNotExist(err) {
 		return nil
 	}
+	if errors.Is(err, fs.ErrExist) {
+		// The name is two entries' (backend.Entry.Ref): each moved out of
+		// the way, if each is still to move elsewhere.
+		ns, _, known := r.s.occupants(r.ctx, key, p)
+		if !known || slices.ContainsFunc(ns, func(n *Node) bool { return !r.pending[n.ID] }) {
+			return fmt.Errorf("%s: %w", r.s.display(key, p), err)
+		}
+		for _, n := range ns {
+			if err := r.evict(n, backend.Parent(p)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -715,16 +729,16 @@ func (r *run) copyIn(ctx context.Context, g *errgroup.Group, k1 string, b1 backe
 	if err != nil {
 		return err
 	}
-	// Two entries of one name are one path: the copy would read one of
-	// them twice and leave the other out. Said before anything is made.
+	// Two entries of one name would be copied to one path: the second
+	// copy would find the first there. Said before anything is made.
 	for name := range repeated(es) {
-		return fmt.Errorf("%s holds two entries named %q, which a path cannot tell apart: %w", r.s.display(k1, p1), name, backend.ErrNotSupported)
+		return fmt.Errorf("%s holds two entries named %q, which an entry by entry copy cannot keep both of: %w", r.s.display(k1, p1), name, backend.ErrNotSupported)
 	}
 	if err := w2.Mkdir(ctx, p2); err != nil {
 		return err
 	}
 	for _, c := range es {
-		c1, c2 := backend.Join(p1, c.Name), backend.Join(p2, c.Name)
+		c1, c2 := backend.Join(p1, c.Elem()), backend.Join(p2, c.Name)
 		// A directory, or an entry that holds a root, now (in order);
 		// a file in g.
 		if _, holds, _ := r.s.holds(b1, c1); c.Type == backend.Dir || holds {
@@ -846,7 +860,7 @@ func (r *run) removeTree(k, p string) error {
 			return err
 		}
 		for _, c := range es {
-			if err := r.removeTree(k, backend.Join(p, c.Name)); err != nil {
+			if err := r.removeTree(k, backend.Join(p, c.Elem())); err != nil {
 				return err
 			}
 		}

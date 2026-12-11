@@ -169,14 +169,16 @@ func (f *bfs) List(ctx context.Context, dir string) (fs.DirEntries, error) {
 	out := make(fs.DirEntries, 0, len(es))
 	seen := make(map[string]int, len(es))
 	for _, e := range es {
-		seen[e.Name]++
+		seen[e.Elem()]++
 	}
 	for _, e := range es {
-		remote := path.Join(dir, e.Name)
-		// Two entries of one name (as Google Drive allows) are one path,
-		// which every operation is of: left out, as the filer leaves
-		// them out.
-		if f.hidden(remote) || seen[e.Name] > 1 {
+		// An entry of a repeated name (as Google Drive allows) is under
+		// its Ref (backend.Entry.Ref), the name of its path: the
+		// directory holds no two entries of one name. Two of one path
+		// (a backend that gives no Refs) are left out, as the filer
+		// leaves them out: every operation is of a path.
+		remote := path.Join(dir, e.Elem())
+		if f.hidden(remote) || seen[e.Elem()] > 1 {
 			continue
 		}
 		f.note(remote, e)

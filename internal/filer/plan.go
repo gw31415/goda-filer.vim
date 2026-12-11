@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"sort"
 	"strings"
@@ -311,13 +312,31 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		match := func(id int, n *Node) bool {
 			return n.Key == pl.key && n.Path == pl.final && n.isDir() == pl.dir
 		}
+		// Of an entry of a repeated name, by its own path (a Ref): the
+		// name typed again, if it is one entry's alone of those gone.
+		var twin *Node
 		for id, n := range gone {
 			if match(id, n) {
+				twin = nil
 				pl.id, pl.kind = id, kStay
 				ident[id] = pl
 				delete(gone, id)
 				break
 			}
+			if n.Key == pl.key && n.Path != pl.final && backend.Parent(n.Path) == backend.Parent(pl.final) &&
+				n.Name == pl.real && n.isDir() == pl.dir {
+				if twin == nil {
+					twin = n
+				} else {
+					twin = &Node{} // two: which one is not told
+				}
+			}
+		}
+		// (Not with lines under it: they are where the name is.)
+		if twin != nil && twin.ID != 0 && !hasChild(a.lines, pl) {
+			pl.id, pl.kind, pl.final = twin.ID, kStay, twin.Path
+			ident[twin.ID] = pl
+			delete(gone, twin.ID)
 		}
 	}
 
@@ -702,7 +721,7 @@ func (s *Session) carried(pl *pline) bool {
 		return false
 	}
 	n := s.nodes[pl.id]
-	if n.Key != pl.key || pl.name != backend.Base(n.Path) {
+	if n == nil || n.Key != pl.key || pl.name != n.Name {
 		return false
 	}
 	parent := pl.cnode
@@ -834,15 +853,21 @@ func (s *Session) checkViews(lines []*pline, visible map[int]map[int]bool, ps *p
 	}
 }
 
-// checkFinals: two lines cannot end at one path. Each of them gets the
-// problem, with the others as related lines; the lines under them, which
-// would clash as well, are left out.
+// checkFinals: two lines cannot end at one path, nor with one name in one
+// directory: but two entries of one name that stay where they are, each
+// by its own path (a Ref, backend.Entry.Ref), as the backend lets them.
+// Each of them gets the problem, with the others as related lines; the
+// lines under them, which would clash as well, are left out.
 func (s *Session) checkFinals(lines []*pline, ps *problems) {
+	// kept: the line ends at its entry's own path, which is not its name.
+	kept := func(pl *pline) bool { return backend.Base(pl.final) != pl.real }
+	clash := func(a, b *pline) bool { return a.final == b.final || !kept(a) || !kept(b) }
+	named := func(pl *pline) string { return backend.Join(backend.Parent(pl.final), pl.real) }
 	group := func(ls []*pline) ([]string, map[string][]*pline) {
 		at := map[string][]*pline{}
 		var keys []string
 		for _, pl := range ls {
-			k := pathKey(pl.key, pl.final)
+			k := pathKey(pl.key, named(pl))
 			same := false
 			for _, o := range at[k] {
 				if o.id != 0 && o.id == pl.id && o.buf != pl.buf {
@@ -865,11 +890,21 @@ func (s *Session) checkFinals(lines []*pline, ps *problems) {
 			ok = append(ok, pl)
 		}
 	}
+	// others: the lines of g that pl clashes with.
+	others := func(g []*pline, pl *pline) []*pline {
+		var out []*pline
+		for _, o := range g {
+			if o != pl && clash(o, pl) {
+				out = append(out, o)
+			}
+		}
+		return out
+	}
 	keys, at := group(ok)
 	dup := map[*pline]bool{}
 	for _, k := range keys {
-		if len(at[k]) > 1 {
-			for _, pl := range at[k] {
+		for _, pl := range at[k] {
+			if len(others(at[k], pl)) > 0 {
 				dup[pl] = true
 			}
 		}
@@ -891,18 +926,13 @@ func (s *Session) checkFinals(lines []*pline, ps *problems) {
 	keys, at = group(top)
 	for _, k := range keys {
 		g := at[k]
-		if len(g) < 2 {
-			continue
-		}
 		for _, pl := range g {
-			var others []*pline
-			for _, o := range g {
-				if o != pl {
-					others = append(others, o)
-				}
+			os := others(g, pl)
+			if len(os) == 0 {
+				continue
 			}
-			p := ps.at(pl, "duplicate", fmt.Sprintf("two lines are %s: this one and %s", s.display(pl.key, pl.final), joinWhere(others, pl)))
-			for _, o := range others {
+			p := ps.at(pl, "duplicate", fmt.Sprintf("two lines are %s: this one and %s", s.display(pl.key, named(pl)), joinWhere(os, pl)))
+			for _, o := range os {
 				p.Related = append(p.Related, relatedOf(o, "the same path"))
 			}
 		}
@@ -945,8 +975,58 @@ func (s *Session) taken(ctx context.Context, a *analysis, pl *pline, self *Node)
 	if self != nil && self.Key == key && strings.EqualFold(self.Path, p) {
 		return false // a rename of the case
 	}
-	_, err := s.backends[key].Stat(ctx, p)
-	return err == nil
+	ns, there, known := s.occupants(ctx, key, p)
+	if !there {
+		return false
+	}
+	if !known {
+		return true
+	}
+	// Two entries of one name or more, each of a node: taken unless each
+	// is shown (its lines say where they go) or is self.
+	for _, n := range ns {
+		if (self == nil || n.ID != self.ID) && a.ident[n.ID] == nil && a.gone[n.ID] == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// occupants are the entries at (key, p) as the backend has them now:
+// there, something is (the backend's Stat finds it, or says that its name
+// is two entries', fs.ErrExist); ns are their nodes (the one at p, or
+// those of the name in the listing of its directory, by their paths,
+// backend.Entry.Ref), known false when one has none (it was never shown)
+// or the listing fails.
+func (s *Session) occupants(ctx context.Context, key, p string) (ns []*Node, there, known bool) {
+	b := s.backends[key]
+	_, err := b.Stat(ctx, p)
+	switch {
+	case err == nil:
+		n := s.lookup(key, p)
+		if n == nil {
+			return nil, true, false
+		}
+		return []*Node{n}, true, true
+	case !errors.Is(err, fs.ErrExist):
+		return nil, false, false
+	}
+	dir := backend.Parent(p)
+	es, err := b.List(ctx, dir)
+	if err != nil {
+		return nil, true, false
+	}
+	for _, e := range es {
+		if e.Name != backend.Base(p) {
+			continue
+		}
+		n := s.lookup(key, backend.Join(dir, e.Elem()))
+		if n == nil {
+			return nil, true, false
+		}
+		ns = append(ns, n)
+	}
+	return ns, true, len(ns) > 0
 }
 
 // dirWritable: the entries of the directory dir of key can be added,
@@ -1266,7 +1346,7 @@ func (s *Session) goneRoots(ctx context.Context, a *analysis) []goneRoot {
 		}
 		for _, e := range es {
 			if e.Type == backend.Dir {
-				walk(b, key, backend.Join(p, e.Name), depth+1)
+				walk(b, key, backend.Join(p, e.Elem()), depth+1)
 			}
 		}
 	}

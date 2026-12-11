@@ -2,6 +2,13 @@ package filer_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,47 +17,186 @@ import (
 	"github.com/gw31415/goda-filer.vim/plugins/local"
 )
 
-// twins is the local files with a second entry of each name in names,
-// listed beside the first, as Google Drive lists two files of one name
-// in a folder: a path names either.
-type twins struct {
-	rw
-	names map[string]bool // paths, as the backend has them
+// twinfs is the local files, read as a remote that can hold two entries
+// of one name in a directory (Google Drive): a file "a.txt#2" is an entry
+// named "a.txt" with the ID 2, so "a.txt#1" and "a.txt#2" are two entries
+// of one name. With refs, an entry of a repeated name has the Ref
+// "a.txt@2", which every method takes in a path, as an rclone remote
+// gives them; a name that two have is a path of neither (fs.ErrExist).
+// Without refs, it gives none (a backend that cannot tell them apart).
+type twinfs struct{ refs bool }
+
+// disk splits a file name into its name and ID.
+func disk(name string) (string, string) {
+	n, id, _ := strings.Cut(name, "#")
+	return n, id
 }
 
-func (t twins) Unwrap() backend.Backend { return t.rw }
+func (twinfs) Info() backend.Info { return backend.Info{Name: "twins"} }
 
-func (t twins) List(c context.Context, dir string) ([]backend.Entry, error) {
-	es, err := t.rw.List(c, dir)
+// file is the path in the file system of the path p: each element a Ref
+// (of an entry there), else a name, which one entry has at most (else
+// fs.ErrExist).
+func (t twinfs) file(p string) (string, error) {
+	at := "/"
+	if p == "" {
+		return at, nil
+	}
+	for el := range strings.SplitSeq(p, "/") {
+		des, _ := os.ReadDir(at)
+		found := ""
+		if name, id, ok := strings.Cut(el, "@"); ok && t.refs {
+			for _, de := range des {
+				if n, i := disk(de.Name()); n == name && i == id {
+					found = de.Name()
+				}
+			}
+		}
+		if found == "" {
+			n := 0
+			for _, de := range des {
+				if name, _ := disk(de.Name()); name == el {
+					found = de.Name()
+					n++
+				}
+			}
+			if n > 1 {
+				return "", fmt.Errorf("%s: two entries have this name: %w", p, fs.ErrExist)
+			}
+			if n == 0 {
+				found = el
+			}
+		}
+		at = filepath.Join(at, found)
+	}
+	return at, nil
+}
+
+func (t twinfs) entries(dir string) ([]backend.Entry, error) {
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	count := map[string]int{}
+	for _, de := range des {
+		n, _ := disk(de.Name())
+		count[n]++
+	}
 	var out []backend.Entry
-	for _, e := range es {
+	for _, de := range des {
+		n, id := disk(de.Name())
+		e := backend.Entry{Name: n, Type: backend.File, Size: -1}
+		if de.IsDir() {
+			e.Type = backend.Dir
+		}
+		if t.refs && count[n] > 1 {
+			e.Ref = n + "@" + id
+		}
 		out = append(out, e)
-		if t.names[backend.Join(dir, e.Name)] {
-			out = append(out, e)
-		}
 	}
-	return out, err
+	return out, nil
 }
 
-func twinsOpener(names ...string) backend.Opener {
-	set := map[string]bool{}
-	for _, n := range names {
-		set[backend.Clean(n)] = true
+func (t twinfs) Stat(_ context.Context, p string) (backend.Entry, error) {
+	if p == "" {
+		return backend.Entry{Type: backend.Dir, Size: -1}, nil
 	}
-	return backend.OpenerFunc(func(c context.Context, p string) (backend.Root, error) {
-		r, err := local.Opener().OpenRoot(c, p)
-		if err != nil {
-			return r, err
-		}
-		r.B = twins{r.B.(rw), set}
-		return r, nil
-	})
+	f, err := t.file(p)
+	if err != nil {
+		return backend.Entry{}, err
+	}
+	fi, err := os.Stat(f)
+	if err != nil {
+		return backend.Entry{}, err
+	}
+	n, id := disk(fi.Name())
+	e := backend.Entry{Name: n, Type: backend.File, Size: fi.Size()}
+	if fi.IsDir() {
+		e.Type = backend.Dir
+	}
+	if t.refs && backend.Base(p) != n {
+		e.Ref = n + "@" + id
+	}
+	return e, nil
 }
 
-func twinsSession(names ...string) *filer.Session {
+func (t twinfs) List(_ context.Context, dir string) ([]backend.Entry, error) {
+	f, err := t.file(dir)
+	if err != nil {
+		return nil, err
+	}
+	return t.entries(f)
+}
+
+func (t twinfs) Open(_ context.Context, p string) (io.ReadCloser, error) {
+	f, err := t.file(p)
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(f)
+}
+
+// free is the file of a new entry p: its name, there being none.
+func (t twinfs) free(p string) (string, error) {
+	f, err := t.file(p)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(f); err == nil {
+		return "", fmt.Errorf("%s: %w", p, fs.ErrExist)
+	}
+	return f, nil
+}
+
+func (t twinfs) Put(_ context.Context, p string, r io.Reader, h backend.PutHint) (backend.Entry, error) {
+	f, err := t.file(p)
+	if err != nil {
+		return backend.Entry{}, err
+	}
+	if _, err := os.Lstat(f); err == nil && !h.Overwrite {
+		return backend.Entry{}, fmt.Errorf("%s: %w", p, fs.ErrExist)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return backend.Entry{}, err
+	}
+	return backend.Entry{}, os.WriteFile(f, data, 0o644)
+}
+
+func (t twinfs) Mkdir(_ context.Context, dir string) error {
+	f, err := t.free(dir)
+	if err != nil {
+		return err
+	}
+	return os.Mkdir(f, 0o755)
+}
+
+func (t twinfs) Remove(_ context.Context, p string) error {
+	f, err := t.file(p)
+	if err != nil {
+		return err
+	}
+	return os.Remove(f)
+}
+
+func (t twinfs) Move(_ context.Context, src, dst string) error {
+	f, err := t.file(src)
+	if err != nil {
+		return err
+	}
+	g, err := t.free(dst)
+	if err != nil {
+		return err
+	}
+	return os.Rename(f, g)
+}
+
+func twinsSession(refs bool) *filer.Session {
 	return filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
 		"local": local.Opener(),
-		"twins": twinsOpener(names...),
+		"twins": backend.OpenerFunc(func(_ context.Context, p string) (backend.Root, error) {
+			return backend.Root{B: twinfs{refs}, Key: "/", Dir: backend.Clean(p)}, nil
+		}),
 	}})
 }
 
@@ -64,13 +210,230 @@ func openSpec(t *testing.T, s *filer.Session, n int, spec string) *buf {
 	return b
 }
 
-// Two entries of one name are left out and counted: a line would name
-// both (one ID), and every edit of it, of a path, would reach either.
-// The rest of the directory is edited as ever.
-func TestSameNames(t *testing.T) {
+// nth is the index of the nth line (from 1) whose name is name.
+func (b *buf) nth(name string, nth int) int {
+	b.t.Helper()
+	for i, l := range b.shown() {
+		if strings.TrimSpace(l) == name {
+			if nth--; nth == 0 {
+				return i
+			}
+		}
+	}
+	b.t.Fatalf("no line %q in %q", name, b.shown())
+	return -1
+}
+
+// idAt is the ID of the line i.
+func (b *buf) idAt(i int) int {
+	var id int
+	fmt.Sscanf(strings.TrimSpace(b.lines[i]), "/%d ", &id)
+	return id
+}
+
+// rename renames the line i to name.
+func (b *buf) rename(i int, name string) {
+	l := b.lines[i]
+	id := strings.Index(l, "/")
+	at := id + strings.Index(l[id:], " ")
+	b.lines[i] = l[:at+1] + name
+}
+
+// root is the directory the buffer shows.
+func (b *buf) root(t *testing.T) string {
+	t.Helper()
+	info, err := b.s.RootInfo(b.n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "/" + info["path"].(string)
+}
+
+// Two entries of one name are both shown, each line by the entry's own
+// path, and each is read and written as itself.
+func TestSameNamesShown(t *testing.T) {
 	dir := t.TempDir()
-	tree(t, dir, "a.txt", "b.txt", "d/x.txt")
-	s := twinsSession(dir+"/a.txt", dir+"/d/x.txt")
+	tree(t, dir, "a.txt#1", "a.txt#2", "b.txt")
+	s := twinsSession(true)
+	b := openSpec(t, s, 1, "twins:"+dir)
+	eq(t, b.shown(), []string{"a.txt", "a.txt", "b.txt"})
+	if info, _ := s.RootInfo(1); info["bad_names"] != 0 {
+		t.Fatalf("bad_names: %v", info["bad_names"])
+	}
+	first, second := b.idAt(b.nth("a.txt", 1)), b.idAt(b.nth("a.txt", 2))
+	if first == second {
+		t.Fatal("one ID for two entries")
+	}
+	es := s.Entries([]int{first, second})
+	if es[0].Name != "a.txt" || es[1].Name != "a.txt" || es[0].Spec == es[1].Spec {
+		t.Fatalf("entries: %+v", es)
+	}
+	f, err := s.Read(ctx, es[1].Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(f.Data) != "content of a.txt#2" || backend.Base(f.Path) != "a.txt" {
+		t.Fatalf("read %q (%s)", f.Data, f.Path)
+	}
+	if err := s.Write(ctx, es[1].Spec, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if content(t, dir+"/a.txt#2") != "new" || content(t, dir+"/a.txt#1") != "content of a.txt#1" {
+		t.Fatal("written to the other")
+	}
+	// Saved as they are: nothing to do.
+	if got := plan(t, s, b); len(got) != 0 {
+		t.Fatalf("plan: %q", got)
+	}
+}
+
+// One of two entries of one name renamed, deleted, moved, copied: that
+// one, never the other. The one left is of a name of its own then, by
+// its name.
+func TestSameNamesEdits(t *testing.T) {
+	setup := func(t *testing.T) (string, *filer.Session, *buf) {
+		dir := t.TempDir()
+		tree(t, dir, "a.txt#1", "a.txt#2", "d/")
+		s := twinsSession(true)
+		b := openSpec(t, s, 1, "twins:"+dir)
+		return dir, s, b
+	}
+	t.Run("rename", func(t *testing.T) {
+		dir, s, b := setup(t)
+		b.rename(b.nth("a.txt", 2), "c.txt")
+		save(t, s, b)
+		eq(t, list(t, dir), []string{"a.txt#1", "c.txt", "d/"})
+		if content(t, dir+"/c.txt") != "content of a.txt#2" {
+			t.Fatal("the other was renamed")
+		}
+		// The one left is a.txt alone now, a line of its own (a new
+		// one: its path is its name), and is edited as any.
+		b.render()
+		eq(t, b.shown(), []string{"d/", "a.txt", "c.txt"})
+		b.del("a.txt")
+		save(t, s, b)
+		eq(t, list(t, dir), []string{"c.txt", "d/"})
+	})
+	t.Run("delete", func(t *testing.T) {
+		dir, s, b := setup(t)
+		b.lines = slices.Delete(b.lines, b.nth("a.txt", 1), b.nth("a.txt", 1)+1)
+		save(t, s, b)
+		eq(t, list(t, dir), []string{"a.txt#2", "d/"})
+	})
+	t.Run("move", func(t *testing.T) {
+		dir, s, b := setup(t)
+		b.expand("d/")
+		i := b.nth("a.txt", 2)
+		line := strings.TrimSpace(b.lines[i])
+		b.lines = slices.Delete(b.lines, i, i+1)
+		b.lines = slices.Insert(b.lines, b.find("d/")+1, "  "+line)
+		save(t, s, b)
+		eq(t, list(t, dir), []string{"a.txt#1", "d/", "d/a.txt"})
+		if content(t, dir+"/d/a.txt") != "content of a.txt#2" {
+			t.Fatal("the other was moved")
+		}
+	})
+	t.Run("copy", func(t *testing.T) {
+		dir, s, b := setup(t)
+		b.expand("d/")
+		line := strings.TrimSpace(b.lines[b.nth("a.txt", 1)])
+		b.lines = slices.Insert(b.lines, b.find("d/")+1, "  "+line)
+		save(t, s, b)
+		eq(t, list(t, dir), []string{"a.txt#1", "a.txt#2", "d/", "d/a.txt"})
+		if content(t, dir+"/d/a.txt") != "content of a.txt#1" {
+			t.Fatal("the other was copied")
+		}
+	})
+	t.Run("copy here", func(t *testing.T) {
+		dir, s, b := setup(t)
+		// A line put again by it (yyp): a third entry of the name.
+		i := b.nth("a.txt", 1)
+		b.lines = slices.Insert(b.lines, i+1, b.lines[i])
+		if got := check(s, b); !slices.Contains(got, fmt.Sprintf("duplicate 1:%d", i+2)) {
+			t.Fatalf("problems: %q", got)
+		}
+		// Renamed, it is a copy of that one.
+		b.rename(i+1, "c.txt")
+		save(t, s, b)
+		eq(t, list(t, dir), []string{"a.txt#1", "a.txt#2", "c.txt", "d/"})
+		if content(t, dir+"/c.txt") != "content of a.txt#1" {
+			t.Fatal("the other was copied")
+		}
+	})
+	t.Run("typed again", func(t *testing.T) {
+		_, s, b := setup(t)
+		i := b.nth("a.txt", 2)
+		b.lines[i] = "a.txt"
+		if got := plan(t, s, b); len(got) != 0 {
+			t.Fatalf("plan: %q", got)
+		}
+	})
+}
+
+// A save that would make two entries of one name in a directory is
+// refused: a duplicate of a line shown, or an entry there not shown.
+func TestSameNamesNewTwin(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a.txt#1", "a.txt#2", "b.txt", "d/k#1", "d/k#2")
+	s := twinsSession(true)
+	b := openSpec(t, s, 1, "twins:"+dir)
+	eq(t, b.shown(), []string{"d/", "a.txt", "a.txt", "b.txt"})
+	b.rename(b.find("b.txt"), "a.txt")
+	if got := check(s, b); len(got) != 3 || !slices.Contains(got, "duplicate 1:4") {
+		t.Fatalf("problems: %q", got)
+	}
+	b.render()
+	b.add("a.txt")
+	if got := check(s, b); !slices.Contains(got, "duplicate 1:5") {
+		t.Fatalf("problems: %q", got)
+	}
+	// d/ is not open: its two k are not shown, and k is theirs.
+	b.render()
+	b.add("d/k")
+	var pe *filer.ProblemsError
+	if _, err := trySave(s, b); !errors.As(err, &pe) || pe.Problems[0].Code != "exists" {
+		t.Fatalf("saved: %v", err)
+	}
+	// Both renamed away, a new line takes the name.
+	b.render()
+	b.rename(b.nth("a.txt", 1), "x")
+	b.rename(b.nth("a.txt", 1), "y")
+	b.add("a.txt")
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"a.txt", "b.txt", "d/", "d/k#1", "d/k#2", "x", "y"})
+	if content(t, dir+"/x") != "content of a.txt#1" || content(t, dir+"/y") != "content of a.txt#2" {
+		t.Fatal("renamed the wrong way")
+	}
+}
+
+// What two directories of one name hold is each's own.
+func TestSameNamesDirs(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "e#1/x.txt", "e#2/y.txt")
+	s := twinsSession(true)
+	b := openSpec(t, s, 1, "twins:"+dir)
+	eq(t, b.shown(), []string{"e/", "e/"})
+	b.expanded = []int{b.idAt(0), b.idAt(1)}
+	b.render()
+	eq(t, b.shown(), []string{"e/", "  x.txt", "e/", "  y.txt"})
+	b.rename(b.find("x.txt"), "z.txt")
+	b.del("y.txt")
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"e#1/", "e#1/z.txt", "e#2/"})
+	// One of them renamed: what is in it goes with it.
+	b.render()
+	b.rename(b.nth("e/", 1), "f/")
+	save(t, s, b)
+	eq(t, list(t, dir), []string{"e#2/", "f/", "f/z.txt"})
+}
+
+// A backend that gives no Refs: two entries of one name are left out and
+// counted (a line would name both, one ID, and every edit of it, of a
+// path, would reach either). The rest of the directory is edited as ever.
+func TestSameNamesNoRefs(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a.txt#1", "a.txt#2", "b.txt", "d/x.txt#1", "d/x.txt#2")
+	s := twinsSession(false)
 	b := openSpec(t, s, 1, "twins:"+dir)
 	eq(t, b.shown(), []string{"d/", "b.txt"})
 	b.expand("d/")
@@ -103,7 +466,7 @@ func TestSameNames(t *testing.T) {
 	// The others are saved: no line ends where another does.
 	b.set(b.find("b.txt"), strings.Replace(b.lines[b.find("b.txt")], "b.txt", "c.txt", 1))
 	save(t, s, b)
-	eq(t, list(t, dir), []string{"a.txt", "c.txt", "d/", "d/x.txt"})
+	eq(t, list(t, dir), []string{"a.txt#1", "a.txt#2", "c.txt", "d/", "d/x.txt#1", "d/x.txt#2"})
 
 	// A new line of the name is refused: an entry not shown is there.
 	b.render()
@@ -111,34 +474,38 @@ func TestSameNames(t *testing.T) {
 	if _, err := trySave(s, b); err == nil {
 		t.Fatal("a new a.txt over the two not shown was saved")
 	}
-	eq(t, list(t, dir), []string{"a.txt", "c.txt", "d/", "d/x.txt"})
+	eq(t, list(t, dir), []string{"a.txt#1", "a.txt#2", "c.txt", "d/", "d/x.txt#1", "d/x.txt#2"})
 }
 
-// A directory that holds two entries of one name is not copied, nor
-// moved into another backend (a copy and a delete): the copy would read
-// one of them twice and the delete would lose the other.
+// A directory that holds two entries of one name is not copied entry by
+// entry, nor moved into another backend (a copy and a delete): the copies
+// of the two would have one path, and the delete would lose one.
 func TestSameNamesCopy(t *testing.T) {
-	src, dst := t.TempDir(), t.TempDir()
-	tree(t, src, "d/a.txt", "d/b.txt")
-	s := twinsSession(src + "/d/a.txt")
-	a := openSpec(t, s, 1, "twins:"+src)
-	b := openSpec(t, s, 2, "local:"+dst)
-	line := a.lines[a.find("d/")]
-	a.del("d/")
-	b.add(strings.TrimSpace(line))
-	r, err := trySave(s, a, b)
-	if err != nil {
-		t.Fatal(err)
+	for _, refs := range []bool{false, true} {
+		t.Run(fmt.Sprint("refs ", refs), func(t *testing.T) {
+			src, dst := t.TempDir(), t.TempDir()
+			tree(t, src, "d/a.txt#1", "d/a.txt#2", "d/b.txt")
+			s := twinsSession(refs)
+			a := openSpec(t, s, 1, "twins:"+src)
+			b := openSpec(t, s, 2, "local:"+dst)
+			line := a.lines[a.find("d/")]
+			a.del("d/")
+			b.add(strings.TrimSpace(line))
+			r, err := trySave(s, a, b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.OK {
+				t.Fatal("the move was done")
+			}
+			var es []string
+			for _, op := range r.Ops {
+				es = append(es, op.Error)
+			}
+			if !strings.Contains(strings.Join(es, " "), "two entries named") {
+				t.Fatalf("errors: %q", es)
+			}
+			eq(t, list(t, src), []string{"d/", "d/a.txt#1", "d/a.txt#2", "d/b.txt"})
+		})
 	}
-	if r.OK {
-		t.Fatal("the move was done")
-	}
-	var es []string
-	for _, op := range r.Ops {
-		es = append(es, op.Error)
-	}
-	if !strings.Contains(strings.Join(es, " "), "two entries named") {
-		t.Fatalf("errors: %q", es)
-	}
-	eq(t, list(t, src), []string{"d/", "d/a.txt", "d/b.txt"})
 }

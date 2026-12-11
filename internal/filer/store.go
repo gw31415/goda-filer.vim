@@ -38,6 +38,9 @@ type Node struct {
 	ID   int
 	Key  string // the backend
 	Path string
+	// Name is the name of the entry: the last element of Path, but where
+	// that is its Ref (backend.Entry.Ref, an entry of a repeated name).
+	Name string
 	Type backend.Type
 	// LinkDir: a symbolic link to a directory (expandable).
 	LinkDir bool
@@ -65,8 +68,8 @@ type View struct {
 	// hidden ones not shown.
 	hiddenIn map[int]int
 	// badNames: by directory listed last, how many of its entries are not
-	// shown for their names: not UTF-8, or given to two entries (a line
-	// could not name them).
+	// shown for their names: not UTF-8, or given to two entries that the
+	// backend gives no paths of their own (a line could not name them).
 	badNames map[int]int
 }
 
@@ -244,11 +247,19 @@ func (s *Session) node(key, p string, t backend.Type, linkDir bool) *Node {
 		n.Type, n.LinkDir = t, linkDir
 		return n
 	}
-	n := &Node{ID: s.nextID, Key: key, Path: p, Type: t, LinkDir: linkDir}
+	n := &Node{ID: s.nextID, Key: key, Path: p, Name: backend.Base(p), Type: t, LinkDir: linkDir}
 	s.nextID++
 	s.nodes[n.ID] = n
 	s.byPath[pathKey(key, p)] = n.ID
 	return n
+}
+
+// named gives n the name of e, its entry as the backend gave it (none:
+// n keeps its own).
+func (n *Node) named(e backend.Entry) {
+	if e.Name != "" {
+		n.Name = e.Name
+	}
 }
 
 func (s *Session) lookup(key, p string) *Node {
@@ -270,6 +281,9 @@ func (s *Session) moved(key, from, key2, to string) {
 		delete(s.byPath, pathKey(n.Key, n.Path))
 	}
 	for _, n := range ns {
+		if n.Path == from {
+			n.Name = backend.Base(to) // to is of the name, not of a Ref
+		}
 		n.Key = key2
 		n.Path = to + n.Path[len(from):]
 		if old, ok := s.byPath[pathKey(n.Key, n.Path)]; ok && old != n.ID {
@@ -433,6 +447,7 @@ func (s *Session) Open(ctx context.Context, buf int, spec string) (*View, error)
 		typ = backend.Dir
 	}
 	host := s.node(r.Key, r.Dir, typ, e.LinkDir)
+	host.named(e)
 	root, err := s.unnest(ctx, host)
 	if err != nil {
 		return nil, err
@@ -517,8 +532,9 @@ func LabelText(depth, id int, label string) string {
 // without s.mu.
 func (s *Session) marks(ctx context.Context, b backend.Backend, key, dir string, es []backend.Entry, deadline time.Time) map[string]backend.Mark {
 	names := make([]string, len(es))
+	elems := make([]string, len(es))
 	for i, e := range es {
-		names[i] = e.Name
+		names[i], elems[i] = e.Name, e.Elem()
 	}
 	var own map[string]backend.Mark
 	if m, ok := backend.As[backend.SelfMarker](b); ok {
@@ -535,7 +551,7 @@ func (s *Session) marks(ctx context.Context, b backend.Backend, key, dir string,
 	runs := map[int]*lateRun{}
 	for i, mk := range s.opts.Markers {
 		if _, ok := mk.(plugins.LateMarker); ok && s.opts.MarksLater != nil {
-			runs[i] = s.startLate(i, mk, b, key, dir, names)
+			runs[i] = s.startLate(i, mk, b, key, dir, names, elems)
 		}
 	}
 	for i, mk := range s.opts.Markers {
@@ -616,7 +632,9 @@ const lateTimeout = 30 * time.Second
 
 // startLate starts the late marker i on dir, or asks the one at work on it
 // for one more run (what it is listing may be older than this listing).
-func (s *Session) startLate(i int, mk plugins.Marker, b backend.Backend, key, dir string, names []string) *lateRun {
+// names are the names of the entries, elems the elements of their paths
+// (backend.Entry.Elem).
+func (s *Session) startLate(i int, mk plugins.Marker, b backend.Backend, key, dir string, names, elems []string) *lateRun {
 	k := lateKey{i, pathKey(key, dir)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -626,11 +644,11 @@ func (s *Session) startLate(i int, mk plugins.Marker, b backend.Backend, key, di
 	}
 	r := &lateRun{done: make(chan struct{})}
 	s.late[k] = r
-	go s.runLate(k, r, mk, b, key, dir, names)
+	go s.runLate(k, r, mk, b, key, dir, names, elems)
 	return r
 }
 
-func (s *Session) runLate(k lateKey, r *lateRun, mk plugins.Marker, b backend.Backend, key, dir string, names []string) {
+func (s *Session) runLate(k lateKey, r *lateRun, mk plugins.Marker, b backend.Backend, key, dir string, names, elems []string) {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), lateTimeout)
 		ms, err := mk.Marks(ctx, b, dir, names)
@@ -647,8 +665,8 @@ func (s *Session) runLate(k lateKey, r *lateRun, mk plugins.Marker, b backend.Ba
 		if shown != nil && !sameMarks(shown[k.marker], ms) {
 			shown[k.marker] = ms
 			merged := mergeMarks(append([]map[string]backend.Mark{s.ownMarks[k.dir]}, s.markCache[k.dir]...))
-			for _, name := range names {
-				if id, ok := s.byPath[pathKey(key, backend.Join(dir, name))]; ok {
+			for i, name := range names {
+				if id, ok := s.byPath[pathKey(key, backend.Join(dir, elems[i]))]; ok {
 					updates = append(updates, MarkUpdate{ID: id, Mark: merged[name]})
 				}
 			}
@@ -740,8 +758,9 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		}
 		if l.Part != nil && dir.ID == l.partDir {
 			ordered := b.Info().Ordered
-			// Names seen in the parts before: a second entry of one name
-			// is not shown (the whole listing leaves out both, below).
+			// The paths of the entries seen in the parts before: a second
+			// entry of one is not shown (the whole listing leaves out both,
+			// below).
 			seen := map[string]bool{}
 			es, err = backend.ListPages(lctx, b, p, func(part []backend.Entry) error {
 				if !ordered {
@@ -749,11 +768,12 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 				}
 				s.mu.Lock()
 				lines := make([]Line, 0, len(part))
-				for _, e := range part {
-					if seen[e.Name] {
+				out := pathless(part)
+				for i, e := range part {
+					if seen[e.Elem()] || out[i] {
 						continue
 					}
-					seen[e.Name] = true
+					seen[e.Elem()] = true
 					if line, ok := s.line(v, key, p, depth, e); ok {
 						lines = append(lines, line)
 					}
@@ -795,13 +815,14 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	above = append(slices.Clip(above), dir)
 	hidden, bad := 0, 0
 	defer func() { v.hiddenIn[dir.ID], v.badNames[dir.ID] = hidden, bad }()
-	twice := repeated(es)
-	for _, e := range es {
-		// A name that a path cannot tell apart from another entry of the
-		// directory (two entries of one name, as Google Drive allows):
-		// left out, as is one a line cannot hold. Every edit is of a
-		// path, and would reach either of the two.
-		if twice[e.Name] {
+	out2 := pathless(es)
+	for i, e := range es {
+		// An entry that a path cannot tell apart from another entry of the
+		// directory (two entries of one name, as Google Drive allows, that
+		// the backend gives no Refs of their own): left out, as is one a
+		// line cannot hold. Every edit is of a path, and would reach
+		// either of the two.
+		if out2[i] {
 			bad++
 			continue
 		}
@@ -875,8 +896,8 @@ func (s *Session) line(v *View, key, p string, depth int, e backend.Entry) (Line
 	if !goodName(e.Name) || !v.ShowHidden && e.Hidden {
 		return Line{}, false
 	}
-	n := s.node(key, backend.Join(p, e.Name), e.Type, e.LinkDir)
-	n.Label = e.Label
+	n := s.node(key, backend.Join(p, e.Elem()), e.Type, e.LinkDir)
+	n.Label, n.Name = e.Label, e.Name
 	_, nests := s.nestSpec(n)
 	labeled := s.backends[key].Info().Labeled
 	text := LineText(depth, n.ID, e.Name, n.isDir() || nests)
@@ -1119,7 +1140,7 @@ func (s *Session) entry(id int) (EntryInfo, error) {
 	domain, key := splitKey(n.Key)
 	info := EntryInfo{
 		ID: id, Spec: s.display(n.Key, n.Path), Domain: domain, Key: key, Path: n.Path,
-		Dir: n.isDir(), Type: n.Type.String(), Name: backend.Base(n.Path),
+		Dir: n.isDir(), Type: n.Type.String(), Name: n.Name,
 	}
 	b := s.backends[n.Key]
 	if b.Info().Labeled {
@@ -1171,7 +1192,8 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 		// How many entries of the root cannot be shown for their names.
 		"bad_count": v.badNames[v.Root],
 		// How many entries of the directories listed cannot be shown for
-		// their names: not UTF-8, or given to two entries.
+		// their names: not UTF-8, or given to two entries with no paths
+		// of their own.
 		"bad_names": v.badCount(),
 		// The lines of a labeled view are edited only through an Editor.
 		"read_only": !s.canWrite(v.Key) || (v.Labeled && !v.Edited),
@@ -1180,8 +1202,13 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 	// The parent, and the name of the root in it, for the cursor there:
 	// for a root nested in an entry (opened through it, or seen nested),
 	// the parent of the entry.
-	if spec, name, ok := s.parentOf(n); ok {
+	if spec, name, id, ok := s.parentOf(n); ok {
 		info["parent"], info["parent_name"] = spec, name
+		if id != 0 {
+			// Its line there: the name alone does not tell two entries of
+			// one name apart.
+			info["parent_id"] = id
+		}
 	}
 	if l, ok := backend.As[backend.Localizer](b); ok {
 		if p, ok := l.LocalPath(n.Path); ok {
@@ -1201,7 +1228,8 @@ type File struct {
 	Data     []byte `json:"data"`
 	ReadOnly bool   `json:"read_only"`
 	// Path is the path of the file in its backend ("sub/main.go"), for
-	// its filetype.
+	// its filetype: ending with its name, not its Ref
+	// (backend.Entry.Ref).
 	Path string `json:"path"`
 }
 
@@ -1220,7 +1248,18 @@ func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	return File{Data: data, ReadOnly: fileReadOnly(ctx, r), Path: r.Dir}, nil
+	f := File{Data: data, Path: r.Dir}
+	_, writable := backend.Writable(r.B)
+	if e, err := r.B.Stat(ctx, r.Dir); err == nil {
+		f.ReadOnly = !writable || e.ReadOnly
+		if e.Name != "" {
+			// Of its name, not of its Ref (backend.Entry.Ref).
+			f.Path = backend.Join(backend.Parent(r.Dir), e.Name)
+		}
+	} else {
+		f.ReadOnly = !writable
+	}
+	return f, nil
 }
 
 // fileReadOnly: the file of r cannot be written (the backend, or the
@@ -1251,6 +1290,39 @@ func (s *Session) Write(ctx context.Context, spec string, data []byte) error {
 	s.listed = map[string][]backend.Entry{}
 	s.mu.Unlock()
 	return err
+}
+
+// pathless: the entries of es (by index) that a path does not name alone:
+// of a name that two entries or more have, not each with a Ref
+// (backend.Entry.Ref), and of an element of the path that another entry
+// has too.
+func pathless(es []backend.Entry) map[int]bool {
+	elems := make(map[string]int, len(es))
+	for _, e := range es {
+		elems[e.Elem()]++
+	}
+	twice := repeated(es)
+	var out map[int]bool
+	for i, e := range es {
+		if elems[e.Elem()] > 1 || twice[e.Name] && e.Ref == "" {
+			if out == nil {
+				out = map[int]bool{}
+			}
+			out[i] = true
+		}
+	}
+	// A name of which one entry is left out is left out whole: the others
+	// would be edited as if theirs were the only one.
+	for i, e := range es {
+		if out[i] {
+			for j, f := range es {
+				if f.Name == e.Name {
+					out[j] = true
+				}
+			}
+		}
+	}
+	return out
 }
 
 // repeated: the names that two entries or more of es have.
