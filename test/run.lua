@@ -3361,6 +3361,56 @@ run('a nest: a buffer that only holds the root\'s name is taken over; a new Go s
   clear()
 end)
 
+run('a nest: a session (:mksession, :restart) keeps the entry the root was entered by', function ()
+  local dir = tmp .. '/nest4'
+  write(dir, { 'box.nest/a', 'top' })
+  local root = 'goda-filer:///slowopen:' .. dir .. '/box.nest'
+  local session = tmp .. '/nest4.vim'
+  -- A new editor: the buffers of the session only, on a new Go side (that
+  -- never opened the entry).
+  local function restore()
+    vim.cmd('silent! %bwipeout!')
+    vim.fn['goda#stop']('filer')
+    vim.cmd('source ' .. vim.fn.fnameescape(session))
+    vim.wait(4000, function () return not loading() end, 10)
+  end
+  vim.cmd('silent! only')
+  vim.cmd('silent! %bwipeout!')
+  local nb = filer.open('nest:' .. dir)
+  vim.api.nvim_win_set_cursor(0, { find(nb, 'box.nest/'), 0 })
+  act.open()
+  vim.wait(4000, function () return not loading() end, 10)
+  check('session: the root', vim.api.nvim_buf_get_name(0), root)
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  local text = table.concat(vim.fn.readfile(session), '\n')
+  check('session: the entry written', text:find('goda_filer#internal#session#vias', 1, true) ~= nil, true)
+  -- The root in a window (read as the session is restored, slowly: the
+  -- entry comes while it is being read).
+  restore()
+  local rb = vim.api.nvim_get_current_buf()
+  check('window: the root', vim.api.nvim_buf_get_name(rb), root)
+  check('window: read', shown(rb), { 'a' })
+  vim.wait(4000, function () return (filer.info(rb) or {}).parent == 'nest:' .. dir end, 20)
+  check('window: the entry its host', filer.info(rb).parent, 'nest:' .. dir)
+  act.parent()
+  vim.wait(4000, function () return not loading() end, 10)
+  check('window: parent the entry\'s', vim.api.nvim_buf_get_name(0), 'goda-filer:///nest:' .. dir)
+  check('window: on the entry', vim.api.nvim_get_current_line():match('box%.nest/') ~= nil, true)
+  -- The root hidden (:badd), read when it is shown after the session.
+  nb = vim.api.nvim_get_current_buf()
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  restore()
+  check('hidden: the entry shown', vim.api.nvim_buf_get_name(0), 'goda-filer:///nest:' .. dir)
+  vim.cmd('buffer ' .. vim.fn.fnameescape(root))
+  vim.wait(4000, function () return not loading() end, 10)
+  rb = vim.api.nvim_get_current_buf()
+  check('hidden: the root', shown(rb), { 'a' })
+  vim.wait(4000, function () return (filer.info(rb) or {}).parent == 'nest:' .. dir end, 20)
+  check('hidden: the entry its host', filer.info(rb).parent, 'nest:' .. dir)
+  vim.cmd('silent! %bwipeout!')
+  vim.fn.delete(session)
+end)
+
 if #failures > 0 then
   for _, f in ipairs(failures) do
     io.stderr:write('FAIL ' .. f .. '\n')

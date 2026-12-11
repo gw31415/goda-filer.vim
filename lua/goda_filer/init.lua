@@ -1494,6 +1494,20 @@ end
 -- so the syntax, of the buffer just before.
 local restoring = false
 
+-- The entries that the roots of buffers of a session were entered by
+-- (via), by the names of those buffers: given back as the session is
+-- restored (M._vias), for the buffers read later (a hidden buffer of the
+-- session, read when it is shown).
+local session_vias = {}
+
+-- The entry kept for the buffer buf by a session restored, taken.
+local function take_session_via(buf)
+  local name = host.buf_name(buf)
+  local via = session_vias[name]
+  session_vias[name] = nil
+  return via
+end
+
 -- Show page in buf, just opened (set below).
 local show_opened
 
@@ -1504,6 +1518,8 @@ local show_opened
 -- could not be), before this returns when it was quick.
 load = function (buf, spec, reason, ready, via)
   local was = bufs[buf] ~= nil
+  -- (A buffer of a session, read now: the entry it was entered by then.)
+  via = via or take_session_via(buf)
   if M._files and M._files[buf] then
     M._files[buf] = nil
     pcall(host.del_augroup, 'goda_filer_file_' .. buf)
@@ -1615,6 +1631,12 @@ show_opened = function (buf, st, page, was, restored, hidden, reason, merged)
   end
   root_moved(st, page.root)
   rename_moved({ buf })
+  -- An entry given back by a session while the buffer was being read:
+  -- made the root's host now that the Go side knows the buffer.
+  if st.adopt then
+    st.adopt = nil
+    pcall(req, 'adopt', buf, st.via)
+  end
   warn_bad(page.root.bad_names)
   read_event(buf, reason or 'open')
 end
@@ -4122,6 +4144,46 @@ function M._restore()
       restoring = false
       if not ok then
         error(e, 0)
+      end
+    end
+  end
+end
+
+-- A session written (:mksession, and :restart, which writes one): the
+-- entries that the roots shown were entered by (via), by the names of
+-- their buffers, for the end of the session file
+-- (plugin/goda_filer.vim). A buffer of a session is opened by its name,
+-- the root's spec, which says nothing of the entry.
+function M._session()
+  local out = {}
+  for b, st in pairs(bufs) do
+    if st.via and host.buf_valid(b) then
+      out[host.buf_name(b)] = st.via
+    end
+  end
+  return out
+end
+
+-- A session restored that had entries (M._session): each made the host
+-- of the root of the buffer of its name again, as entering the entry
+-- would (the Go side checks that it still holds that root:
+-- Session.Adopt). A buffer read already (a window of the session) is
+-- adopted now, one being read once it is read, and one not read yet
+-- (hidden) when it is read (load).
+function M._vias(vias)
+  for name, via in pairs(vias or {}) do
+    if type(name) == 'string' and type(via) == 'string' then
+      session_vias[name] = via
+    end
+  end
+  for b, st in pairs(bufs) do
+    local via = host.buf_valid(b) and take_session_via(b)
+    if via and not st.via then
+      st.via = via
+      if st.opened then
+        pcall(req, 'adopt', b, via)
+      else
+        st.adopt = true
       end
     end
   end

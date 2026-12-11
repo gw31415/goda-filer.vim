@@ -28,8 +28,9 @@ let s:write_buf = "require('goda_filer')._write(_A[1], _A[2], 1, _A[3])"
 let s:write = "require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4])"
 let s:write_append = "require('goda_filer')._write(_A[1], _A[2], _A[3], _A[4], true)"
 let s:restore = "require('goda_filer')._restore()"
+let s:session = "require('goda_filer')._session()"
 if !has('nvim')
-  call goda_filer#internal#host#for_vim(s:, ['read', 'file_read', 'write_buf', 'write', 'write_append', 'restore'])
+  call goda_filer#internal#host#for_vim(s:, ['read', 'file_read', 'write_buf', 'write', 'write_append', 'restore', 'session'])
 endif
 
 " The buffers named goda-filer://{spec}: the filer reads them (a directory
@@ -59,7 +60,26 @@ augroup goda_filer
   autocmd SessionLoadPost * ++nested
         \ if !empty(filter(getwininfo(), {_, w -> bufname(w.bufnr) =~# '^goda-filer://'}))
         \ | call luaeval(s:restore) | endif
+  " A session written (:mksession, and :restart, which writes one): the
+  " entries the roots of its filer buffers were entered by go at its end,
+  " so that a root restored goes back to its entry (|goda-filer-nest|).
+  autocmd SessionWritePost * call s:session_written()
 augroup END
+
+function s:session_written() abort
+  if empty(filter(getbufinfo(), {_, b -> b.name =~# '^goda-filer://'}))
+    return
+  endif
+  let vias = luaeval(s:session)
+  if empty(vias)
+    return
+  endif
+  call writefile([
+        \ '" goda-filer: the entries that the roots of its buffers were entered by',
+        \ 'if exists(''g:loaded_goda_filer'')',
+        \ '  call goda_filer#internal#session#vias(' . string(vias) . ')',
+        \ 'endif'], v:this_session, 'a')
+endfunction
 
 function s:renamed(buf) abort
   if !exists('g:goda_filer#internal#renamed')
