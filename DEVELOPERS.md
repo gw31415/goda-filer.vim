@@ -194,7 +194,7 @@ Build with `:call goda_filer#build()` and open it with `:edit goda-filer:///zip:
 A Go plugin is an ordinary Go module. There are 2 ways to publish one.
 
 - **As a Go module**: users add an import and one line to `main.go` and run `:call goda_filer#build()`. `go mod tidy` runs before the build, so the `require` in `go.mod` is added too.
-- **As a Vim plugin as well**: put `go.mod` at the top of the repository and have users install it with their plugin manager. goda.vim builds the modules required by the configuration module's `go.mod` that are installed as plugins together in a `go.work` (`:help g:goda#workspace`). So updating the plugin builds the new code without raising the version in `go.mod`. Lazily loaded plugins are not found, and gopls and `go build` run by hand inside the configuration module use the versions in `go.mod`. The same repository can hold Vim help (`doc/`) and Lua plugins. The external plugin [goda-filer-ghq](https://github.com/gw31415/goda-filer-ghq) is published this way.
+- **As a Vim plugin as well**: put `go.mod` at the top of the repository and have users install it with their plugin manager. goda.vim builds the modules required by the configuration module's `go.mod` that are installed as plugins together in a `go.work` (`:help g:goda#workspace`). So updating the plugin builds the new code without raising the version in `go.mod`. Lazily loaded plugins are not found, and gopls and `go build` run by hand inside the configuration module use the versions in `go.mod`. The same repository can hold Vim help (`doc/`) and Lua plugins.
 
 Either way, the user chooses the domain name (with `"gd": rclonefs.Opener()`, specs are `gd:...`). A domain name starts with a lowercase letter and uses only lowercase letters, digits, `-` and `_`. If any name breaks this rule, opening any spec gives an error.
 
@@ -229,7 +229,7 @@ type Root struct {
 - `B` is the opened backend, and `Dir` is the path in `B` that the spec points to. Besides a directory shown by a buffer, it can be a file or a path that does not exist yet (a file about to be written).
 - `Key` is the part of the spec before `Dir` (`/` for local, `gdrive:` for rclone). The buffer is named `domain:` + `Key` + `Dir`.
 - The spec of an entry is also made as `domain:` + `Key` + path, and is passed to `OpenRoot` again when it is opened. Passing `Key` joined with a path `p` to `OpenRoot` must give back the same `Key` and `p`.
-- `OpenRoot` is called not only to open buffers but also to read and write files and to open nested roots. Return quickly, and return the same backend for the same `Key` (local shares one). Each time it opens a spec, the filer replaces the backend of that `Key` with the one returned.
+- `OpenRoot` is called not only to open buffers but also to read and write files and to open nested roots. Return quickly, and return the same backend for the same `Key`. Each time it opens a spec, the filer replaces the backend of that `Key` with the one returned.
 - Roots with the same domain and `Key` are treated as sharing one backend. The same file seen from two such roots is one entry, and moving its line between them is a move (between different `Key`s it is a copy and a delete).
 - Return an error from `OpenRoot` only when the root itself cannot be opened. A `Dir` that does not exist is not an error: a missing path is treated as a new file, and writing to it creates it with `Put`. When a spec is opened as a buffer and `Dir` is not a directory, the filer gives the error.
 - When one function is enough, use `backend.OpenerFunc`.
@@ -355,7 +355,7 @@ A mark (`backend.Mark`) is a decoration added to an entry's line.
 
 A backend can mark its own entries with `SelfMarker`. Return quickly. An error does not stop the listing, but marks returned together with an error are still used, so return nil with an error. These marks come before the marks of markers ([Trashes and markers](#trashes-and-markers)).
 
-Highlight groups used by marks are defined as default links in `highlights` of a Lua plugin (`:help goda-filer-plugins`; the built-in example is [lua/goda_filer/plugins/git.lua](lua/goda_filer/plugins/git.lua)).
+Highlight groups used by marks are defined as default links in `highlights` of a Lua plugin (`:help goda-filer-plugins`).
 
 ### Labels and Editor
 
@@ -396,7 +396,7 @@ The fields of `Item` are:
 
 A `Change` has `Item` (`-1` if none), a description `What`, and whether it can be undone, `Undoable`. If any change cannot be undone, the filer always asks for confirmation. A `Problem` has `Item` (`-1` for the whole buffer), `Msg` and `Warning`. A warning does not stop the save, but the filer always asks for confirmation when there is one.
 
-The backend decides what moving, adding or deleting a line means. The filer does not look inside labels. Examples are gitstatus (stage, discard) and gitlog (reorder, reword, fixup) ([plugins/gitstatus](plugins/gitstatus), [plugins/gitlog](plugins/gitlog)).
+The backend decides what moving, adding or deleting a line means. The filer does not look inside labels.
 
 ### Completion and hover
 
@@ -411,13 +411,13 @@ A `Choice` has `Label`, `Action` (what setting it does), `Meaning` (a Markdown d
 
 There are 2 ways to link an entry to the root of another backend.
 
-- **Nesting** (`Nester`, `LocalNester`): the entry is a directory whose contents are another root. Expanding it shows the entries of that root in the same buffer, under the entry, and they can be edited and saved like other lines. If the nested root is `Labeled` or an `Editor`, though, its lines are only shown and cannot be edited, and nested lines are not part of an `Editor`'s `Edit`. Mounts and what they mount, and ghq repositories and their clones, work this way.
+- **Nesting** (`Nester`, `LocalNester`): the entry is a directory whose contents are another root. Expanding it shows the entries of that root in the same buffer, under the entry, and they can be edited and saved like other lines. If the nested root is `Labeled` or an `Editor`, though, its lines are only shown and cannot be edited, and nested lines are not part of an `Editor`'s `Edit`.
   - `Nester.Nest(p)` returns the spec of the root that `p` holds. Return it in the one canonical form that `:help goda_filer.resolve()` returns, because the filer uses that spec to find buffers already showing the root.
   - `LocalNester.NestLocal(p)` returns only the absolute path of a local directory. The filer opens it with the `backend.LocalOpener` among the configured `Backends` (`local.Opener()`, whatever name it is registered under), so the plugin does not need to know the domain of local files. If there is no such opener, or there are two or more, the entry holds a root that cannot be opened, and its line says so.
   - A backend has only one of the two (if it has both, only `Nester` is used). The backend is never asked about nested contents (not for listings, not for copies).
 - **Moving** (`Neighbor`): `Enter(p)` is the spec to open instead when entering entry `p`. With `<CR>` (`<Plug>(goda-filer-open)`), the buffer switches to that root. `Parent()` is the spec of the root's parent and the name of the entry there. `<Plug>(goda-filer-parent)` goes there and puts the cursor on that entry. The filer asks for `Parent()` only when the buffer shows the backend's root (`""`); otherwise it goes to the parent of the path.
 
-Use nesting for contents the entry holds, and moving for another view of the entry. A gitlog commit holds its changes in the log, and `Enter` moves to its whole tree.
+Use nesting for contents the entry holds, and moving for another view of the entry.
 
 ### Listing in parts
 
@@ -451,7 +451,7 @@ type Marker interface {
 
 - `Trash.Takes` is asked while the save plan is made, and answers whether `p` can go to the trash. It changes nothing. `Trash` actually puts it there. If no trash accepts, the delete is permanent.
 - `Marker.Marks` returns the marks of entries `names` in directory `dir`, by name. An error is the same as no marks, and the listing does not stop.
-- Wrap slow markers, such as ones that run a command, in `plugins.Late(m)` (the built-in git marker does). The listing waits for them only until a 50 ms deadline counted from when rendering starts. There is one deadline for the whole rendering, and time spent in `List` counts against it. If the marker misses it, the marks it last gave for that directory are shown, and when new marks arrive they replace each entry's marks.
+- Wrap slow markers, such as ones that run a command, in `plugins.Late(m)`. The listing waits for them only until a 50 ms deadline counted from when rendering starts. There is one deadline for the whole rendering, and time spent in `List` counts against it. If the marker misses it, the marks it last gave for that directory are shown, and when new marks arrive they replace each entry's marks.
 - When a function is enough, use `plugins.TrashFunc` or `plugins.MarkerFunc`.
 - To handle only local files, get the local path with `plugins.LocalPath(b, p)`.
 
