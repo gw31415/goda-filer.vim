@@ -982,9 +982,9 @@ func (s *Session) localPath(key, p string) string {
 }
 
 // localPaths are the paths of (key, p) in the local file system: each
-// that a backend.LocalPathser gives, or localPath.
+// that a backend.MultiLocalizer gives, or localPath.
 func (s *Session) localPaths(key, p string) []string {
-	if l, ok := backend.As[backend.LocalPathser](s.backends[key]); ok {
+	if l, ok := backend.As[backend.MultiLocalizer](s.backends[key]); ok {
 		if lps := l.LocalPaths(p); len(lps) > 0 {
 			return lps
 		}

@@ -206,10 +206,11 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   directory (`Localizer`), so through any domain that serves it. A copy
   of what has such a root in it, or a line the edit deletes, is made
   first too (`aside`): the copy is of the entry as it is. A copy made
-  first is made where the save deletes nothing (not in a directory an
-  Editor's edit deletes, whose contents the Editor finds when it makes
-  the edit, nor in a root that goes): beside the nearest directory above
-  that stays.
+  first is made where nothing of the save takes it along: not in a
+  directory an Editor's edit deletes (whose contents the Editor finds when
+  it makes the edit; in each local directory it is, `MultiLocalizer`), a
+  root that goes, a delete, or what a line moves or step 1 copies. It is
+  made in the nearest directory above that stays.
 - The lines a buffer showed under a host that leaves its place go with
   it (they are not deleted one by one), but a line deleted under a host
   renamed or moved in its own backend is refused (`nest-moved`): save the

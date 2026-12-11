@@ -6,7 +6,7 @@
 // Everything else is an optional capability found with As (not a type
 // assertion, so that it is found through a Wrapper):
 // Writer, which changes it (a backend without one is read-only); Mover,
-// Copier, Purger, Linker, Symlinker and Localizer, which the filer uses in place of
+// Copier, Purger, Linker, Symlinker and Localizer (MultiLocalizer), which the filer uses in place of
 // the methods of Writer when a backend has them; Editor, which saves the
 // buffers of the backend itself; SelfMarker, Guide, Neighbor, Nester and
 // LocalNester, which tell about the entries (Nester: the roots of other
@@ -294,11 +294,13 @@ type Localizer interface {
 	LocalPath(p string) (string, bool)
 }
 
-// LocalPathser is a Localizer whose p is more than one directory of the
-// local file system, side by side (the roots of ghq, each with a
-// github.com): LocalPaths is each of them that is there. Deleting p
-// deletes in all of them; LocalPath is one.
-type LocalPathser interface {
+// MultiLocalizer is a Localizer over several local directories side by
+// side, where p can be in more than one of them: LocalPaths is each that
+// is there (os.Stat), what deleting p deletes in. LocalPath is one of
+// them, or where p would go. With LocalPaths empty, the filer takes
+// LocalPath.
+type MultiLocalizer interface {
+	Localizer
 	LocalPaths(p string) []string
 }
 

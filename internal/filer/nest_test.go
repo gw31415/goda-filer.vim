@@ -1560,7 +1560,7 @@ func TestNestLeftHostElsewhere(t *testing.T) {
 // mergeTree is a tree of directories over several local directories side
 // by side (as ghq's roots are), the first that has a path showing it:
 // its directories with a .git hold themselves, and a line gone removes
-// every one of those in it, in all the roots (backend.LocalPathser).
+// every one of those in it, in all the roots (backend.MultiLocalizer).
 type mergeTree struct{ roots []string }
 
 func (t mergeTree) Info() backend.Info { return backend.Info{Name: "merge"} }
