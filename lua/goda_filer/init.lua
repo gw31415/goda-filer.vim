@@ -2039,7 +2039,11 @@ local function open_dir(spec, opts, moving, ready)
     return read_in(into, spec, name, done)
   end
   local buf = buf_named(name)
-  if buf and M._files and M._files[buf] and not host.bo[buf].modified and #host.fn.win_findbuf(buf) == 0 then
+  -- A file buffer of the name, or one that only holds it, unread (a
+  -- session's :badd: reading into it would read it as its own name), makes
+  -- way for a new one.
+  if buf and (M._files and M._files[buf] or leftover(buf) and not host.buf_loaded(buf))
+    and not host.bo[buf].modified and #host.fn.win_findbuf(buf) == 0 then
     host.wipe_buf(buf)
     buf = nil
   end
