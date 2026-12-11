@@ -3368,7 +3368,7 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
   local session = tmp .. '/nest4.vim'
   -- A new editor: the buffers of the session only, on a new Go side (that
   -- never opened the entry).
-  local function restore()
+  local function restore(read_again)
     -- (The language client attaches in a callback: not to a buffer gone.)
     vim.wait(100, function () return false end)
     vim.cmd('silent! %bwipeout!')
@@ -3377,6 +3377,12 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
     -- detach from the buffers wiped: not in the session's restore.)
     pcall(vim.wait, 200, function () return false end)
     vim.cmd('source ' .. vim.fn.fnameescape(session))
+    if read_again then
+      -- :edit while it is still being read: read from the start, the
+      -- entry kept.
+      check('window: still being read', loading(), true)
+      vim.cmd('edit')
+    end
     vim.wait(4000, function () return not loading() end, 10)
   end
   vim.wait(100, function () return false end)
@@ -3391,8 +3397,8 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
   local text = table.concat(vim.fn.readfile(session), '\n')
   check('session: the entry written', text:find('goda_filer#internal#session#vias', 1, true) ~= nil, true)
   -- The root in a window (read as the session is restored, slowly: the
-  -- entry comes while it is being read).
-  restore()
+  -- entry comes while it is being read), and read again before it is.
+  restore(true)
   local rb = vim.api.nvim_get_current_buf()
   check('window: the root', vim.api.nvim_buf_get_name(rb), root)
   check('window: read', shown(rb), { 'a' })

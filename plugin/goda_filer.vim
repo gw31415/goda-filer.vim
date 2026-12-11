@@ -79,7 +79,7 @@ function s:session_written() abort
   let file = v:this_session
   if !pre || file ==# '' || !filewritable(file) || getftime(file) < localtime() - 2
         \ || get(readfile(file, '', -1), 0, '') !~# '^["#] vim: set ft=vim :$'
-        \ || empty(filter(getbufinfo(), {_, b -> b.name =~# '^goda-filer://'}))
+        \ || !luaeval("package.loaded['goda_filer'] ~= nil")
     return
   endif
   let vias = luaeval(s:session)
