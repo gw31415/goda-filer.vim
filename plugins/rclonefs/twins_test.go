@@ -811,6 +811,31 @@ func TestTwinsOnTheWay(t *testing.T) {
 	eqs(t, st.dump(), []string{"b.txt:b", "d/", "d/", "d/in.txt:in", "d/in.txt:other", "g/"})
 }
 
+// So too when the listing of the folder's parent, kept, does not have the
+// twin, come since: the folders on the way are listed again for a step
+// that changes what is in them, not taken from a listing kept.
+func TestTwinsOnTheWayKept(t *testing.T) {
+	st, b, _ := raceStore(t)
+	eqs(t, refs(t, b, ""), []string{"b.txt", "d", "g"}) // listed, and kept
+	st.addID("id000d", "root", "d", true, "")
+	st.addID("id000i", "id000d", "in.txt", false, "other")
+	w := b.(backend.Writer)
+	for what, err := range map[string]error{
+		"remove": w.Remove(ctx, "d/in.txt"),
+		"put": func() error {
+			_, err := w.Put(ctx, "d/in.txt", strings.NewReader("z"), backend.PutHint{Size: 1, Overwrite: true})
+			return err
+		}(),
+		"mkdir": w.Mkdir(ctx, "d/new"),
+		"move":  b.(backend.Mover).Move(ctx, "b.txt", "d/b.txt"),
+	} {
+		if !errors.Is(err, iofs.ErrExist) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	eqs(t, st.dump(), []string{"b.txt:b", "d/", "d/", "d/in.txt:in", "d/in.txt:other", "g/"})
+}
+
 // The ID of a Drive shortcut has a TAB (two IDs joined): its Ref has it
 // percent-encoded, one element on one line, and reaches it.
 func TestTwinsShortcutID(t *testing.T) {

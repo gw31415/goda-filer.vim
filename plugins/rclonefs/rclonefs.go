@@ -327,6 +327,18 @@ func splitRef(el string) (name, id string, ok bool) {
 	return el[:i], el[i+1:], true
 }
 
+// errRefGone: a path whose element is a Ref (name@ID) of no entry of the
+// directory now, while an entry has its name: the entry of the Ref went
+// (or is another's now), and the Ref is not made as a name.
+var errRefGone = errors.New("no entry has this Ref now (the entry it named was renamed, moved or deleted): read the directory again")
+
+// refGone: el is a Ref (name@ID) of no entry of es, a name of which an
+// entry of es has.
+func refGone(es fs.DirEntries, el string) bool {
+	name, _, ok := splitRef(el)
+	return ok && byRef(es, el) == nil && count(es, name) > 0
+}
+
 // byRef is the entry of es whose Ref is el, or nil.
 func byRef(es fs.DirEntries, el string) fs.DirEntry {
 	name, id, ok := splitRef(el)
@@ -442,34 +454,48 @@ func (r *Remote) still(ctx context.Context, p string, s spot) error {
 // that directory (sub). Only an element that may be a Ref (name@ID) has
 // its directory listed; a name that two entries have, in the listing
 // kept, is an error. strict (for a step that changes what is in dir):
-// every directory on the way is listed (or its listing kept), and a name
-// that two have there is an error, as rclone would find the path through
-// the first of them, any.
+// every directory on the way is listed now (not as kept: a twin of a
+// directory on the way may have come since the listing kept, and rclone
+// would find the path through the first of them, any), a name that two
+// have there is an error, and so is a Ref of no entry there whose name
+// an entry has (errRefGone): it is not made as a name.
 func (r *Remote) dirAt(ctx context.Context, dir string, strict bool) (fs.Fs, string, error) {
 	if !r.dup() || dir == "" {
 		return r.f, dir, nil
 	}
 	f, rel, done := r.f, "", ""
 	for _, el := range strings.Split(dir, "/") {
-		var e fs.DirEntry
-		if _, _, ok := splitRef(el); ok {
-			es, err := r.list(ctx, done)
-			if err != nil && !errors.Is(err, fs.ErrorDirNotFound) {
+		var (
+			e    fs.DirEntry
+			es   fs.DirEntries
+			have bool // es is the listing of done
+		)
+		if strict {
+			var err error
+			if es, err = r.list(backend.Fresh(ctx), done); err != nil && !errors.Is(err, fs.ErrorDirNotFound) {
 				return nil, "", mapErr(err)
 			}
-			e = byRef(es, el)
+			have = true
 		}
-		if e == nil {
-			// A name: of two, seen in the listing kept (or, strict, the
-			// listing of done, asked when none is kept); else not
-			// listed for it, which would list every directory on the
-			// way.
-			es, ok := r.kept(ctx, done)
-			if !ok && strict {
+		if _, _, ok := splitRef(el); ok {
+			if !have {
 				var err error
 				if es, err = r.list(ctx, done); err != nil && !errors.Is(err, fs.ErrorDirNotFound) {
 					return nil, "", mapErr(err)
 				}
+				have = true
+			}
+			e = byRef(es, el)
+			if e == nil && strict && refGone(es, el) {
+				return nil, "", fmt.Errorf("%s: %w: %w", backend.Join(done, el), errRefGone, iofs.ErrNotExist)
+			}
+		}
+		if e == nil {
+			// A name: of two, seen in the listing kept (or, strict, the
+			// listing of done now); else not listed for it, which would
+			// list every directory on the way.
+			if !have {
+				es, _ = r.kept(ctx, done)
 			}
 			if count(es, el) > 1 {
 				return nil, "", fmt.Errorf("%s: %w: %w", backend.Join(done, el), errTwins, iofs.ErrExist)
