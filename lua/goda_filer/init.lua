@@ -1504,12 +1504,40 @@ local restoring = false
 local session_vias = {}
 
 -- The cursor and the view of each window of a filer buffer that a session
--- restored: win -> { buf, view } (winsaveview()), given to the window once
--- its buffer is read (show_opened), as the session makes the buffer with
--- :file and does not read it.
+-- restored: win -> { buf, view, entry } (winsaveview(), and the path of the
+-- entry under the cursor), given to the window once its buffer is read
+-- (show_opened), as the session makes the buffer with :file and does not
+-- read it.
 local session_views = {}
 
--- The view a session restored for win, given back now (buf read).
+-- A path with no trailing slash.
+local function bare_path(p)
+  return (tostring(p or ''):gsub('/+$', ''))
+end
+
+-- The line of buf that shows the entry at path, or of the nearest of its
+-- parents that is shown (the buffer is read with its directories closed):
+-- nil when none is.
+local function line_of_path(buf, path)
+  local at = {}
+  for _, e in ipairs((M.entries(buf))) do
+    if e.path and e.lnum then
+      at[bare_path(e.path)] = at[bare_path(e.path)] or e.lnum
+    end
+  end
+  path = bare_path(path)
+  while path ~= '' do
+    if at[path] then
+      return at[path]
+    end
+    path = path:match('^(.*)/[^/]*$') or ''
+  end
+  return nil
+end
+
+-- The view a session restored for win, given back now (buf read): on the
+-- line of its entry (or of the nearest parent shown) when the session kept
+-- one, the top line as far above it as it was.
 local function session_view_back(win, buf)
   local p = session_views[win]
   session_views[win] = nil
@@ -1517,9 +1545,14 @@ local function session_view_back(win, buf)
     return
   end
   local v = p.view
-  v.lnum = math.max(1, math.min(tonumber(v.lnum) or 1, host.line_count(buf)))
-  if tonumber(v.topline) then
-    v.topline = math.max(1, math.min(v.topline, v.lnum))
+  local lnum = tonumber(v.lnum) or 1
+  local above = tonumber(v.topline) and math.max(0, lnum - v.topline) or nil
+  if type(p.entry) == 'string' then
+    lnum = line_of_path(buf, p.entry) or lnum
+  end
+  v.lnum = math.max(1, math.min(lnum, host.line_count(buf)))
+  if above then
+    v.topline = math.max(1, v.lnum - above)
   end
   host.win_call(win, function () host.fn.winrestview(v) end)
 end
@@ -4260,14 +4293,27 @@ function M._restore(state)
       session_views[win] = nil
     end
   end
-  local tab = host.fn.tabpagenr()
+  local cur = host.fn.tabpagenr()
   for _, v in ipairs(type(state.views) == 'table' and state.views or {}) do
-    if type(v) == 'table' and tonumber(v.win) and type(v.name) == 'string' and type(v.view) == 'table' then
-      -- (Tab 0: the session kept the current tab only, restored into the
-      -- current one.)
-      local win = host.fn.win_getid(v.win, (tonumber(v.tab) or 0) > 0 and v.tab or tab)
-      if win ~= 0 and host.buf_name(host.win_buf(win)) == v.name then
-        session_views[win] = { buf = host.win_buf(win), view = v.view }
+    if type(v) == 'table' and type(v.name) == 'string' and type(v.view) == 'table' then
+      -- The window: the nth of the windows of its tab page that show the
+      -- buffer of its name (a session skips some windows, help or terminal
+      -- ones, and so numbers the others anew). Tab 0: the session kept the
+      -- current tab only, restored into the current one.
+      local tab = (tonumber(v.tab) or 0) > 0 and v.tab or cur
+      local info = host.fn.gettabinfo(tab)[1]
+      local nth, win = tonumber(v.nth) or 1, nil
+      for _, w in ipairs(info and info.windows or {}) do
+        if host.fn.win_gettype(w) ~= 'popup' and host.buf_name(host.win_buf(w)) == v.name then
+          nth = nth - 1
+          if nth == 0 then
+            win = w
+            break
+          end
+        end
+      end
+      if win then
+        session_views[win] = { buf = host.win_buf(win), view = v.view, entry = v.entry }
       end
     end
   end
@@ -4284,6 +4330,12 @@ function M._restore(state)
       local ok, e = pcall(host.win_call, win, function () M._read(buf) end)
       restoring = false
       if not ok then
+        -- (Its view is not given to a read of later.)
+        for w, p in pairs(session_views) do
+          if p.buf == buf then
+            session_views[w] = nil
+          end
+        end
         error(e, 0)
       end
     end
@@ -4296,9 +4348,10 @@ end
 -- :file and no cursor: vias, the entries the roots of the buffers were
 -- entered by (via), by the names of those buffers (the name, the root's
 -- spec, says nothing of the entry); views, the cursor and the view
--- (winsaveview()) of each window of a filer buffer, of the tabs the
--- session keeps (all with "tabpages" in 'sessionoptions', the current one
--- otherwise: tab 0). A buffer or a window of a session restored that is
+-- (winsaveview()) and the entry under the cursor of each window of a filer
+-- buffer that the session keeps (with "blank" in 'sessionoptions'), of the
+-- tabs it keeps (all with "tabpages", the current one otherwise: tab 0),
+-- each by its place among the windows of its tab that show its buffer. A buffer or a window of a session restored that is
 -- not read yet keeps them too. Nil: nothing to keep.
 function M._session_state()
   local vias, n = {}, 0
@@ -4318,18 +4371,35 @@ function M._session_state()
     end
   end
   local views = {}
-  local tabs = (',' .. host.o.sessionoptions .. ','):find(',tabpages,', 1, true) ~= nil
+  local ssop = ',' .. host.o.sessionoptions .. ','
+  -- A session keeps a window of a filer buffer (a buffer with no file,
+  -- 'buftype' acwrite) only with "blank" in 'sessionoptions'.
+  local blank = ssop:find(',blank,', 1, true) ~= nil
+  local tabs = ssop:find(',tabpages,', 1, true) ~= nil
   local cur = host.fn.tabpagenr()
-  for _, w in ipairs(host.fn.getwininfo()) do
+  local wins = blank and host.fn.getwininfo() or {}
+  table.sort(wins, function (a, b)
+    return a.tabnr < b.tabnr or (a.tabnr == b.tabnr and a.winnr < b.winnr)
+  end)
+  local seen = {}
+  for _, w in ipairs(wins) do
     local b, win = w.bufnr, w.winid
     local st = bufs[b]
-    if (tabs or w.tabnr == cur) and st and is_filer(b) then
-      local view = session_views[win] and session_views[win].buf == b and session_views[win].view
-      if not view and st.opened then
+    if (tabs or w.tabnr == cur) and st and is_filer(b) and host.fn.win_gettype(win) ~= 'popup' then
+      local name = host.buf_name(b)
+      local k = w.tabnr .. '\n' .. name
+      seen[k] = (seen[k] or 0) + 1
+      local p = session_views[win] and session_views[win].buf == b and session_views[win]
+      local view, entry
+      if p then
+        view, entry = p.view, p.entry
+      elseif st.opened then
         view = host.win_call(win, function () return host.fn.winsaveview() end)
+        local e = M.entry(b, view.lnum)
+        entry = e and e.path or nil
       end
       if view then
-        table.insert(views, { tab = tabs and w.tabnr or 0, win = w.winnr, name = host.buf_name(b), view = view })
+        table.insert(views, { tab = tabs and w.tabnr or 0, nth = seen[k], name = name, view = view, entry = entry })
       end
     end
   end

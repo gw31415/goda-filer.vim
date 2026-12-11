@@ -360,10 +360,14 @@ it writes one) makes a filer buffer by its name only, and keeps no cursor
 for its window ('buftype' "acwrite"). The plugin adds one line at the end of
 the session file (|SessionWritePost|) with what the filer needs: the entry
 each root was entered by (|goda-filer-nest|), and the cursor and the view
-(|winsaveview()|) of each window of a filer buffer, given back once the
-buffer is read as the session is restored (|SessionLoadPost|).
-'sessionoptions' decides which windows: those of every tab page with
-"tabpages" in it, of the current one otherwise, as the session itself.
+(|winsaveview()|) of each window of a filer buffer. They are given back once
+the buffer is read as the session is restored (after |SessionLoadPost|).
+The buffer is read with its directories closed: the cursor goes to the
+entry it was on, or to the nearest of its parents that is shown.
+Only windows are given their view back, not hidden buffers.
+'sessionoptions' decides which windows, as for the session itself: none
+without "blank" (a session keeps no window of a filer buffer then), those
+of every tab page with "tabpages", of the current one otherwise.
 Nothing else is added, and nothing is written for a session the plugin is
 not loaded in.
 

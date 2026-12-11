@@ -3529,6 +3529,9 @@ run('a session keeps the cursor and the view of a filer window', function ()
   for i = 1, 40 do
     table.insert(names, string.format('f%02d', i))
   end
+  for i = 1, 5 do
+    table.insert(names, 'a/c' .. i)
+  end
   write(dir, names)
   local session = tmp .. '/sessview.vim'
   local ssop = vim.o.sessionoptions
@@ -3557,10 +3560,65 @@ run('a session keeps the cursor and the view of a filer window', function ()
   check('view: the buffer', vim.api.nvim_buf_get_name(0), name)
   check('view: the cursor', vim.fn.line('.'), line)
   check('view: the top line', vim.fn.line('w0'), top)
+  -- The filer read with a directory open: the cursor goes back to its
+  -- entry in the buffer read again (closed), or to the nearest parent shown.
+  local function cur_name()
+    return vim.trim(shown(0)[vim.fn.line('.')])
+  end
+  vim.api.nvim_win_set_cursor(0, { find(0, 'a/'), 0 })
+  act.select()
+  vim.wait(4000, function () return not loading() end, 10)
+  vim.api.nvim_win_set_cursor(0, { find(0, 'f30'), 0 })
+  vim.cmd('normal! zt')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  restore()
+  check('view: the entry, a directory open above', cur_name(), 'f30')
+  check('view: the entry at the top', vim.fn.line('w0'), vim.fn.line('.'))
+  vim.api.nvim_win_set_cursor(0, { find(0, 'a/'), 0 })
+  act.select()
+  vim.wait(4000, function () return not loading() end, 10)
+  vim.api.nvim_win_set_cursor(0, { find(0, 'c3'), 0 })
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  restore()
+  check('view: the parent of an entry not shown', cur_name(), 'a/')
+  -- Two windows of the buffer, under a help window that the session skips
+  -- (no "help"): each window gets its own view.
+  vim.cmd('vsplit')
+  vim.api.nvim_win_set_cursor(0, { find(0, 'f10'), 0 })
+  vim.cmd('wincmd l')
+  vim.api.nvim_win_set_cursor(0, { find(0, 'f35'), 0 })
+  vim.cmd('help help')
+  vim.cmd('set sessionoptions-=help')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  restore()
+  local got = {}
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)) == name then
+      table.insert(got, vim.api.nvim_win_call(w, cur_name))
+    end
+  end
+  check('view: two windows of a buffer', got, { 'f10', 'f35' })
+  vim.o.sessionoptions = ssop
+  vim.cmd('silent! only')
+  -- Without "blank", a session keeps no filer window: no view is written.
+  vim.cmd('set sessionoptions-=blank')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  check('view: none without "blank"', table.concat(vim.fn.readfile(session), '\n'):find('"views"', 1, true) == nil, true)
+  vim.o.sessionoptions = ssop
+  -- Without "tabpages", the current tab only, restored into the current
+  -- one.
+  vim.cmd('tabnew')
+  filer.open('local:' .. dir)
+  vim.wait(4000, function () return not loading() end, 10)
+  vim.api.nvim_win_set_cursor(0, { find(0, 'f20'), 0 })
+  vim.cmd('set sessionoptions-=tabpages')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  vim.cmd('silent! tabonly')
+  restore()
+  check('view: the current tab without "tabpages"', cur_name(), 'f20')
   -- Without "tabpages", the windows of the other tab pages are not kept
   -- (the session keeps the current tab only).
   vim.cmd('tabnew')
-  vim.cmd('set sessionoptions-=tabpages')
   vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
   local text = table.concat(vim.fn.readfile(session), '\n')
   check('view: not of another tab', text:find('"views"', 1, true) == nil, true)

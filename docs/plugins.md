@@ -323,15 +323,20 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   with `:file`), nor the entry a root was entered by. What the filer
   needs of a session goes in one line at its end, written on
   `SessionWritePost` after a session just written (`M._session_state`:
-  `{vias: {name: spec}, views: [{tab, win, name, view}]}`, the views of
-  the windows of the tabs that 'sessionoptions' keeps, tab 0 for the
-  current one without "tabpages"; a buffer or window restored and not
-  read yet keeps its own). The line, read by both legacy and Vim9 script,
-  calls `goda_filer#internal#session#restore(state)`; it runs after the
-  session's own `doautoall SessionLoadPost` (which has read the windows'
-  buffers, and loaded a lazy plugin), and gives the state to
-  `M._restore(state)`: the entries, and each window its view once its
-  buffer is read (`show_opened`). More state of a session goes in that
+  `{vias: {name: spec}, views: [{tab, nth, name, view, entry}]}`: the
+  views of the windows that 'sessionoptions' keeps (none without "blank";
+  every tab with "tabpages", else the current one as tab 0), each window
+  by its place (`nth`) among the non-float windows of its tab that show
+  its buffer, as a session skips help, terminal and float windows and
+  numbers the others anew; `entry` is the path of the entry under the
+  cursor, as the buffer is read collapsed; a buffer or window restored
+  and not read yet keeps its own). The line, read by both legacy and
+  Vim9 script, calls `goda_filer#internal#session#restore(state)`; it
+  runs after the session's own `doautoall SessionLoadPost`, so a plugin
+  loaded lazily on SessionLoadPost is loaded by then, and
+  `M._restore(state)` reads itself the windows' buffers that are not read
+  yet. It gives the entries, and each window its view once its buffer is
+  read (`show_opened`). More state of a session goes in that
   table; keep the function's name. Sessions written by an earlier version
   call `goda_filer#internal#session#vias({name: spec})`: keep it
   accepted.
