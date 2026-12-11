@@ -3581,23 +3581,23 @@ run('a session keeps the cursor and the view of a filer window', function ()
   vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
   restore()
   check('view: the parent of an entry not shown', cur_name(), 'a/')
-  -- Two windows of the buffer, under a help window that the session skips
-  -- (no "help"): each window gets its own view.
+  -- Two filer windows under a help window that the session skips (no
+  -- "help"), which numbers them anew: each gets its own view.
   vim.cmd('vsplit')
   vim.api.nvim_win_set_cursor(0, { find(0, 'f10'), 0 })
   vim.cmd('wincmd l')
-  vim.api.nvim_win_set_cursor(0, { find(0, 'f35'), 0 })
+  filer.open('local:' .. dir .. '/a')
+  vim.wait(4000, function () return not loading() end, 10)
+  vim.api.nvim_win_set_cursor(0, { find(0, 'c4'), 0 })
   vim.cmd('help help')
   vim.cmd('set sessionoptions-=help')
   vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
   restore()
   local got = {}
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)) == name then
-      table.insert(got, vim.api.nvim_win_call(w, cur_name))
-    end
+    table.insert(got, vim.api.nvim_win_call(w, cur_name))
   end
-  check('view: two windows of a buffer', got, { 'f10', 'f35' })
+  check('view: windows numbered anew', got, { 'f10', 'c4' })
   vim.o.sessionoptions = ssop
   vim.cmd('silent! only')
   -- Without "blank", a session keeps no filer window: no view is written.
