@@ -103,8 +103,11 @@ func open(ctx context.Context, key string) (*Remote, error) {
 // change made through the Remote drops the listings it touches; a change
 // made elsewhere shows once they are old, or at once for a call with
 // backend.Fresh (the user reading a directory again). A write never relies
-// on a listing kept: whether its destination is free is asked of the
-// remote.
+// on a listing kept for its destination being free: that is asked of the
+// remote. In a remote that can hold two entries of one name, a step on an
+// entry acts on the entry as listed (spot), not on what the path finds
+// then, and a directory, which rclone reaches by its path, is checked
+// against its parent listed again just before.
 type Remote struct {
 	f fs.Fs
 
@@ -207,7 +210,7 @@ func (r *Remote) list(ctx context.Context, dir string) (fs.DirEntries, error) {
 	r.mu.Lock()
 	gen := r.gen
 	r.mu.Unlock()
-	f, rel, err := r.dirAt(ctx, dir)
+	f, rel, err := r.dirAt(ctx, dir, false)
 	if err != nil {
 		return nil, err
 	}
@@ -320,26 +323,33 @@ func byRef(es fs.DirEntries, el string) fs.DirEntry {
 
 // spot is where an entry of the remote is, by a path of the backend: at
 // rel in f (the remote's Fs, or one rooted at a directory of a repeated
-// name, sub). e is the entry, when the path ends with its Ref; else n is
-// how many entries of the directory, as listed, have the name (in a
-// remote that can hold two; 0 in another).
+// name, sub). In a remote that can hold two entries of one name, e is the
+// entry as listed: the one whose Ref the path ends with (ref), else the
+// one entry of the name; n is how many entries of the directory, as
+// listed, have the name (0 in another remote). A step that changes the
+// entry acts on e (by its ID), never on what the remote finds by the path
+// then: another entry of the name may have come since it was listed, and
+// rclone's steps by path (NewObject, a Put over a file) take the first of
+// a name, whichever it is.
 type spot struct {
 	f   fs.Fs
 	rel string
 	e   fs.DirEntry
+	ref bool
 	n   int
 }
 
 // at is where p is. In a remote that can hold two entries of one name,
 // its directory is listed (as kept, see list): a last element that is a
 // Ref is that entry, else a name that two entries have is an error
-// (errTwins, wrapping io/fs.ErrExist): it is a path of neither.
-func (r *Remote) at(ctx context.Context, p string) (spot, error) {
+// (errTwins, wrapping io/fs.ErrExist): it is a path of neither. write: p
+// is to be changed: the directories on its way are checked too (dirAt).
+func (r *Remote) at(ctx context.Context, p string, write bool) (spot, error) {
 	if !r.dup() || p == "" {
 		return spot{f: r.f, rel: p}, nil
 	}
 	dir, el := backend.Parent(p), backend.Base(p)
-	f, rel, err := r.dirAt(ctx, dir)
+	f, rel, err := r.dirAt(ctx, dir, write)
 	if err != nil {
 		return spot{}, err
 	}
@@ -351,12 +361,13 @@ func (r *Remote) at(ctx context.Context, p string) (spot, error) {
 		return spot{}, mapErr(err)
 	}
 	if e := byRef(es, el); e != nil {
-		return spot{f: f, rel: backend.Join(rel, backend.Base(e.Remote())), e: e, n: 1}, nil
+		return spot{f: f, rel: backend.Join(rel, backend.Base(e.Remote())), e: e, ref: true, n: 1}, nil
 	}
 	s := spot{f: f, rel: backend.Join(rel, el)}
 	for _, e := range es {
 		if backend.Base(e.Remote()) == el {
 			s.n++
+			s.e = e
 		}
 	}
 	if s.n > 1 {
@@ -365,11 +376,56 @@ func (r *Remote) at(ctx context.Context, p string) (spot, error) {
 	return s, nil
 }
 
+// target is where p is, for a step that changes the entry there (at): in
+// a remote that can hold two entries of one name, when the listing kept
+// has none at p, the remote is asked again (an entry may have come since
+// the listing), so that the step has the entry it acts on.
+func (r *Remote) target(ctx context.Context, p string) (spot, error) {
+	s, err := r.at(ctx, p, true)
+	if err != nil || !r.dup() || s.e != nil || p == "" {
+		return s, err
+	}
+	return r.at(backend.Fresh(ctx), p, true)
+}
+
+// errChanged: the entry listed at a path is not the one entry of its name
+// there now: another of the name has come since (or it went).
+var errChanged = errors.New("the entries of this name have changed since they were listed: read the directory again")
+
+// still checks that the directory listed at p (s.e, the one entry of its
+// name) is still the one entry of its name, its parent listed now: rclone
+// renames, moves and removes a directory by its path, which would reach
+// another of the name, come since. (Not by the Fs rooted at it, sub,
+// whose root rclone does not move nor remove.)
+func (r *Remote) still(ctx context.Context, p string, s spot) error {
+	es, err := r.list(backend.Fresh(ctx), backend.Parent(p))
+	if err != nil {
+		return mapErr(err)
+	}
+	var now []fs.DirEntry
+	for _, e := range es {
+		if backend.Base(e.Remote()) == backend.Base(s.rel) {
+			now = append(now, e)
+		}
+	}
+	switch {
+	case len(now) == 0:
+		return fmt.Errorf("%s: %w", p, iofs.ErrNotExist)
+	case len(now) > 1 || idOf(now[0]) != idOf(s.e):
+		return fmt.Errorf("%s: %w: %w", p, errChanged, iofs.ErrExist)
+	}
+	return nil
+}
+
 // dirAt is where the directory dir is: its path in the remote's Fs, or,
 // from an element that is the Ref of a directory, in the Fs rooted at
 // that directory (sub). Only an element that may be a Ref (name@ID) has
-// its directory listed.
-func (r *Remote) dirAt(ctx context.Context, dir string) (fs.Fs, string, error) {
+// its directory listed; a name that two entries have, in the listing
+// kept, is an error. strict (for a step that changes what is in dir):
+// every directory on the way is listed (or its listing kept), and a name
+// that two have there is an error, as rclone would find the path through
+// the first of them, any.
+func (r *Remote) dirAt(ctx context.Context, dir string, strict bool) (fs.Fs, string, error) {
 	if !r.dup() || dir == "" {
 		return r.f, dir, nil
 	}
@@ -382,11 +438,22 @@ func (r *Remote) dirAt(ctx context.Context, dir string) (fs.Fs, string, error) {
 				return nil, "", mapErr(err)
 			}
 			e = byRef(es, el)
-		} else if es, ok := r.kept(ctx, done); ok && count(es, el) > 1 {
-			// (A name of two seen in the listing kept; others are not
+		}
+		if e == nil {
+			// A name: of two, seen in the listing kept (or, strict, the
+			// listing of done, asked when none is kept); else not
 			// listed for it, which would list every directory on the
-			// way.)
-			return nil, "", fmt.Errorf("%s: %w: %w", backend.Join(done, el), errTwins, iofs.ErrExist)
+			// way.
+			es, ok := r.kept(ctx, done)
+			if !ok && strict {
+				var err error
+				if es, err = r.list(ctx, done); err != nil && !errors.Is(err, fs.ErrorDirNotFound) {
+					return nil, "", mapErr(err)
+				}
+			}
+			if count(es, el) > 1 {
+				return nil, "", fmt.Errorf("%s: %w: %w", backend.Join(done, el), errTwins, iofs.ErrExist)
+			}
 		}
 		done = backend.Join(done, el)
 		if e == nil {
@@ -476,7 +543,7 @@ func (r *Remote) Stat(ctx context.Context, p string) (backend.Entry, error) {
 		return backend.Entry{Type: backend.Dir, Size: -1}, nil
 	}
 	if r.dup() {
-		s, err := r.at(ctx, p)
+		s, err := r.at(ctx, p, false)
 		if err != nil {
 			return backend.Entry{}, err
 		}
@@ -484,7 +551,7 @@ func (r *Remote) Stat(ctx context.Context, p string) (backend.Entry, error) {
 		if err != nil {
 			return backend.Entry{}, mapErr(err)
 		}
-		if s.e != nil {
+		if s.ref {
 			e := r.entries(ctx, fs.DirEntries{s.e})[0]
 			e.Ref = backend.Base(p)
 			return e, nil
@@ -532,7 +599,7 @@ func (r *Remote) ListPages(ctx context.Context, dir string, page func([]backend.
 	r.mu.Lock()
 	gen := r.gen
 	r.mu.Unlock()
-	f, rel, err := r.dirAt(ctx, dir)
+	f, rel, err := r.dirAt(ctx, dir, false)
 	if err != nil {
 		return err
 	}
@@ -617,18 +684,15 @@ func errNotFile(p string) error {
 }
 
 func (r *Remote) Open(ctx context.Context, p string) (io.ReadCloser, error) {
-	s, err := r.at(ctx, p)
+	s, err := r.at(ctx, p, false)
 	if err != nil {
 		return nil, err
 	}
-	var o fs.Object
-	if s.e != nil {
-		x, ok := s.e.(fs.Object)
-		if !ok {
-			return nil, mapErr(errNotFile(p))
+	o, err := r.object(ctx, s)
+	if err != nil {
+		if errors.Is(err, fs.ErrorIsDir) {
+			err = errNotFile(p)
 		}
-		o = x
-	} else if o, err = s.f.NewObject(ctx, s.rel); err != nil {
 		return nil, mapErr(err)
 	}
 	rc, err := o.Open(ctx)
@@ -676,7 +740,15 @@ func (r *Remote) dirFree(ctx context.Context, p string, s spot) error {
 }
 
 func (r *Remote) Put(ctx context.Context, p string, rd io.Reader, h backend.PutHint) (backend.Entry, error) {
-	s, err := r.at(ctx, p)
+	var (
+		s   spot
+		err error
+	)
+	if h.Overwrite {
+		s, err = r.target(ctx, p)
+	} else {
+		s, err = r.at(ctx, p, true)
+	}
 	if err != nil {
 		return backend.Entry{}, err
 	}
@@ -687,7 +759,9 @@ func (r *Remote) Put(ctx context.Context, p string, rd io.Reader, h backend.PutH
 	}
 	defer r.changed(p)
 	if s.e != nil {
-		// The file of a repeated name, by its Ref: written over, itself.
+		// The file listed there (by its Ref, or the one of its name):
+		// written over, itself, not the first of its name that the
+		// remote has now.
 		o, ok := s.e.(fs.Object)
 		if !ok {
 			return backend.Entry{}, mapErr(errNotFile(p))
@@ -701,7 +775,9 @@ func (r *Remote) Put(ctx context.Context, p string, rd io.Reader, h backend.PutH
 			return backend.Entry{}, mapErr(err)
 		}
 		e := objEntry(o)
-		e.Ref = backend.Base(p)
+		if s.ref {
+			e.Ref = backend.Base(p)
+		}
 		return e, nil
 	}
 	var o fs.Object
@@ -720,7 +796,7 @@ func (r *Remote) Put(ctx context.Context, p string, rd io.Reader, h backend.PutH
 // mount look first; rclone makes nothing over an entry there, but in a
 // remote that can hold two entries of one name, where it is asked here).
 func (r *Remote) Mkdir(ctx context.Context, dir string) error {
-	s, err := r.at(ctx, dir)
+	s, err := r.at(ctx, dir, true)
 	if err != nil {
 		return err
 	}
@@ -732,17 +808,26 @@ func (r *Remote) Mkdir(ctx context.Context, dir string) error {
 }
 
 func (r *Remote) Remove(ctx context.Context, p string) error {
-	s, err := r.at(ctx, p)
+	s, err := r.target(ctx, p)
 	if err != nil {
 		return err
 	}
 	defer r.changed(p)
-	if s.e != nil {
-		o, ok := s.e.(fs.Object)
-		if !ok {
+	switch x := s.e.(type) {
+	case fs.Object:
+		// The file listed (by its Ref, or the one of its name), itself.
+		return mapErr(operations.DeleteFile(ctx, x))
+	case fs.Directory:
+		if s.ref {
 			return fmt.Errorf("%s: %w", p, errDirTwin)
 		}
-		return mapErr(operations.DeleteFile(ctx, o))
+		if err := r.still(ctx, p, s); err != nil {
+			return err
+		}
+		return mapErr(operations.Rmdir(ctx, s.f, s.rel))
+	}
+	if r.dup() {
+		return fmt.Errorf("%s: %w", p, iofs.ErrNotExist)
 	}
 	o, err := s.f.NewObject(ctx, s.rel)
 	if err == nil {
@@ -758,18 +843,16 @@ func (r *Remote) Remove(ctx context.Context, p string) error {
 // itself; a directory of one is not (errDirTwin, which the filer does
 // not take for a copy and a remove: they would fail at the remove).
 func (r *Remote) Move(ctx context.Context, src, dst string) error {
-	s, err := r.at(ctx, src)
+	s, err := r.target(ctx, src)
 	if err != nil {
 		return err
 	}
-	d, err := r.at(ctx, dst)
+	d, err := r.at(ctx, dst, true)
 	if err != nil {
 		return err
 	}
-	if s.e != nil {
-		if _, ok := s.e.(fs.Directory); ok {
-			return fmt.Errorf("%s: %w", src, errDirTwin)
-		}
+	if _, ok := s.e.(fs.Directory); ok && s.ref {
+		return fmt.Errorf("%s: %w", src, errDirTwin)
 	}
 	defer r.changed(src, dst)
 	o, err := r.object(ctx, s)
@@ -780,6 +863,11 @@ func (r *Remote) Move(ctx context.Context, src, dst string) error {
 		// A directory (or nothing, which DirMove says).
 		if err := r.dirFree(ctx, dst, d); err != nil {
 			return err
+		}
+		if s.e != nil {
+			if err := r.still(ctx, src, s); err != nil {
+				return err
+			}
 		}
 		if s.f == d.f {
 			return mapErr(operations.DirMove(ctx, s.f, s.rel, d.rel))
@@ -796,8 +884,9 @@ func (r *Remote) Move(ctx context.Context, src, dst string) error {
 	return mapErr(err)
 }
 
-// object is the file at s: the one found by its Ref, else the one the
-// remote has at its path now.
+// object is the file at s: the one listed (by its Ref, or the one of its
+// name), else, where none is listed, the one the remote has at its path
+// now.
 func (r *Remote) object(ctx context.Context, s spot) (fs.Object, error) {
 	if s.e != nil {
 		if o, ok := s.e.(fs.Object); ok {
@@ -813,11 +902,11 @@ func (r *Remote) object(ctx context.Context, s spot) (fs.Object, error) {
 // many as --transfers (the rclone config of the context) says, each on
 // the server when the remote can.
 func (r *Remote) Copy(ctx context.Context, src, dst string) error {
-	s, err := r.at(ctx, src)
+	s, err := r.at(ctx, src, false)
 	if err != nil {
 		return err
 	}
-	d, err := r.at(ctx, dst)
+	d, err := r.at(ctx, dst, true)
 	if err != nil {
 		return err
 	}
@@ -831,12 +920,17 @@ func (r *Remote) Copy(ctx context.Context, src, dst string) error {
 			return err
 		}
 		sf, srel := s.f, s.rel
-		if x, ok := s.e.(fs.Directory); ok {
+		if x, ok := s.e.(fs.Directory); ok && s.ref {
 			// A directory of a repeated name: what it holds, from it.
 			if sf, err = r.sub(ctx, x.ID()); err != nil {
 				return fmt.Errorf("%s: %w", src, err)
 			}
 			srel = ""
+		} else if ok {
+			// By its path: still the one of its name.
+			if err := r.still(ctx, src, s); err != nil {
+				return err
+			}
 		}
 		return r.copyDir(ctx, sf, srel, d.f, d.rel)
 	}
@@ -908,13 +1002,21 @@ func (r *Remote) RemoveAll(ctx context.Context, dir string) error {
 	if dir == "" {
 		return fmt.Errorf("refusing to purge the root of %s", fs.ConfigString(r.f))
 	}
-	s, err := r.at(ctx, dir)
+	s, err := r.target(ctx, dir)
 	if err != nil {
 		return err
 	}
-	if s.e != nil || s.rel == "" {
+	if s.ref || s.rel == "" {
 		// Not by the root of the Fs rooted at it, which rclone leaves.
 		return fmt.Errorf("%s: %w", dir, errDirTwin)
+	}
+	if r.dup() {
+		if s.e == nil {
+			return fmt.Errorf("%s: %w", dir, iofs.ErrNotExist)
+		}
+		if err := r.still(ctx, dir, s); err != nil {
+			return err
+		}
 	}
 	defer r.changed(dir)
 	return mapErr(operations.Purge(ctx, s.f, s.rel))

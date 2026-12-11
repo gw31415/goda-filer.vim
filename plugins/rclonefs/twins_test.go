@@ -90,6 +90,14 @@ func (s *store) add(parent, name string, dir bool, data string) string {
 	return id
 }
 
+// addID adds an entry with the ID id (which may sort before the others:
+// the first of its name, which a path finds).
+func (s *store) addID(id, parent, name string, dir bool, data string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nodes[id] = &tnode{id: id, name: name, parent: parent, dir: dir, data: []byte(data)}
+}
+
 // children of the folder id, by ID. Locked.
 func (s *store) children(id string) []*tnode {
 	var out []*tnode
@@ -219,7 +227,7 @@ func (f *tfs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options 
 		n.data = data
 		return &tobj{f: f, n: n, remote: src.Remote()}, nil
 	}
-	d := f.find(path.Dir(clean(src.Remote())))
+	d := f.find(clean(path.Dir(src.Remote())))
 	if d == nil {
 		return nil, fs.ErrorDirNotFound
 	}
@@ -650,4 +658,98 @@ func TestTwinsFilerDir(t *testing.T) {
 		t.Fatal("renamed a folder of a repeated name")
 	}
 	eqs(t, st.dump(), []string{"a.txt:one", "a.txt:two", "b.txt:b", "e/", "e/", "e/x.txt:x", "e/y.txt:y"})
+}
+
+// raceStore is a store of its own with a file b.txt and folders d (with
+// in.txt) and g, its Remote, and the IDs.
+func raceStore(t *testing.T) (*store, backend.Backend, map[string]string) {
+	t.Helper()
+	runs++
+	sn := "s" + strconv.Itoa(runs)
+	st := storeOf(sn)
+	ids := map[string]string{}
+	ids["b"] = st.add("root", "b.txt", false, "b")
+	ids["d"] = st.add("root", "d", true, "")
+	st.add(ids["d"], "in.txt", false, "in")
+	ids["g"] = st.add("root", "g", true, "")
+	r, err := rclonefs.Opener().OpenRoot(ctx, ":gfvtwins,store="+sn+":")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st, r.B, ids
+}
+
+// An entry of a name of its own, as listed, is the one a step acts on,
+// though another of its name came since the listing (kept for a while),
+// which the remote finds first by the path: a file is written over,
+// removed and moved itself; a folder, which rclone reaches by its path,
+// is refused (fs.ErrExist) and nothing is done.
+func TestTwinsCameSince(t *testing.T) {
+	setup := func(t *testing.T) (*store, backend.Backend) {
+		st, b, _ := raceStore(t)
+		eqs(t, refs(t, b, ""), []string{"b.txt", "d", "g"}) // listed, and kept
+		st.addID("id000", "root", "b.txt", false, "other")
+		st.addID("id000d", "root", "d", true, "")
+		st.addID("id000g", "root", "g", true, "")
+		return st, b
+	}
+	t.Run("put over", func(t *testing.T) {
+		st, b := setup(t)
+		if _, err := b.(backend.Writer).Put(ctx, "b.txt", strings.NewReader("B"), backend.PutHint{Size: 1, Overwrite: true}); err != nil {
+			t.Fatal(err)
+		}
+		eqs(t, st.dump(), []string{"b.txt:B", "b.txt:other", "d/", "d/", "d/in.txt:in", "g/", "g/"})
+	})
+	t.Run("remove", func(t *testing.T) {
+		st, b := setup(t)
+		if err := b.(backend.Writer).Remove(ctx, "b.txt"); err != nil {
+			t.Fatal(err)
+		}
+		eqs(t, st.dump(), []string{"b.txt:other", "d/", "d/", "d/in.txt:in", "g/", "g/"})
+	})
+	t.Run("move", func(t *testing.T) {
+		st, b := setup(t)
+		if err := b.(backend.Mover).Move(ctx, "b.txt", "c.txt"); err != nil {
+			t.Fatal(err)
+		}
+		eqs(t, st.dump(), []string{"b.txt:other", "c.txt:b", "d/", "d/", "d/in.txt:in", "g/", "g/"})
+	})
+	t.Run("folders", func(t *testing.T) {
+		st, b := setup(t)
+		for what, err := range map[string]error{
+			"remove": b.(backend.Writer).Remove(ctx, "g"),
+			"purge":  b.(backend.Purger).RemoveAll(ctx, "d"),
+			"move":   b.(backend.Mover).Move(ctx, "d", "f"),
+			"copy":   b.(backend.Copier).Copy(ctx, "d", "f"),
+		} {
+			if !errors.Is(err, iofs.ErrExist) {
+				t.Errorf("%s: %v", what, err)
+			}
+		}
+		eqs(t, st.dump(), []string{"b.txt:b", "b.txt:other", "d/", "d/", "d/in.txt:in", "g/", "g/"})
+	})
+}
+
+// A step that changes what is in a folder whose name two entries have is
+// refused, the folder on the way listed: rclone would find the path
+// through either.
+func TestTwinsOnTheWay(t *testing.T) {
+	st, b, _ := raceStore(t)
+	st.addID("id000d", "root", "d", true, "")
+	st.addID("id000i", "id000d", "in.txt", false, "other")
+	w := b.(backend.Writer)
+	for what, err := range map[string]error{
+		"remove": w.Remove(ctx, "d/in.txt"),
+		"put": func() error {
+			_, err := w.Put(ctx, "d/in.txt", strings.NewReader("z"), backend.PutHint{Size: 1, Overwrite: true})
+			return err
+		}(),
+		"mkdir": w.Mkdir(ctx, "d/new"),
+		"move":  b.(backend.Mover).Move(ctx, "b.txt", "d/b.txt"),
+	} {
+		if !errors.Is(err, iofs.ErrExist) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	eqs(t, st.dump(), []string{"b.txt:b", "d/", "d/", "d/in.txt:in", "d/in.txt:other", "g/"})
 }
