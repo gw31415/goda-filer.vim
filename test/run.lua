@@ -3344,18 +3344,19 @@ run('a nest: a buffer that only holds the root\'s name is taken over; a new Go s
   vim.wait(4000, function () return not loading() end, 10)
   check('entered: parent the entry\'s', vim.api.nvim_buf_get_name(0), 'goda-filer:///nest:' .. dir)
   check('entered: on the entry', vim.api.nvim_get_current_line():match('box%.nest/') ~= nil, true)
-  -- The entry renamed (the root moves with it), then a new Go side: the
-  -- entry kept is gone, and the root is read where it is now.
+  -- The entry renamed, then a new Go side: the entry kept is gone, and
+  -- the buffer stays the root's (not read by the entry, not renamed).
   nb = vim.api.nvim_get_current_buf()
   local i = find(nb, 'box.nest/')
   set(nb, i, (line(nb, i):gsub('box%.nest/', 'box2.nest/')))
   save()
-  check('moved: the root\'s buffer follows', vim.api.nvim_buf_get_name(rb), 'goda-filer:///slowopen:' .. dir .. '/box2.nest')
   vim.fn['goda#stop']('filer')
   filer.resolve('nest:' .. dir)
   vim.wait(4000, function () return not loading() end, 10)
-  check('moved, new Go side: the same name', vim.api.nvim_buf_get_name(rb), 'goda-filer:///slowopen:' .. dir .. '/box2.nest')
-  check('moved, new Go side: read', shown(rb), { 'a' })
+  check('entry gone, new Go side: the root\'s name', vim.api.nvim_buf_get_name(rb), 'goda-filer:///slowopen:' .. dir .. '/box.nest')
+  check('entry gone, new Go side: no buffer named by the entry', #vim.tbl_filter(function (b)
+    return vim.api.nvim_buf_get_name(b):find('nest:' .. dir .. '/box', 1, true) ~= nil
+  end, vim.api.nvim_list_bufs()), 0)
   clear()
 end)
 
