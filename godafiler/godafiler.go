@@ -299,8 +299,30 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.page(ctx, buf, st)
 		},
-		// render(buf, state) -> {root, lines}: the view again, as state
-		// shows it (the directories open, the dot files).
+		// adopt(buf, via): the entry via made the host of the root that buf
+		// shows, when it holds it (Session.Adopt), in the background: it
+		// may open roots. Not a listing of buf, so no listing cancels it.
+		// Adopted, the root (with its new parent) is sent by adopted().
+		"adopt": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
+			var (
+				buf int
+				via string
+			)
+			if err := sdk.DecodeArgs(params, &buf, &via); err != nil {
+				return nil, err
+			}
+			go func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), adoptTimeout)
+				defer cancel()
+				if !p.s.Adopt(ctx, buf, via) {
+					return
+				}
+				if root, err := p.s.RootInfo(buf); err == nil {
+					p.notify("goda_filer#internal#goda#adopted", buf, root)
+				}
+			}()
+			return nil, nil
+		},
 		// root(buf) -> info: the root of buf as it is now (a save may have
 		// moved it), without listing it.
 		"root": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
@@ -310,6 +332,8 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.s.RootInfo(buf)
 		},
+		// render(buf, state) -> {root, lines}: the view again, as state
+		// shows it (the directories open, the dot files).
 		"render": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
 				buf int
@@ -507,18 +531,23 @@ func (p *plugin) page(ctx context.Context, buf int, st filer.State) (any, error)
 	return map[string]any{"root": root, "lines": lines}, nil
 }
 
+// adoptTimeout: how long an adopt may open roots (a remote that hangs).
+const adoptTimeout = 2 * time.Minute
+
 // listReq is what a listing in the background (list) reads: kind "open"
 // (Spec in the buffer, as State shows it), "render" (the buffer again) or
 // "expand" (the directory ID at Depth, every directory in it with Deep).
 // Wait: how long, in milliseconds, the request waits for it before it
 // answers that it is pending. Parts: once pending, the lines of the
-// directory are sent as they come (see parts).
+// directory are sent as they come (see parts). Via (open): an entry that
+// holds the root opened, made its host (Session.Adopt).
 type listReq struct {
 	Wait  int         `json:"wait"`
 	Parts bool        `json:"parts"`
 	Kept  bool        `json:"kept"`
 	Fresh bool        `json:"fresh"`
 	Spec  string      `json:"spec"`
+	Via   string      `json:"via"`
 	State filer.State `json:"state"`
 	ID    int         `json:"id"`
 	Depth int         `json:"depth"`
@@ -749,6 +778,9 @@ func (p *plugin) listNow(ctx context.Context, buf int, kind string, r listReq, p
 	case "open":
 		if _, err := p.s.Open(ctx, buf, r.Spec); err != nil {
 			return nil, err
+		}
+		if r.Via != "" {
+			p.s.Adopt(ctx, buf, r.Via)
 		}
 		if ps != nil {
 			if root, err := p.s.RootInfo(buf); err == nil {

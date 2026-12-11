@@ -157,6 +157,86 @@ func (s *Session) heldRoot(ctx context.Context, spec string) (backend.Root, back
 	return r, e, nil
 }
 
+// unnest is the root that n holds, and the root that one holds, and so on
+// (n itself when it holds none): what opening the spec of n shows. The
+// nests are opened (kept), so that the parent of the root is the parent of
+// n (parentOf). Roots that hold each other in a ring have no end: the
+// root of the ring reached first then (n itself, when n is in the ring).
+// s.mu is held, and let go around the openers.
+func (s *Session) unnest(ctx context.Context, n *Node) (*Node, error) {
+	seen := map[int]bool{n.ID: true}
+	for depth := 0; ; depth++ {
+		if _, ok := s.nestSpec(n); !ok {
+			return n, nil
+		}
+		if depth == maxNest {
+			return nil, fmt.Errorf("%s: roots nested more than %d deep", s.display(n.Key, n.Path), maxNest)
+		}
+		t, err := s.openNest(ctx, n, true)
+		if err != nil {
+			return nil, err
+		}
+		if seen[t.ID] {
+			return t, nil
+		}
+		seen[t.ID] = true
+		n = t
+	}
+}
+
+// Adopt makes the entry via the host of the root that buf shows, when via
+// holds that root (or holds one that holds it, unnest): the root's parent
+// is then via's (parentOf), as when via was opened. Nothing when via holds
+// another root or none, or cannot be opened: the root's parent stays its
+// own (false). The nests opened on the way are kept, as an expand of via
+// keeps them. The Lua side gives via when it shows the root for via (the
+// entry entered while a buffer shows its root, or a buffer read again on a
+// new Go side). Openers run with s.mu let go.
+func (s *Session) Adopt(ctx context.Context, buf int, via string) bool {
+	r, err := s.openRoot(ctx, via)
+	if err != nil {
+		return false
+	}
+	if _, ok, err := s.holds(r.B, r.Dir); !ok || err != nil {
+		return false
+	}
+	e, err := r.B.Stat(ctx, r.Dir)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.views[buf]; !ok {
+		return false
+	}
+	s.backends[r.Key] = r.B
+	typ := e.Type
+	if e.Type == backend.Dir || e.LinkDir {
+		typ = backend.Dir
+	}
+	n := s.node(r.Key, r.Dir, typ, e.LinkDir)
+	root, err := s.unnest(ctx, n)
+	v, ok := s.views[buf]
+	if err != nil || !ok || root.ID != v.Root {
+		return false
+	}
+	// Each root on the way down from via is hosted by the one above it,
+	// even where another host opened it since (nested kept it as it was).
+	for depth := 0; n != root && depth <= maxNest; depth++ {
+		t := s.nested(n.ID)
+		if t == nil {
+			return false
+		}
+		s.nestOf[t.ID] = n.ID
+		n = t
+	}
+	return n == root
+}
+
+// maxNest: how deep unnest goes (a backend whose roots hold new roots
+// without end).
+const maxNest = 32
+
 // cycle: the root t, nested under the containers above (the root of the
 // view, the directories and the nested roots on the way down), would show
 // one of them again inside itself.

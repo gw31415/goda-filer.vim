@@ -506,7 +506,8 @@ type Neighbor interface {
 // links to directories).
 type Nester interface {
 	// Nest is the spec of the root that the directory p holds, ok false
-	// for none (p is a directory of its own).
+	// for none (p is a directory of its own). Give it as Resolve writes it
+	// (canonical), as the buffer that shows the root is found by it.
 	Nest(p string) (spec string, ok bool)
 }
 

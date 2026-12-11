@@ -96,6 +96,7 @@ local restarted = 'goda-filer: the Go side stopped (goda_filer#build(), or it en
 -- The requests that name a buffer or an entry of the Go side that was
 -- stopped (the others do not need what it knew).
 local of_old = {
+  adopt = true,
   apply = true,
   check = true,
   close = true,
@@ -1501,13 +1502,13 @@ local show_opened
 -- that it is being read; its lines come as they are read, and it can be
 -- edited once its root is known. ready(buf or nil) once it is read (or
 -- could not be), before this returns when it was quick.
-load = function (buf, spec, reason, ready)
+load = function (buf, spec, reason, ready, via)
   local was = bufs[buf] ~= nil
   if M._files and M._files[buf] then
     M._files[buf] = nil
     pcall(host.del_augroup, 'goda_filer_file_' .. buf)
   end
-  local st = { meta = {}, spec = spec }
+  local st = { meta = {}, spec = spec, via = via }
   bufs[buf] = st
   local hidden = config.get('show_hidden')
   local restored, out = restoring, nil
@@ -1551,7 +1552,7 @@ load = function (buf, spec, reason, ready)
       revalidate(buf)
     end
   end
-  local args = { spec = spec, state = { hidden = hidden, expanded = {} }, kept = true }
+  local args = { spec = spec, via = via, state = { hidden = hidden, expanded = {} }, kept = true }
   local function part(lines, ordered, root)
     if bufs[buf] ~= st or not loading[buf] or not live(buf) then
       return
@@ -1604,6 +1605,16 @@ show_opened = function (buf, st, page, was, restored, hidden, reason, merged)
   end
   attach_lsp(buf)
   bufs[buf].name = host.buf_name(buf)
+  -- An entry that holds the root of another backend was opened: the
+  -- buffer is the root's, named by its spec (and goes by it from now).
+  -- The entry is kept (via), and made the root's host again when the Go
+  -- side starts again (M._rehost), so that the root's parent stays the
+  -- entry's (when it still holds the root: Session.Adopt).
+  if page.root.spec and page.root.spec ~= st.spec then
+    st.via = st.spec
+  end
+  root_moved(st, page.root)
+  rename_moved({ buf })
   warn_bad(page.root.bad_names)
   read_event(buf, reason or 'open')
 end
@@ -1628,7 +1639,7 @@ function M._rehost()
       if host.bo[b].modified then
         table.insert(lost, host.buf_name(b))
       end
-      load(b, st.spec, 'reload')
+      load(b, st.spec, 'reload', nil, st.via)
     else
       bufs[b] = nil
     end
@@ -1646,8 +1657,11 @@ function M._rehost()
 end
 
 -- The spec written the one way ("local:~/src" -> "local:/home/me/src"),
--- and what it names: {spec, dir, local_path}. nil and an error when it
--- cannot be opened. A spec always names its backend ("domain:path").
+-- and what it names: {spec, dir, local_path, nest} (nest: the spec of the
+-- root an entry holds itself, not opened here; opening spec shows it, or
+-- the root that one holds in turn). nil and
+-- an error when it cannot be opened. A spec always names its backend
+-- ("domain:path").
 function M.resolve(spec)
   local ok, out = pcall(req_wait, 'resolve', spec or '')
   if not ok then
@@ -1714,15 +1728,25 @@ local function bufname(target)
   return M._scheme .. target.spec
 end
 
+-- A buffer that only holds its name (a hidden one of a session, added
+-- with :badd, or one whose read failed): no filer or file buffer, unedited
+-- and in no window. A filer buffer that is to have that name takes it.
+local function leftover(o)
+  return not bufs[o] and not (M._files and M._files[o]) and not host.bo[o].modified
+    and #host.fn.win_findbuf(o) == 0 and (not host.buf_loaded(o) or host.bo[o].buftype == 'nofile')
+end
+
 -- A name for spec that no buffer has: the first of n = 1, 2, ... (only 1
--- unless new).
-local function free_name(target, new)
+-- unless new). own: the buffer that is to have the name, whose own name is
+-- free for it.
+local function free_name(target, new, own)
   local n = 1
   local last
   while true do
     target.n = n
     local name = bufname(target)
-    if not new or not buf_named(name) then
+    local o = new and buf_named(name)
+    if not o or o == own then
       return name
     end
     if name == last or n > 99 then
@@ -1793,12 +1817,24 @@ rename_moved = function (list)
     local st = bufs[b]
     gone[host.buf_name(b)] = true
     gone[old] = true
-    local ok, name = pcall(free_name, target(b), true)
-    if not ok or not set_name(b, name) then
+    -- (The first name, held by a leftover, is taken: other windows that
+    -- had that one as # lose it.)
+    local first = target(b)
+    first.n = 1
+    local o = buf_named(bufname(first))
+    if o and o ~= b and leftover(o) then
+      pcall(host.wipe_buf, o)
+    end
+    local ok, name = pcall(free_name, target(b), true, b)
+    if ok and name == host.buf_name(b) then
+      -- Named so already (a nest, named by its root before it was read).
+    elseif not ok or not set_name(b, name) then
       set_name(b, old)
     end
     st.name = host.buf_name(b)
-    attach_lsp(b)
+    if not lsp_uris[b] then
+      attach_lsp(b)
+    end
   end
   wipe(gone)
 end
@@ -1880,6 +1916,7 @@ end
 -- ready(buf or nil) once it is read (see load).
 local function read_in(buf, spec, name, ready)
   local was = bufs[buf] and bufs[buf].spec
+  local via = bufs[buf] and bufs[buf].via
   local old = host.buf_name(buf)
   if was then
     pcall(req, 'close', buf)
@@ -1909,7 +1946,7 @@ local function read_in(buf, spec, name, ready)
         if renamed then
           rename(old, name)
         end
-        load(buf, was, 'reload')
+        load(buf, was, 'reload', nil, via)
       end
     end
     if ready then
@@ -1918,6 +1955,11 @@ local function read_in(buf, spec, name, ready)
   end)
   if not got then
     return nil
+  end
+  if bufs[buf] and bufs[buf].spec ~= spec then
+    -- Read already, as the root of another backend that spec holds: named
+    -- by that root (show_opened).
+    return buf
   end
   renamed = true
   rename(name, old)
@@ -1964,26 +2006,35 @@ local function open_dir(spec, opts, moving, ready)
       end
       pcall(req, 'close', buf)
       host.bo[buf].modifiable = true
-      local was = bufs[buf].spec
+      local was, via = bufs[buf].spec, bufs[buf].via
       return load(buf, spec, nil, function (b)
         if not b and host.buf_valid(buf) then
-          load(buf, was, 'reload')
+          load(buf, was, 'reload', nil, via)
         end
         done(b)
       end)
     end
     return load(buf, spec, nil, done)
   end
-  -- Shown already: show it again, read again unless it has edits.
+  -- Shown already: show it again, read again unless it has edits. (An
+  -- entry that holds the root of another backend: that root, also while
+  -- it is being opened by its entry, named by the root already.)
   if not opts.new then
+    local named = bufname({ spec = r.nest or spec, dir = true, n = 1 })
     for b, st in pairs(bufs) do
-      if st.spec == spec and is_filer(b) then
+      if (st.spec == spec or st.spec == r.nest or host.buf_name(b) == named) and is_filer(b) then
         local stand, alt = standin(opts.replace)
         show(b)
         if stand then
           drop_standin(stand, alt)
         end
-        -- Shown as it is, and read again in the background.
+        -- Shown as it is, and read again in the background. Entered by
+        -- the entry, the entry is the root's host (its parent) from now:
+        -- in the background, as it may open roots (the parent asks).
+        if r.nest and st.spec == r.nest then
+          st.via = spec
+          pcall(req, 'adopt', b, spec)
+        end
         revalidate(b)
         if not loading[b] then
           done(b)
@@ -1992,7 +2043,9 @@ local function open_dir(spec, opts, moving, ready)
       end
     end
   end
-  local name = free_name({ spec = spec, dir = true }, opts.new)
+  -- (An entry that holds a root: the buffer is named by the root from the
+  -- start, and takes the place of a buffer that only holds that name.)
+  local name = free_name({ spec = r.nest or spec, dir = true }, opts.new)
   local stand = standin(opts.replace)
   local into = stand or moving and not opts.new and reusable(spec) or nil
   if into and not buf_named(name) then
@@ -2002,7 +2055,11 @@ local function open_dir(spec, opts, moving, ready)
     return read_in(into, spec, name, done)
   end
   local buf = buf_named(name)
-  if buf and M._files and M._files[buf] and not host.bo[buf].modified and #host.fn.win_findbuf(buf) == 0 then
+  -- A file buffer of the name makes way for a new one, and so does one
+  -- that only holds the name of the root an entry holds, unread (a
+  -- session's :badd): read for the entry, it would read its own name.
+  if buf and (M._files and M._files[buf] or r.nest and leftover(buf) and not host.buf_loaded(buf))
+    and not host.bo[buf].modified and #host.fn.win_findbuf(buf) == 0 then
     host.wipe_buf(buf)
     buf = nil
   end
@@ -2607,7 +2664,8 @@ local function open_entry(e)
   end
   if e.dir then
     -- An entry that holds the root of another backend (e.nest) opens as
-    -- that root, named by the entry.
+    -- that root: the buffer is named by the root's own spec once it is
+    -- read (show_opened), and its parent is the parent of the entry.
     return move(e.spec)
   end
   return open_file_buffer(e.spec, e.local_path)
@@ -2945,11 +3003,18 @@ end
 function actions.parent()
   local buf = host.current_buf()
   local st = bufs[buf]
-  if not (st.root and st.root.parent) then
+  -- The parent as the Go side has it now: an entry that holds the root
+  -- (entered or expanded since it was read) is its host.
+  local root = st.root
+  local ok, now = pcall(req, 'root', buf)
+  if ok and type(now) == 'table' and root and now.spec == root.spec then
+    root = now
+  end
+  if not (root and root.parent) then
     return
   end
-  local name = st.root.parent_name
-  open_dir(st.root.parent, {}, true, function (nb)
+  local name = root.parent_name
+  open_dir(root.parent, {}, true, function (nb)
     if name then
       view.cursor_to_name(nb, name, bufs[nb] and bufs[nb].meta)
     end
@@ -3999,13 +4064,13 @@ function M._read(buf)
     end)
   elseif r.dir then
     local name = host.buf_name(buf)
-    local renamed = r.spec ~= spec or not util.startswith(name, M._scheme)
+    local renamed = r.spec ~= spec or r.nest or not util.startswith(name, M._scheme)
       and bufname({ spec = r.spec, dir = true, n = 1 }) ~= name
     if renamed and buf == host.current_buf() then
-      -- A spec written another way (local:~/src, a / at the end), or a
-      -- name of the old form (goda-filer://{spec}, whose spec may make
-      -- no URI): the buffer of the spec as written once, shown again if
-      -- there is one.
+      -- A spec written another way (local:~/src, a / at the end), a name
+      -- of the old form (goda-filer://{spec}, whose spec may make no
+      -- URI), or an entry that holds a root (the buffer of that root): the
+      -- buffer of the spec as written once, shown again if there is one.
       open_dir(r.spec, { replace = buf })
     else
       local new = not util.startswith(name, M._scheme) and bufname({ spec = r.spec, dir = true, n = 1 })
@@ -4064,6 +4129,15 @@ end
 
 -- The marks of entries that a late marker (git, say) of the Go side gave
 -- after their listing: put them on the lines of those entries.
+-- An entry made the host of the root that buf shows (the adopt sent when
+-- it was entered): the root's parent is that entry's now.
+function M._adopted(buf, root)
+  local st = bufs[buf]
+  if st and st.root and type(root) == 'table' and root.spec == st.root.spec then
+    st.root.parent, st.root.parent_name = root.parent, root.parent_name
+  end
+end
+
 function M._marks(updates)
   local by = {}
   for _, u in ipairs(updates or {}) do

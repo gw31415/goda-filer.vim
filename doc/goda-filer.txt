@@ -315,9 +315,12 @@ it out: the copy is made before the deletion does what it does to what the
 entry holds (ghq moves the clone to the trash). A line cannot go in a nest
 whose entry the same save deletes: save that apart.
 
-|<Plug>(goda-filer-open)| enters the root. The buffer is named by the spec
-of the entry, and |<Plug>(goda-filer-parent)| goes back to the parent of
-the entry. So does the root seen in a nest, opened by its own spec.
+|<Plug>(goda-filer-open)| enters the root: the buffer is the root's own,
+named by its spec (as is |:edit| of the spec of the entry), and
+|<Plug>(goda-filer-parent)| goes back to the parent of the entry. So does
+the root seen in a nest, opened by its own spec. A buffer restored from a
+session (|:mksession|) is opened by the root's spec, and goes back to the
+root's own parent until the entry is opened or expanded again.
 
                                                            *goda-filer-indent*
 The 'indentexpr' of the filer (indent/goda_filer.vim) puts a line added with
@@ -481,7 +484,9 @@ open({spec} [, {opts}])
 	{opts}:
 	  new		Open a new buffer even when {spec} is open
 	  buf		Read {spec} into this buffer and leave the windows
-			alone. For your own |BufReadCmd|
+			alone. For your own |BufReadCmd|. An entry that
+			holds a root (|goda-filer-nest|) names the buffer
+			by that root, as a buffer of the filer
 	  replace	The buffer of the current window that stands for the
 			directory (|goda-filer-netrw|)
 
@@ -513,7 +518,10 @@ lsp_info()
                                                         *goda_filer.resolve()*
 resolve({spec})
 	{spec} in its canonical form and what it is: {spec, exists, dir,
-	local_path}. On failure nil and an error.
+	local_path, nest}. nest is the spec of the root that the entry holds
+	itself (|goda-filer-nest|; it is not opened here): opening {spec}
+	shows it, or the root that it holds in turn. Such an entry is a
+	directory. On failure nil and an error.
 
                                                            *goda_filer.info()*
 info([{buf}])

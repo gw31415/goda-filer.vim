@@ -223,12 +223,34 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   returns the error (the Lua side notifies), as it does for an entry that
   is not of the buffer's tree (`inView`: a stale ID, one of another
   buffer). Deep expands do not open hosts.
-- Opening the spec of a host opens the nested root as the view
-  (`View.Host`): the buffer keeps the host's spec as its name
-  (`RootInfo.spec`), and its parent is the host's parent. A root seen
-  nested in the session has that parent too when opened by its own spec
-  (`Session.parentOf`; where roots nest each other, it goes up no further
-  than once).
+- Opening the spec of a host opens the nested root itself (`Open`, in
+  the background), and `RootInfo.spec` is the root's: the Lua side names
+  the buffer by it once it is read, so one buffer shows a root however it
+  was reached (`<CR>` on the host, `:edit` of the host's spec). `Resolve`
+  gives the spec of the root the host holds itself (`Resolved.Nest`, not
+  opened): the Lua side finds a buffer that shows it already by it, and
+  names a new buffer by it from the start, taking the place of a buffer
+  that only holds that name (a session's `:badd`). So `Nester.Nest` gives
+  the spec as `Resolve` writes it. A host is a directory whatever its own
+  type, even one whose root cannot be opened (`Open` says why). Nests of
+  nests are followed (`unnest`, at most 32 deep; a ring stops at the first
+  root reached again); `Resolved.Nest` names only the first, so a root
+  reached through two hosts may get a second buffer (`goda-filer:///2/…`).
+  The Lua side keeps the host's spec (`via`) and gives it with the open
+  of a new Go side, and in the request `adopt` (in the background, not a
+  listing) when the host is entered while a buffer shows its root
+  already; `Session.Adopt` then makes the host the root's (its parent),
+  only when it still holds that root, and tells the Lua side the root's
+  new parent (`adopted`, so `info()` has it). The parent action asks the Go side
+  for the parent at the press (`root`), so a host entered or expanded
+  since the buffer was read counts. A session restores the buffer by the
+  root's spec, with its own parent until the host is entered or
+  expanded.
+- The parent of a nested root is the host's parent (`Session.parentOf`),
+  also when the root is opened by its own spec: the host that opened it
+  last in the session (a listing, an expand or an open), when two hold the
+  same root. Where roots nest each other, it goes up no further than
+  once.
 - `Line.labeled` says, per line, whether its text is a label (a nest of a
   non-labeled backend in a labeled buffer, the mount list, has names);
   `Line.nest` and `EntryInfo.nest` mark hosts.

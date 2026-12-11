@@ -3,6 +3,7 @@ package filer_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -385,18 +386,29 @@ func TestNestCopyHost(t *testing.T) {
 	eq(t, list(t, w.dirB), []string{"h.txt"})
 }
 
-// The spec of the entry of a nest opens the root it holds, named by the
-// entry, whose parent is the entry's parent; so does the root itself once
-// it was nested.
+// The spec of the entry of a nest opens the root it holds, by the root's
+// own spec, whose parent is the entry's parent; so does the root itself
+// once it was nested.
 func TestNestParent(t *testing.T) {
 	w := newNestWorld(t)
+	// Resolved, the entry names the root it holds (not opened yet).
+	r, err := w.s.Resolve(ctx, "shelf:a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Spec != "shelf:a" || r.Nest != "local:"+w.dirA || !r.Dir || !r.Exists {
+		t.Errorf("resolved = %+v", r)
+	}
+	if r, err := w.s.Resolve(ctx, "shelf:"); err != nil || r.Spec != "shelf:" || r.Nest != "" {
+		t.Errorf("resolved shelf: = %+v, %v", r, err)
+	}
 	b := w.open(t, 1, "shelf:a")
 	eq(t, b.shown(), []string{"sub/", "f.txt"})
 	info, err := w.s.RootInfo(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info["spec"] != "shelf:a" || info["parent"] != "shelf:" || info["parent_name"] != "a" || info["domain"] != "local" || info["local_path"] != w.dirA {
+	if info["spec"] != "local:"+w.dirA || info["parent"] != "shelf:" || info["parent_name"] != "a" || info["domain"] != "local" || info["local_path"] != w.dirA {
 		t.Errorf("root = %v", info)
 	}
 	// Saved there, as a local directory.
@@ -418,6 +430,47 @@ func TestNestParent(t *testing.T) {
 	// A spec of a nest that cannot be opened is an error.
 	if _, err := w.s.Open(ctx, 4, "shelf:bad"); err == nil {
 		t.Error("opened shelf:bad")
+	}
+	if r, err := w.s.Resolve(ctx, "shelf:bad"); err != nil || r.Nest == "" {
+		t.Errorf("resolved shelf:bad = %+v, %v (opened only when opened)", r, err)
+	}
+}
+
+// A root opened by its own spec, on a session that never opened its
+// host, has its own parent; Adopt of an entry that holds it makes the
+// entry its host (the parent the entry's), and of one that does not
+// changes nothing.
+func TestNestAdopt(t *testing.T) {
+	w := newNestWorld(t)
+	open(t, w.s, 1, w.dirA)
+	parent := func() string {
+		info, err := w.s.RootInfo(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(info["parent"], " ", info["parent_name"])
+	}
+	own := parent()
+	if own == "shelf: a" {
+		t.Fatalf("parent before Adopt = %s", own)
+	}
+	for _, via := range []string{"shelf:", "shelf:b", "shelf:bad", "shelf:none", "nope:x"} {
+		if w.s.Adopt(ctx, 1, via) {
+			t.Errorf("Adopt %s: adopted", via)
+		}
+		if got := parent(); got != own {
+			t.Errorf("Adopt %s: parent = %s, want %s", via, got, own)
+		}
+	}
+	if !w.s.Adopt(ctx, 1, "shelf:a") {
+		t.Error("Adopt shelf:a: not adopted")
+	}
+	if got := parent(); got != "shelf: a" {
+		t.Errorf("Adopt shelf:a: parent = %s", got)
+	}
+	// A buffer that is not open: nothing.
+	if w.s.Adopt(ctx, 9, "shelf:a") {
+		t.Error("Adopt of buffer 9: adopted")
 	}
 }
 
@@ -1085,6 +1138,12 @@ func TestNestParentCycle(t *testing.T) {
 	}
 	if _, err := s.Open(ctx, 2, "b:"); err != nil {
 		t.Fatal(err)
+	}
+	// A ring has no end to go to: each spec is its own root.
+	for n, spec := range map[int]string{1: "a:", 2: "b:"} {
+		if info, err := s.RootInfo(n); err != nil || info["spec"] != spec {
+			t.Errorf("buffer %d: %v %v", n, info, err)
+		}
 	}
 	for _, n := range []int{1, 2} {
 		info, err := s.RootInfo(n)
