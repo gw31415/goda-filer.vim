@@ -626,3 +626,23 @@ func TestSameNamesRootFollows(t *testing.T) {
 	in.render()
 	eq(t, in.shown(), []string{"x.txt"})
 }
+
+// A new line, or one renamed, given the Ref of an entry of a repeated
+// name (its path, "a.txt@1") is refused: the backend takes it for that
+// entry.
+func TestSameNamesRefTyped(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a.txt#1", "a.txt#2", "b.txt")
+	s := twinsSession(true)
+	b := openSpec(t, s, 1, "twins:"+dir)
+	b.add("a.txt@1")
+	if got := check(s, b); !slices.Contains(got, fmt.Sprintf("bad-name 1:%d", len(b.lines))) {
+		t.Fatalf("problems: %q", got)
+	}
+	b.render()
+	b.rename(b.find("b.txt"), "a.txt@2")
+	if got := check(s, b); !slices.Contains(got, fmt.Sprintf("bad-name 1:%d", b.find("a.txt@2")+1)) {
+		t.Fatalf("problems: %q", got)
+	}
+	eq(t, list(t, dir), []string{"a.txt#1", "a.txt#2", "b.txt"})
+}

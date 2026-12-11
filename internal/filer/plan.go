@@ -346,6 +346,7 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 
 	s.checkViews(a.lines, visible, &ps)
 	s.checkFinals(a.lines, &ps)
+	s.checkRefNames(a.lines, &ps)
 
 	// Deletes: only the top one of a deleted tree.
 	for _, n := range gone {
@@ -395,6 +396,24 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		a.lines = append(a.lines, pl)
 	}
 	return a, ps
+}
+
+// checkRefNames: a line made, moved or copied to a name that is the Ref of
+// another entry of the directory (backend.Entry.Ref: "a.txt@ID" of one of
+// two a.txt), which the backend takes for that entry, not for a name.
+// (Typed again where that entry was, it is that entry: a line that
+// stays.)
+func (s *Session) checkRefNames(lines []*pline, ps *problems) {
+	for _, pl := range lines {
+		if pl.kind != kNew && pl.kind != kMove && pl.kind != kCopy {
+			continue
+		}
+		n := s.lookup(pl.key, pl.final)
+		if n == nil || n.ID == pl.id || n.Name == backend.Base(n.Path) {
+			continue
+		}
+		ps.at(pl, "bad-name", fmt.Sprintf("%q is the path of another entry (one of the entries named %q): give it another name", backend.Base(pl.final), n.Name))
+	}
 }
 
 // checkFixed: an entry that the backend cannot rename, move nor delete
