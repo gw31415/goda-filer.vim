@@ -3451,7 +3451,7 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
   check('session: the root', vim.api.nvim_buf_get_name(0), root)
   vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
   local text = table.concat(vim.fn.readfile(session), '\n')
-  check('session: the entry written', text:find('goda_filer#internal#session#vias', 1, true) ~= nil, true)
+  check('session: the entry written', text:find('goda_filer#internal#session', 1, true) ~= nil and text:find('box.nest', 1, true) ~= nil, true)
   -- The root in a window (read as the session is restored, slowly: the
   -- entry comes while it is being read), and read again before it is.
   restore(true)
@@ -3473,7 +3473,9 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
   rb = filer.open('slowopen:' .. dir .. '/box.nest')
   vim.wait(4000, function () return not loading() end, 10)
   check('read: not the entry\'s yet', (filer.info(rb) or {}).parent ~= 'nest:' .. dir, true)
+  -- (The function that sessions of an earlier version call.)
   vim.fn['goda_filer#internal#session#vias']({ [root] = 'nest:' .. dir .. '/box.nest' })
+  vim.cmd('doautocmd SessionLoadPost')
   vim.wait(4000, function () return (filer.info(rb) or {}).parent == 'nest:' .. dir end, 20)
   check('read: the entry its host', filer.info(rb).parent, 'nest:' .. dir)
   act.parent()
@@ -3518,6 +3520,53 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
   vim.wait(4000, function () return not loading() end, 10)
   vim.wait(300, function () return false end)
   check('wiped: not the entry\'s', (filer.info(rb) or {}).parent ~= 'nest:' .. dir, true)
+  vim.cmd('silent! %bwipeout!')
+  vim.fn.delete(session)
+end)
+
+run('a session keeps the cursor and the view of a filer window', function ()
+  local dir = tmp .. '/sessview'
+  local names = {}
+  for i = 1, 40 do
+    table.insert(names, string.format('f%02d', i))
+  end
+  write(dir, names)
+  local session = tmp .. '/sessview.vim'
+  local ssop = vim.o.sessionoptions
+  vim.wait(100, function () return false end)
+  vim.cmd('silent! only')
+  vim.cmd('silent! tabonly')
+  vim.cmd('silent! %bwipeout!')
+  local function restore()
+    vim.wait(100, function () return false end)
+    vim.cmd('silent! %bwipeout!')
+    vim.fn['goda#stop']('filer')
+    pcall(vim.wait, 200, function () return false end)
+    vim.cmd('source ' .. vim.fn.fnameescape(session))
+    vim.wait(4000, function () return not loading() end, 10)
+  end
+  local fb = filer.open('local:' .. dir)
+  vim.wait(4000, function () return not loading() end, 10)
+  local name = vim.api.nvim_buf_get_name(fb)
+  local line = find(fb, 'f30')
+  vim.api.nvim_win_set_cursor(0, { line, 0 })
+  vim.cmd('normal! zt')
+  local top = vim.fn.line('w0')
+  vim.cmd('set sessionoptions+=tabpages')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  restore()
+  check('view: the buffer', vim.api.nvim_buf_get_name(0), name)
+  check('view: the cursor', vim.fn.line('.'), line)
+  check('view: the top line', vim.fn.line('w0'), top)
+  -- Without "tabpages", the windows of the other tab pages are not kept
+  -- (the session keeps the current tab only).
+  vim.cmd('tabnew')
+  vim.cmd('set sessionoptions-=tabpages')
+  vim.cmd('mksession! ' .. vim.fn.fnameescape(session))
+  local text = table.concat(vim.fn.readfile(session), '\n')
+  check('view: not of another tab', text:find('"views"', 1, true) == nil, true)
+  vim.o.sessionoptions = ssop
+  vim.cmd('silent! tabonly')
   vim.cmd('silent! %bwipeout!')
   vim.fn.delete(session)
 end)

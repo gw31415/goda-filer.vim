@@ -314,16 +314,26 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   new parent (`adopted`, so `info()` has it). The parent action asks the Go side
   for the parent at the press (`root`), so a host entered or expanded
   since the buffer was read counts. A session restores the buffer by the
-  root's spec; the hosts go at the end of the session file, one line
-  that both legacy and Vim9 script read (`SessionWritePost` after a
-  session just written, by buffer name: `M._session_vias`, with the hidden
-  buffers of the sessions restored that are not read yet), and are
-  adopted again as it is restored (`M._vias`, by buffer number: a buffer
-  read already now, one being read once it is read, a hidden one when it
-  is read, by the asynchronous `adopt` after its listing). Sessions
-  written already call `goda_filer#internal#session#vias({name: spec})`:
-  keep that name and argument accepted; more state of a buffer goes in a
-  line or function of its own.
+  root's spec; the hosts go at the end of the session file (see the
+  session below) and are adopted again as it is restored (`M._vias`, by
+  buffer number: a buffer read already now, one being read once it is
+  read, a hidden one when it is read, by the asynchronous `adopt` after
+  its listing).
+- A session keeps no cursor for a filer buffer (`buftype=acwrite`, made
+  with `:file`), nor the entry a root was entered by. What the filer
+  needs of a session goes in one line at its end, written on
+  `SessionWritePost` after a session just written (`M._session_state`:
+  `{vias: {name: spec}, views: [{tab, win, name, view}]}`, the views of
+  the windows of the tabs that 'sessionoptions' keeps, tab 0 for the
+  current one without "tabpages"; a buffer or window restored and not
+  read yet keeps its own). The line, read by both legacy and Vim9 script,
+  only sets `g:goda_filer#internal#session`, since the plugin may be
+  loaded only on `SessionLoadPost`; `SessionLoadPost` gives it to
+  `M._restore(state)`, which reads the windows' buffers and gives each
+  window its view once its buffer is read (`show_opened`). More state of
+  a session goes in that table. Sessions written by an earlier version
+  call `goda_filer#internal#session#vias({name: spec})`: keep it
+  accepted (it sets the same variable).
 - The parent of a nested root is the host's parent (`Session.parentOf`),
   also when the root is opened by its own spec: the host that opened it
   last in the session (a listing, an expand or an open), when two hold the

@@ -333,10 +333,21 @@ domain の名前によらず開くので、そのための設定は要らない�
 |<Plug>(goda-filer-open)| で入ると相手の root そのもののバッファを開き、名前
 はその root の spec になる（項目の spec を |:edit| しても同じ）。
 |<Plug>(goda-filer-parent)| は項目の親に戻る。入れ子で見た root をその spec
-で開いたときも、親は項目の親になる。セッション（|:mksession|。Neovim では、
-:restart がセッションを書く版ならそれも）も項目を残す。プラグインがセッション
-のファイルの最後に 1 行を書き足し（|SessionWritePost|）、戻した root は、項目
-がまだそれを持っていれば項目の親に戻る。
+で開いたときも、親は項目の親になる。セッションも項目を残し
+（|goda-filer-session|）、戻した root は、項目がまだそれを持っていれば項目の
+親に戻る。
+
+                                                          *goda-filer-session*
+セッション（|:mksession|。Neovim では、:restart がセッションを書く版ならそれ
+も）は、ファイラのバッファを名前だけで作り、その窓のカーソルを残さない
+（'buftype' が "acwrite" のため）。プラグインはセッションのファイルの最後に 1
+行を書き足し（|SessionWritePost|）、ファイラに要るものを残す。root に入った項
+目（|goda-filer-nest|）と、ファイラのバッファの窓ごとのカーソルと表示位置
+（|winsaveview()|）で、セッションを戻すとき、バッファを読み終えたところで戻す
+（|SessionLoadPost|）。どの窓のものを残すかは 'sessionoptions' に従い、セッシ
+ョンそのものと同じく、"tabpages" があればすべてのタブページの、無ければ今の
+タブページの窓だけ。ほかのものは足さない。プラグインを読み込んでいないときに
+書いたセッションには何も足さない。
 
                                                            *goda-filer-indent*
 ファイラの 'indentexpr'（indent/goda_filer.vim）は、開いたディレクトリの行で

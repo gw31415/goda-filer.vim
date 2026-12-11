@@ -1503,6 +1503,27 @@ local restoring = false
 -- later (a hidden buffer of the session, read when it is shown).
 local session_vias = {}
 
+-- The cursor and the view of each window of a filer buffer that a session
+-- restored: win -> { buf, view } (winsaveview()), given to the window once
+-- its buffer is read (show_opened), as the session makes the buffer with
+-- :file and does not read it.
+local session_views = {}
+
+-- The view a session restored for win, given back now (buf read).
+local function session_view_back(win, buf)
+  local p = session_views[win]
+  session_views[win] = nil
+  if not (p and p.buf == buf and host.win_valid(win) and host.win_buf(win) == buf) then
+    return
+  end
+  local v = p.view
+  v.lnum = math.max(1, math.min(tonumber(v.lnum) or 1, host.line_count(buf)))
+  if tonumber(v.topline) then
+    v.topline = math.max(1, math.min(v.topline, v.lnum))
+  end
+  host.win_call(win, function () host.fn.winrestview(v) end)
+end
+
 -- The entry kept for the buffer buf by a session restored, taken.
 local function take_session_via(buf)
   local via = session_vias[buf]
@@ -1624,6 +1645,7 @@ show_opened = function (buf, st, page, was, restored, hidden, reason, merged)
   -- with :file and reads it later) gets no BufWinEnter: hide the IDs there.
   for _, win in ipairs(host.fn.win_findbuf(buf)) do
     view.window_options(win)
+    session_view_back(win, buf)
   end
   attach_lsp(buf)
   bufs[buf].name = host.buf_name(buf)
@@ -4225,8 +4247,36 @@ end
 
 -- A session restored (:mksession): a buffer of the filer that a
 -- window shows is named but empty, as the session makes it with :file and
--- no read. Read them.
-function M._restore()
+-- no read. Read them. state: what the session kept of the filer
+-- (M._session_state), given back: the entries the roots were entered by,
+-- and the cursor and the view of each window, once its buffer is read.
+function M._restore(state)
+  state = type(state) == 'table' and state or {}
+  if type(state.vias) == 'table' then
+    M._vias(state.vias)
+  end
+  for win in pairs(session_views) do
+    if not host.win_valid(win) then
+      session_views[win] = nil
+    end
+  end
+  local tab = host.fn.tabpagenr()
+  for _, v in ipairs(type(state.views) == 'table' and state.views or {}) do
+    if type(v) == 'table' and tonumber(v.win) and type(v.name) == 'string' and type(v.view) == 'table' then
+      -- (Tab 0: the session kept the current tab only, restored into the
+      -- current one.)
+      local win = host.fn.win_getid(v.win, (tonumber(v.tab) or 0) > 0 and v.tab or tab)
+      if win ~= 0 and host.buf_name(host.win_buf(win)) == v.name then
+        session_views[win] = { buf = host.win_buf(win), view = v.view }
+      end
+    end
+  end
+  for win, p in pairs(session_views) do
+    -- (A buffer read already: its view now.)
+    if bufs[p.buf] and bufs[p.buf].opened then
+      session_view_back(win, p.buf)
+    end
+  end
   for _, win in ipairs(host.list_wins()) do
     local buf = host.win_buf(win)
     if not is_filer(buf) and not files[buf] and M._spec_of_name(host.buf_name(buf)) then
@@ -4240,29 +4290,63 @@ function M._restore()
   end
 end
 
--- A session written (:mksession): the entries that the roots of the
--- buffers were entered by (via), by the names of those buffers, for the
--- end of the session file (plugin/goda_filer.vim). A buffer of a session
--- is opened by its name, the root's spec, which says nothing of the entry.
--- A buffer of a session restored that is not read yet keeps its
--- entry too.
-function M._session_vias()
-  local out = {}
+-- A session written (:mksession): what it keeps of the filer, for the end
+-- of the session file (plugin/goda_filer.vim), which a session restored
+-- gives to M._restore. A buffer of a session is made by its name with
+-- :file and no cursor: vias, the entries the roots of the buffers were
+-- entered by (via), by the names of those buffers (the name, the root's
+-- spec, says nothing of the entry); views, the cursor and the view
+-- (winsaveview()) of each window of a filer buffer, of the tabs the
+-- session keeps (all with "tabpages" in 'sessionoptions', the current one
+-- otherwise: tab 0). A buffer or a window of a session restored that is
+-- not read yet keeps them too. Nil: nothing to keep.
+function M._session_state()
+  local vias, n = {}, 0
   for b, st in pairs(bufs) do
     if st.via and host.buf_valid(b) then
-      out[host.buf_name(b)] = st.via
+      vias[host.buf_name(b)] = st.via
+      n = n + 1
     end
   end
   for b, via in pairs(session_vias) do
     if host.buf_valid(b) then
       local name = host.buf_name(b)
-      out[name] = out[name] or via
+      if not vias[name] then
+        vias[name] = via
+        n = n + 1
+      end
     end
+  end
+  local views = {}
+  local tabs = (',' .. host.o.sessionoptions .. ','):find(',tabpages,', 1, true) ~= nil
+  local cur = host.fn.tabpagenr()
+  for _, w in ipairs(host.fn.getwininfo()) do
+    local b, win = w.bufnr, w.winid
+    local st = bufs[b]
+    if (tabs or w.tabnr == cur) and st and is_filer(b) then
+      local view = session_views[win] and session_views[win].buf == b and session_views[win].view
+      if not view and st.opened then
+        view = host.win_call(win, function () return host.fn.winsaveview() end)
+      end
+      if view then
+        table.insert(views, { tab = tabs and w.tabnr or 0, win = w.winnr, name = host.buf_name(b), view = view })
+      end
+    end
+  end
+  if n == 0 and #views == 0 then
+    return nil
+  end
+  local out = {}
+  if n > 0 then
+    out.vias = vias
+  end
+  if #views > 0 then
+    out.views = views
   end
   return out
 end
 
--- A session restored that had entries (M._session_vias): each made the host
+-- A session restored that had entries (M._session_state): each made the host
 -- of the root of the buffer of its name again, as entering the entry
 -- would (the Go side checks that it still holds that root:
 -- Session.Adopt). A buffer read already (a window of the session) is
