@@ -205,10 +205,16 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   it). A root is known by its spec and by its local
   directory (`Localizer`), so through any domain that serves it. A copy
   of what has such a root in it, or a line the edit deletes, is made
-  first too (`aside`): the copy is of the entry as it is.
-- The lines under a host that leaves its place go with it (they are not
-  deleted one by one), but a line deleted under a host renamed or moved
-  in its own backend is refused (`nest-moved`): save the deletion apart.
+  first too (`aside`): the copy is of the entry as it is. A copy made
+  first is made where the save deletes nothing (not in a directory an
+  Editor's edit deletes, whose contents the Editor finds when it makes
+  the edit, nor in a root that goes): beside the nearest directory above
+  that stays.
+- The lines a buffer showed under a host that leaves its place go with
+  it (they are not deleted one by one), but a line deleted under a host
+  renamed or moved in its own backend is refused (`nest-moved`): save the
+  deletion apart. A line deleted in a buffer that did not show the host
+  (a buffer of the root itself) is a deletion of its own.
 - Cycles: a nested root that is (or contains) a container shown above it
   (the view's root, the directories and nested roots on the way down) is
   not opened; the host line gets the error as its mark

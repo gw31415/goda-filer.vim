@@ -1419,3 +1419,140 @@ func TestNestTwoHostsOtherClosed(t *testing.T) {
 	s.Discard(p.ID)
 	eq(t, list(t, dirA), []string{"f.txt", "sub/", "sub/g.txt"})
 }
+
+// repoTree is a tree of directories over the local files whose
+// directories with a .git in them hold themselves (backend.LocalNester),
+// saved as a whole as the tree of ghq is: a line gone removes every one
+// of those in it, as it finds them on the disk when the edit is made.
+type repoTree struct{ *local.FS }
+
+func isRepoDir(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil
+}
+
+func (t repoTree) List(ctx context.Context, dir string) ([]backend.Entry, error) {
+	if lp, _ := t.LocalPath(dir); isRepoDir(lp) {
+		return nil, nil
+	}
+	return t.FS.List(ctx, dir)
+}
+
+func (t repoTree) NestLocal(p string) (string, bool) {
+	lp, _ := t.LocalPath(p)
+	return lp, isRepoDir(lp)
+}
+
+func (t repoTree) Check(c context.Context, ed backend.Edit, quick bool) ([]backend.Change, []backend.Problem) {
+	return (&editShelf{}).Check(c, ed, quick)
+}
+
+func (t repoTree) Apply(_ context.Context, ed backend.Edit) error {
+	for _, p := range ed.Gone {
+		lp, _ := t.LocalPath(p)
+		filepath.WalkDir(lp, func(full string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() && isRepoDir(full) {
+				os.RemoveAll(full)
+				return filepath.SkipDir
+			}
+			return nil
+		})
+	}
+	return nil
+}
+
+// A copy made first (it has in it a root the save deletes, or its source
+// goes with one) is made where the Editor's edit deletes nothing: not in
+// the directory it deletes, whose repositories it finds on the disk then,
+// the copy among them.
+func TestNestStagedOutOfGone(t *testing.T) {
+	start := func() (*filer.Session, string, *buf, *buf) {
+		root := t.TempDir()
+		tree(t, root, "github.com/alice/notes.txt", "github.com/alice/r/.git/HEAD", "github.com/alice/r/f.txt")
+		s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+			"local": local.Opener(),
+			"repos": backend.OpenerFunc(func(c context.Context, p string) (backend.Root, error) {
+				r, err := local.Opener().OpenRoot(c, root)
+				if err != nil {
+					return r, err
+				}
+				r.B = repoTree{r.B.(*local.FS)}
+				return r, nil
+			}),
+		}})
+		w := &nestWorld{s: s}
+		b := w.open(t, 1, "repos:")
+		return s, root, b, open(t, s, 2, filepath.Join(root, "github.com"))
+	}
+	apply := func(s *filer.Session, edits []filer.Edit) {
+		t.Helper()
+		pl, err := s.Plan(ctx, edits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.Apply(ctx, pl.ID)
+		if err != nil || !r.OK {
+			for _, op := range r.Ops {
+				t.Logf("%s %s -> %s: %s %s", op.Kind, op.Src, op.Dst, op.Status, op.Error)
+			}
+			t.Fatalf("apply: %v", err)
+		}
+		if len(r.Left) != 0 {
+			t.Errorf("left: %v", r.Left)
+		}
+	}
+
+	// A copy of what has the root in it, within one backend.
+	s, root, b, p := start()
+	dest := t.TempDir()
+	d := open(t, s, 3, dest)
+	d.add(strings.TrimLeft(p.lines[p.find("alice/")], " "))
+	b.del("github.com/")
+	apply(s, []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: p.lines, Visible: p.visible},
+		{Buf: 3, Lines: d.lines, Visible: d.visible},
+	})
+	eq(t, list(t, dest), []string{"alice/", "alice/notes.txt", "alice/r/", "alice/r/.git/", "alice/r/.git/HEAD", "alice/r/f.txt"})
+	eq(t, list(t, root), []string{"github.com/", "github.com/alice/", "github.com/alice/notes.txt"})
+
+	// The root renamed: its source goes with the edit, and it is copied
+	// aside.
+	s, root, b, p = start()
+	p.expand("alice/")
+	p.set(p.find("r/"), "  "+p.id("r/")+"r2/")
+	b.del("github.com/")
+	apply(s, []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: p.lines, Visible: p.visible},
+	})
+	eq(t, list(t, root), []string{"github.com/", "github.com/alice/", "github.com/alice/notes.txt", "github.com/alice/r2/", "github.com/alice/r2/.git/", "github.com/alice/r2/.git/HEAD", "github.com/alice/r2/f.txt"})
+}
+
+// A line deleted in a buffer that did not show the host under which it
+// was is a deletion of its own: the host leaving its place (put in a
+// buffer of another backend, its root going with the edit) does not take
+// it along, and as its root goes it is refused, the nest opened before or
+// not.
+func TestNestLeftHostElsewhere(t *testing.T) {
+	s, es, b, dirA, _ := openEditShelf(t)
+	es.remove = func(p string) { os.RemoveAll(strings.TrimPrefix(es.nests[p], "local:")) }
+	b.expand("a/")
+	b.expanded = nil
+	b.render()
+	in := open(t, s, 2, dirA)
+	in.del("f.txt")
+	d := open(t, s, 3, t.TempDir())
+	d.add(strings.TrimLeft(b.lines[b.find("a/")], " "))
+	b.del("a/")
+	_, err := s.Plan(ctx, []filer.Edit{
+		{Buf: 1, Lines: b.lines, Visible: b.visible},
+		{Buf: 2, Lines: in.lines, Visible: in.visible},
+		{Buf: 3, Lines: d.lines, Visible: d.visible},
+	})
+	var pe *filer.ProblemsError
+	if !errors.As(err, &pe) || !slices.ContainsFunc(pe.Problems, func(p filer.Problem) bool { return p.Code == "nest-gone" && p.Buf == 2 }) {
+		t.Fatalf("a deletion in a buffer of the root of a host put elsewhere: %v", err)
+	}
+	eq(t, list(t, dirA), []string{"f.txt", "sub/", "sub/g.txt"})
+}

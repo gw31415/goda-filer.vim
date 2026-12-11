@@ -132,8 +132,8 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	a := &analysis{}
 	var ps problems
 	var frozen []*pline
-	atPlace := map[int]bool{}  // the entries on a line at their place, in any buffer
-	shownAll := map[int]bool{} // the entries the saved buffers showed
+	atPlace := map[int]bool{}         // the entries on a line at their place, in any buffer
+	shownIn := map[int]map[int]bool{} // buf -> the entries it showed
 	views := map[int]*View{}
 	visible := map[int]map[int]bool{} // buf -> IDs of its base
 	for _, e := range edits {
@@ -147,9 +147,10 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		}
 		views[e.Buf] = v
 		visible[e.Buf] = map[int]bool{}
+		shownIn[e.Buf] = map[int]bool{}
 		for _, id := range e.Visible {
 			visible[e.Buf][id] = true
-			shownAll[id] = true
+			shownIn[e.Buf][id] = true
 		}
 		a.bufs = append(a.bufs, e.Buf)
 		root := s.nodes[v.Root]
@@ -286,7 +287,7 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	}
 	refused := map[int]bool{}
 	for id, n := range gone {
-		h := s.leftHost(n, shownAll, atPlace)
+		h := s.leftHost(n, shownIn, atPlace, func(h int) bool { return elsewhere[h] != nil })
 		if h == nil {
 			continue
 		}
@@ -373,23 +374,41 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 }
 
 // leftHost is the entry, if any, that holds the root nested that n is
-// in, that a saved buffer showed and that left its place (deleted, or
-// put elsewhere): the lines that were under it are not there to be
-// deleted one by one, they go with it, and the entry's backend says
-// what deleting it does. The root
-// is the one the entry was opened with, whether its spec is the same
-// still or not: a mount that ended meanwhile is not a reason to delete
-// the files of the root that was mounted. atPlace: the entries on a line
-// where they are.
-func (s *Session) leftHost(n *Node, shown, atPlace map[int]bool) *Node {
+// in, that a saved buffer showed with n under it and that left its place
+// (deleted, or put elsewhere): the lines that were under it are not there
+// to be deleted one by one, they go with it, and the entry's backend says
+// what deleting it does. The root is the one the entry was opened with,
+// whether its spec is the same still or not: a mount that ended meanwhile
+// is not a reason to delete the files of the root that was mounted. A
+// line of n deleted in a buffer that did not show the entry is a deletion
+// of its own (checkGoneRoots refuses it when the root goes). Of two such
+// entries, one moved in its own backend (moved) comes first, as the
+// deletion is then refused, then the first by ID. shownIn: the entries
+// each buffer showed; atPlace: the entries on a line where they are.
+func (s *Session) leftHost(n *Node, shownIn map[int]map[int]bool, atPlace map[int]bool, moved func(int) bool) *Node {
+	var hosts []int
 	for h, ns := range s.nests {
 		host, t := s.nodes[h], s.nodes[ns.root]
-		if host == nil || t == nil || t.Key != n.Key || !backend.Within(n.Path, t.Path) || !shown[h] || atPlace[h] {
+		if host == nil || t == nil || t.Key != n.Key || !backend.Within(n.Path, t.Path) || atPlace[h] {
 			continue
 		}
-		return host
+		for _, shown := range shownIn {
+			if shown[h] && shown[n.ID] {
+				hosts = append(hosts, h)
+				break
+			}
+		}
 	}
-	return nil
+	if len(hosts) == 0 {
+		return nil
+	}
+	slices.Sort(hosts)
+	for _, h := range hosts {
+		if moved(h) {
+			return s.nodes[h]
+		}
+	}
+	return s.nodes[hosts[0]]
 }
 
 func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {

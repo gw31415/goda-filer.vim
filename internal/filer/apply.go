@@ -139,7 +139,11 @@ func (r *run) do(p *Plan) error {
 		if d := deleted(at); d != nil {
 			at = d
 		}
-		st, err := r.stage(op.node.Key, backend.Parent(at.Path))
+		dir, err := r.spared(op.node.Key, backend.Parent(at.Path))
+		if err != nil {
+			return fail(op, err)
+		}
+		st, err := r.stage(op.node.Key, dir)
 		if err != nil {
 			return fail(op, err)
 		}
@@ -428,18 +432,73 @@ func (r *run) leftIfThere(l loc) {
 
 // stageAt is a free hidden name for where pl goes: beside it, or beside
 // the nearest directory above it that is there (the ones between are
-// made by the save).
+// made by the save), and that step 3 does not delete (spared).
 func (r *run) stageAt(pl *pline) (string, error) {
 	b := r.s.backends[pl.key]
 	for dir := backend.Parent(pl.final); ; dir = backend.Parent(dir) {
 		_, err := b.Stat(r.ctx, dir)
 		if err == nil || dir == "" {
+			if dir, err = r.spared(pl.key, dir); err != nil {
+				return "", err
+			}
 			return r.stage(pl.key, dir)
 		}
 		if !isNotExist(err) {
 			return "", err
 		}
 	}
+}
+
+// spared is dir, or the nearest directory above it, that step 3 does not
+// delete (doomed): a copy made in step 1 is made there, not where it
+// would go with what step 3 deletes (an Editor deletes what is in the
+// directory it deletes as it finds it then: the copy too, perhaps).
+func (r *run) spared(key, dir string) (string, error) {
+	for d := dir; ; d = backend.Parent(d) {
+		if !r.doomed(key, d) {
+			return d, nil
+		}
+		if d == "" {
+			return "", fmt.Errorf("%s: no directory to copy to first that this save does not delete", r.s.display(key, dir))
+		}
+	}
+}
+
+// doomed: step 3 deletes the directory (key, dir), or one it is in: by
+// the line of an Editor's edit (of it, or of the same local directory),
+// by the root of a host deleted, or by a delete.
+func (r *run) doomed(key, dir string) bool {
+	ld := r.s.localPath(key, dir)
+	in := func(k, p string) bool {
+		if k == key && backend.Within(dir, p) {
+			return true
+		}
+		if ld == "" {
+			return false
+		}
+		lp := r.s.localPath(k, p)
+		return lp != "" && backend.Within(ld, lp)
+	}
+	for _, o := range r.plan.Ops {
+		if j := o.edit; j != nil {
+			for _, g := range j.edit.Gone {
+				if in(j.key, g) {
+					return true
+				}
+			}
+		}
+	}
+	for _, d := range r.plan.deletes {
+		if in(d.node.Key, d.node.Path) {
+			return true
+		}
+	}
+	for _, g := range r.plan.gone {
+		if r.s.inGone(g, key, dir) {
+			return true
+		}
+	}
+	return false
 }
 
 // brought: the source of op is in the source of a line copied aside
