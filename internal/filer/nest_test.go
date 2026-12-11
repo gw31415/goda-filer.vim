@@ -1100,6 +1100,12 @@ func TestNestParentCycle(t *testing.T) {
 	if _, err := s.Open(ctx, 2, "b:"); err != nil {
 		t.Fatal(err)
 	}
+	// A ring has no end to go to: each spec is its own root.
+	for _, spec := range []string{"a:", "b:"} {
+		if r, err := s.Resolve(ctx, spec); err != nil || r.Spec != spec {
+			t.Errorf("resolved %s: %+v %v", spec, r, err)
+		}
+	}
 	for _, n := range []int{1, 2} {
 		info, err := s.RootInfo(n)
 		if err != nil {
