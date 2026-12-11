@@ -1310,7 +1310,15 @@ func (s *Session) sameEntry(ctx context.Context, n *Node) error {
 		return nil
 	}
 	e, err := b.Stat(ctx, n.Path)
-	if err != nil || e.ID == "" || e.ID == n.EntryID {
+	switch {
+	case isNotExist(err):
+		return nil
+	case errors.Is(err, fs.ErrExist):
+		return fmt.Errorf("%s: %w (its name is two entries' now: read the buffer again, :edit!)", s.display(n.Key, n.Path), ErrChanged)
+	case err != nil:
+		// Not known which entry is there: the step is not taken on a guess.
+		return fmt.Errorf("%s: %w", s.display(n.Key, n.Path), err)
+	case e.ID == "" || e.ID == n.EntryID:
 		return nil
 	}
 	return fmt.Errorf("%s: %w (another entry has its path now: read the buffer again, :edit!)", s.display(n.Key, n.Path), ErrChanged)
@@ -1410,18 +1418,23 @@ func (s *Session) Write(ctx context.Context, spec string, data []byte, o WriteOp
 	if !ok {
 		return Written{}, fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
 	}
+	sctx := ctx
 	if o.ID != "" {
 		// The entry there now, not as a listing kept has it (one read a
-		// moment ago may be gone, another of its name there).
-		ctx = backend.Fresh(ctx)
+		// moment ago may be gone, another of its name there). The Put
+		// after it uses the listing this Stat keeps.
+		sctx = backend.Fresh(ctx)
 	}
 	named := o.Name != "" && backend.Base(r.Dir) == o.Name // not by a Ref
 	over := true
-	e, err := r.B.Stat(ctx, r.Dir)
+	e, err := r.B.Stat(sctx, r.Dir)
 	switch {
 	case err == nil && e.ReadOnly:
 		return Written{}, fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
 	case o.ID == "":
+	case err != nil && !isNotExist(err) && !errors.Is(err, fs.ErrExist):
+		// Not known which entry is there: nothing is written on a guess.
+		return Written{}, fmt.Errorf("%s: %w", spec, err)
 	case err == nil && e.ID != "" && e.ID != o.ID:
 		return Written{}, fmt.Errorf("%s: %w (another entry is there now: :edit! reads it; :saveas {name} writes this one elsewhere)", spec, ErrChanged)
 	case errors.Is(err, fs.ErrExist):
