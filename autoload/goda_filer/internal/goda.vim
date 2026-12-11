@@ -6,12 +6,13 @@ let s:goda = v:null
 let s:root = expand('<sfile>:p:h:h:h:h')
 " The calls of the Lua side (in Vim, made by host.vim).
 let s:marks = "require('goda_filer')._marks(_A)"
+let s:adopted = "require('goda_filer')._adopted(_A[1], _A[2])"
 let s:applied = "require('goda_filer')._applied(_A[1], _A[2], _A[3])"
 let s:progress = "require('goda_filer')._progress(_A[1], _A[2], _A[3], _A[4])"
 let s:listed = "require('goda_filer')._listed(_A[1], _A[2], _A[3])"
 let s:listed_part = "require('goda_filer')._listed_part(_A[1], _A[2])"
 if !has('nvim')
-  call goda_filer#internal#host#for_vim(s:, ['marks', 'applied', 'progress', 'listed', 'listed_part'])
+  call goda_filer#internal#host#for_vim(s:, ['marks', 'adopted', 'applied', 'progress', 'listed', 'listed_part'])
 endif
 
 function! s:goda() abort
@@ -77,6 +78,12 @@ endfunction
 " itself comes after its parts, by listed().
 function! goda_filer#internal#goda#listed_part(seq, part) abort
   call luaeval(s:listed_part, [a:seq, a:part])
+endfunction
+
+" An entry made the host of the root that buf shows (adopt): the root as it
+" is now, with its new parent.
+function! goda_filer#internal#goda#adopted(buf, root) abort
+  call luaeval(s:adopted, [a:buf, a:root])
 endfunction
 
 " The marks that a late marker of the Go side gave after the listing

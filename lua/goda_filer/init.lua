@@ -4129,6 +4129,15 @@ end
 
 -- The marks of entries that a late marker (git, say) of the Go side gave
 -- after their listing: put them on the lines of those entries.
+-- An entry made the host of the root that buf shows (the adopt sent when
+-- it was entered): the root's parent is that entry's now.
+function M._adopted(buf, root)
+  local st = bufs[buf]
+  if st and st.root and type(root) == 'table' and root.spec == st.root.spec then
+    st.root.parent, st.root.parent_name = root.parent, root.parent_name
+  end
+end
+
 function M._marks(updates)
   local by = {}
   for _, u in ipairs(updates or {}) do

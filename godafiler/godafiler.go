@@ -299,11 +299,10 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.page(ctx, buf, st)
 		},
-		// render(buf, state) -> {root, lines}: the view again, as state
-		// shows it (the directories open, the dot files).
 		// adopt(buf, via): the entry via made the host of the root that buf
 		// shows, when it holds it (Session.Adopt), in the background: it
 		// may open roots. Not a listing of buf, so no listing cancels it.
+		// Adopted, the root (with its new parent) is sent by adopted().
 		"adopt": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
 				buf int
@@ -312,7 +311,16 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			if err := sdk.DecodeArgs(params, &buf, &via); err != nil {
 				return nil, err
 			}
-			go p.s.Adopt(context.WithoutCancel(ctx), buf, via)
+			go func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), adoptTimeout)
+				defer cancel()
+				if !p.s.Adopt(ctx, buf, via) {
+					return
+				}
+				if root, err := p.s.RootInfo(buf); err == nil {
+					p.notify("goda_filer#internal#goda#adopted", buf, root)
+				}
+			}()
 			return nil, nil
 		},
 		// root(buf) -> info: the root of buf as it is now (a save may have
@@ -324,6 +332,8 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.s.RootInfo(buf)
 		},
+		// render(buf, state) -> {root, lines}: the view again, as state
+		// shows it (the directories open, the dot files).
 		"render": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
 				buf int
@@ -520,6 +530,9 @@ func (p *plugin) page(ctx context.Context, buf int, st filer.State) (any, error)
 	}
 	return map[string]any{"root": root, "lines": lines}, nil
 }
+
+// adoptTimeout: how long an adopt may open roots (a remote that hangs).
+const adoptTimeout = 2 * time.Minute
 
 // listReq is what a listing in the background (list) reads: kind "open"
 // (Spec in the buffer, as State shows it), "render" (the buffer again) or

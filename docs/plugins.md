@@ -240,7 +240,8 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   of a new Go side, and in the request `adopt` (in the background, not a
   listing) when the host is entered while a buffer shows its root
   already; `Session.Adopt` then makes the host the root's (its parent),
-  only when it still holds that root. The parent action asks the Go side
+  only when it still holds that root, and tells the Lua side the root's
+  new parent (`adopted`, so `info()` has it). The parent action asks the Go side
   for the parent at the press (`root`), so a host entered or expanded
   since the buffer was read counts. A session restores the buffer by the
   root's spec, with its own parent until the host is entered or
