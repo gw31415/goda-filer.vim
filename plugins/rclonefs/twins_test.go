@@ -901,6 +901,12 @@ func TestTwinsShortcutID(t *testing.T) {
 	if _, err := b.Stat(ctx, "b.txt@act\tsh"); err == nil {
 		t.Fatal("the ID as it is is a Ref")
 	}
+	// A shortcut to a folder of a repeated name: what it holds is not
+	// reached (Drive's root_folder_id does not take its ID).
+	st.addID("act\tdir", "root", "d", true, "")
+	if _, err := b.List(backend.Fresh(ctx), "d@act%09dir"); !errors.Is(err, backend.ErrNotSupported) {
+		t.Fatal(err)
+	}
 }
 
 // In the filer, the twins listed a part at a time, in different parts:

@@ -552,6 +552,11 @@ func (r *Remote) sub(ctx context.Context, id string) (fs.Fs, error) {
 	if ok {
 		return f, nil
 	}
+	if strings.Contains(id, "\t") {
+		// A Google Drive shortcut ("actual\tshortcut"), which the option
+		// does not take (Drive answers that the folder is not found).
+		return nil, fmt.Errorf("what a shortcut to a folder of a repeated name holds cannot be reached in %s: %w", fs.ConfigString(r.f), backend.ErrNotSupported)
+	}
 	cs := fs.ConfigStringFull(r.f)
 	info, _, _, _, err := fs.ParseRemote(cs)
 	if err != nil || !slices.ContainsFunc(info.Options, func(o fs.Option) bool { return o.Name == rootOption }) {
