@@ -7,7 +7,7 @@ documents, with different readers. Keep each in its lane.
 | ------------------------------------------- | ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `README.md` / `README.ja.md`                | new users         | English / Japanese | pitch, demo GIF, features, requirements, install, quick start, minimal config, pointer to `:help`                                    |
 | `doc/goda-filer.txt` / `doc/goda-filer.jax` | users             | English / Japanese | every publicly exposed spec, in Vim help syntax                                                                                      |
-| `DEVELOPERS.md` / `DEVELOPERS.ja.md`        | Go plugin authors | English / Japanese | the Go plugin API (backends, trashes, markers), a first backend, distributing and testing; warns that the API changes without notice |
+| `doc/goda-filer-go-plugins.jax`           | Go plugin authors | Japanese           | the Go plugin API (backends, trashes, markers), a first backend, distributing and testing; warns that the API changes without notice |
 | `docs/*.md`                                 | AI agents         | English only       | design principles, rationale, internals, details the help leaves out                                                                 |
 | `plugins/<name>/README.md` / `README.ja.md` | new users         | English / Japanese | one built-in plugin: what it does, a usage line, how to enable it, pointer to its help                                               |
 | `doc/goda-filer-<name>.txt` / `.jax`        | users             | English / Japanese | everything public about one built-in plugin                                                                                          |
@@ -42,12 +42,12 @@ the main help. The author asked for them in this repository:
   them. Change the docs when the code changes, not before.
 - Every Japanese file has its English translation with the same structure
   and tags: `doc/goda-filer.txt`, `doc/goda-filer-<name>.txt`,
-  `README.md`, `plugins/<name>/README.md` and `DEVELOPERS.md`.
-- `DEVELOPERS(.ja).md` (added 2026-12-11 at the author's request) is for
-  people writing Go plugins. It is kept in sync with the code by hand: when
-  the backend, plugins or godafiler API changes, update both files. The
-  main help points to it from the configuration module section, and the
-  READMEs from their Documentation section.
+  `README.md` and `plugins/<name>/README.md`.
+- The Go plugin guide is in the help: `doc/goda-filer-go-plugins.jax`,
+  the canonical document for the Go plugin API. It is kept in sync with
+  the code by hand: when the backend, plugins or godafiler API changes,
+  update it. The main help points to it from the configuration module
+  section, and the READMEs from their Documentation section.
 - `local` has no plugin README; the main README covers it.
 
 The Japanese versions are written first and checked by the author; the

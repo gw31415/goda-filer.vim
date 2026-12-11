@@ -303,7 +303,7 @@ endfunction
 
 `:help goda-filer`（日本語は `:help goda-filer@ja`）を参照してください。
 
-Go のプラグインを作る人向けの文書は [DEVELOPERS.ja.md](DEVELOPERS.ja.md) です。API は予告なく変わります。
+Go のプラグインを作る人向けの文書は `:help goda-filer-go-plugins` です。API は予告なく変わります。
 
 ## ライセンス
 

@@ -303,7 +303,7 @@ endfunction
 
 See `:help goda-filer` (in Japanese, `:help goda-filer@ja`).
 
-For writing Go plugins, see [DEVELOPERS.md](DEVELOPERS.md). The API changes without notice.
+For writing Go plugins, see `:help goda-filer-go-plugins`. The API changes without notice.
 
 ## License
 
