@@ -3317,12 +3317,44 @@ run('a nest: a buffer that only holds the root\'s name is taken over; a new Go s
   act.parent()
   vim.wait(4000, function () return not loading() end, 10)
   check('new Go side: parent the entry\'s', vim.api.nvim_buf_get_name(0), 'goda-filer:///nest:' .. dir)
-  vim.cmd('enew!')
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_get_name(b):find(dir, 1, true) then
-      vim.api.nvim_buf_delete(b, { force = true })
+  local function clear()
+    vim.cmd('enew!')
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_get_name(b):find(dir, 1, true) then
+        vim.api.nvim_buf_delete(b, { force = true })
+      end
     end
   end
+  clear()
+  -- The root opened by its own spec first, on a Go side that never opened
+  -- the entry (a session restored): its parent is its own, until the
+  -- entry is entered, which shows that buffer and makes the entry its host.
+  vim.fn['goda#stop']('filer')
+  rb = filer.open('slowopen:' .. dir .. '/box.nest')
+  vim.wait(4000, function () return not loading() end, 10)
+  check('own spec: parent its own', filer.info(rb).parent, 'slowopen:' .. dir)
+  local nb = filer.open('nest:' .. dir)
+  vim.api.nvim_win_set_cursor(0, { find(nb, 'box.nest/'), 0 })
+  act.open()
+  vim.wait(4000, function () return not loading() end, 10)
+  check('entered: that buffer', vim.api.nvim_get_current_buf(), rb)
+  act.parent()
+  vim.wait(4000, function () return not loading() end, 10)
+  check('entered: parent the entry\'s', vim.api.nvim_buf_get_name(0), 'goda-filer:///nest:' .. dir)
+  check('entered: on the entry', vim.api.nvim_get_current_line():match('box%.nest/') ~= nil, true)
+  -- The entry renamed (the root moves with it), then a new Go side: the
+  -- entry kept is gone, and the root is read where it is now.
+  nb = vim.api.nvim_get_current_buf()
+  local i = find(nb, 'box.nest/')
+  set(nb, i, (line(nb, i):gsub('box%.nest/', 'box2.nest/')))
+  save()
+  check('moved: the root\'s buffer follows', vim.api.nvim_buf_get_name(rb), 'goda-filer:///slowopen:' .. dir .. '/box2.nest')
+  vim.fn['goda#stop']('filer')
+  filer.resolve('nest:' .. dir)
+  vim.wait(4000, function () return not loading() end, 10)
+  check('moved, new Go side: the same name', vim.api.nvim_buf_get_name(rb), 'goda-filer:///slowopen:' .. dir .. '/box2.nest')
+  check('moved, new Go side: read', shown(rb), { 'a' })
+  clear()
 end)
 
 if #failures > 0 then

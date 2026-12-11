@@ -3,6 +3,7 @@ package filer_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -433,6 +434,38 @@ func TestNestParent(t *testing.T) {
 	if r, err := w.s.Resolve(ctx, "shelf:bad"); err != nil || r.Nest == "" {
 		t.Errorf("resolved shelf:bad = %+v, %v (opened only when opened)", r, err)
 	}
+}
+
+// A root opened by its own spec, on a session that never opened its
+// host, has its own parent; Adopt of an entry that holds it makes the
+// entry its host (the parent the entry's), and of one that does not
+// changes nothing.
+func TestNestAdopt(t *testing.T) {
+	w := newNestWorld(t)
+	open(t, w.s, 1, w.dirA)
+	parent := func() string {
+		info, err := w.s.RootInfo(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(info["parent"], " ", info["parent_name"])
+	}
+	own := parent()
+	if own == "shelf: a" {
+		t.Fatalf("parent before Adopt = %s", own)
+	}
+	for _, via := range []string{"shelf:", "shelf:b", "shelf:bad", "shelf:none", "nope:x"} {
+		w.s.Adopt(ctx, 1, via)
+		if got := parent(); got != own {
+			t.Errorf("Adopt %s: parent = %s, want %s", via, got, own)
+		}
+	}
+	w.s.Adopt(ctx, 1, "shelf:a")
+	if got := parent(); got != "shelf: a" {
+		t.Errorf("Adopt shelf:a: parent = %s", got)
+	}
+	// A buffer that is not open: nothing.
+	w.s.Adopt(ctx, 9, "shelf:a")
 }
 
 // In the buffer of an Editor, its own lines are its own (saved as a

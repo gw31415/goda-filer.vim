@@ -512,13 +512,15 @@ func (p *plugin) page(ctx context.Context, buf int, st filer.State) (any, error)
 // "expand" (the directory ID at Depth, every directory in it with Deep).
 // Wait: how long, in milliseconds, the request waits for it before it
 // answers that it is pending. Parts: once pending, the lines of the
-// directory are sent as they come (see parts).
+// directory are sent as they come (see parts). Via (open, render): an
+// entry that holds the root shown, made its host (Session.Adopt).
 type listReq struct {
 	Wait  int         `json:"wait"`
 	Parts bool        `json:"parts"`
 	Kept  bool        `json:"kept"`
 	Fresh bool        `json:"fresh"`
 	Spec  string      `json:"spec"`
+	Via   string      `json:"via"`
 	State filer.State `json:"state"`
 	ID    int         `json:"id"`
 	Depth int         `json:"depth"`
@@ -750,6 +752,9 @@ func (p *plugin) listNow(ctx context.Context, buf int, kind string, r listReq, p
 		if _, err := p.s.Open(ctx, buf, r.Spec); err != nil {
 			return nil, err
 		}
+		if r.Via != "" {
+			p.s.Adopt(ctx, buf, r.Via)
+		}
 		if ps != nil {
 			if root, err := p.s.RootInfo(buf); err == nil {
 				ps.setRoot(root)
@@ -757,6 +762,9 @@ func (p *plugin) listNow(ctx context.Context, buf int, kind string, r listReq, p
 		}
 		fallthrough
 	case "render":
+		if kind == "render" && r.Via != "" {
+			p.s.Adopt(ctx, buf, r.Via)
+		}
 		lines, kept, err := p.s.RenderWith(ctx, buf, r.State, o)
 		if err != nil {
 			return nil, err

@@ -184,6 +184,56 @@ func (s *Session) unnest(ctx context.Context, n *Node) (*Node, error) {
 	}
 }
 
+// Adopt makes the entry via the host of the root that buf shows, when via
+// holds that root (or holds one that holds it, unnest): the root's parent
+// is then via's (parentOf), as when via was opened. Nothing when via holds
+// another root or none, or cannot be opened: the root's parent stays its
+// own. The Lua side gives via when it shows the root for via (the entry
+// entered while a buffer shows its root, or a buffer read again on a new
+// Go side). Openers run with s.mu let go.
+func (s *Session) Adopt(ctx context.Context, buf int, via string) {
+	r, err := s.openRoot(ctx, via)
+	if err != nil {
+		return
+	}
+	if _, ok, err := s.holds(r.B, r.Dir); !ok || err != nil {
+		return
+	}
+	e, err := r.B.Stat(ctx, r.Dir)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.views[buf]; !ok {
+		return
+	}
+	s.backends[r.Key] = r.B
+	typ := e.Type
+	if e.Type == backend.Dir || e.LinkDir {
+		typ = backend.Dir
+	}
+	n := s.node(r.Key, r.Dir, typ, e.LinkDir)
+	root, err := s.unnest(ctx, n)
+	v, ok := s.views[buf]
+	if err != nil || !ok || root.ID != v.Root {
+		return
+	}
+	// The host of the root is the last of the way down from via, even
+	// when another host opened the root since (nested kept it as it was).
+	for depth := 0; n != root && depth <= maxNest; depth++ {
+		t := s.nested(n.ID)
+		if t == nil {
+			return
+		}
+		if t == root {
+			s.nestOf[root.ID] = n.ID
+			return
+		}
+		n = t
+	}
+}
+
 // maxNest: how deep unnest goes (a backend whose roots hold new roots
 // without end).
 const maxNest = 32

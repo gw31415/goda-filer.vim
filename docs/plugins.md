@@ -236,9 +236,12 @@ How the core treats a nest (`internal/filer/nest.go`, `parse.go`):
   nests are followed (`unnest`, at most 32 deep; a ring stops at the first
   root reached again); `Resolved.Nest` names only the first, so a root
   reached through two hosts may get a second buffer (`goda-filer:///2/…`).
-  The Lua side keeps the host's spec (`via`) and opens the buffer by it
-  again when the Go side starts again, so that the parent stays the
-  host's; a session restores the buffer by the root's spec.
+  The Lua side keeps the host's spec (`via`) and gives it with the open
+  of a new Go side, and with the read again when the host is entered
+  while a buffer shows its root already; `Session.Adopt` then makes the
+  host the root's (its parent), only when it still holds that root. A
+  session restores the buffer by the root's spec, with its own parent
+  until the host is entered or expanded.
 - The parent of a nested root is the host's parent (`Session.parentOf`),
   also when the root is opened by its own spec: the host that opened it
   last in the session (a listing, an expand or an open), when two hold the
