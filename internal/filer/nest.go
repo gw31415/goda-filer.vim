@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/gw31415/goda-filer.vim/backend"
 )
@@ -23,14 +24,64 @@ type nest struct {
 // errCycle: the root of a nest is shown above it already.
 var errCycle = errors.New("shown above already: not opened again (a cycle)")
 
-// nestSpec is the spec of the root that the node n holds (backend.Nester).
-// Locked.
+// nestSpec is the spec of the root that the node n holds (backend.Nester,
+// backend.LocalNester): ok when it holds one, even one whose spec cannot
+// be given (holds says why). Locked.
 func (s *Session) nestSpec(n *Node) (string, bool) {
-	nb, ok := backend.As[backend.Nester](s.backends[n.Key])
-	if !ok {
-		return "", false
+	spec, ok, _ := s.holds(s.backends[n.Key], n.Path)
+	return spec, ok
+}
+
+// holds is the spec of the root that the entry p of b holds: a Nester's
+// spec, or the spec of the local directory of a LocalNester, in the domain
+// of the LocalOpener of the options that serves it (localSpec). ok with an
+// error: the entry holds a root that cannot be opened, for that reason.
+func (s *Session) holds(b backend.Backend, p string) (spec string, ok bool, err error) {
+	if nb, ok := backend.As[backend.Nester](b); ok {
+		spec, ok := nb.Nest(p)
+		return spec, ok, nil
 	}
-	return nb.Nest(n.Path)
+	ln, ok := backend.As[backend.LocalNester](b)
+	if !ok {
+		return "", false, nil
+	}
+	dir, ok := ln.NestLocal(p)
+	if !ok {
+		return "", false, nil
+	}
+	spec, err = s.localSpec(dir)
+	return spec, true, err
+}
+
+// localSpec is the spec of the local directory dir: in the domain of the
+// LocalOpener of the options that serves it. An error when none does, or
+// more than one (which is meant cannot be told).
+func (s *Session) localSpec(dir string) (string, error) {
+	var specs, domains []string
+	for _, d := range s.opts.domainNames() {
+		if lo, ok := s.opts.Backends[d].(backend.LocalOpener); ok {
+			if p, ok := lo.LocalRoot(dir); ok {
+				specs, domains = append(specs, d+":"+p), append(domains, d)
+			}
+		}
+	}
+	switch len(specs) {
+	case 0:
+		return "", fmt.Errorf("%s is a local directory, and no backend of the local files (local.Opener) is given that serves it", dir)
+	case 1:
+		return specs[0], nil
+	}
+	return "", fmt.Errorf("%s is a local directory served by more than one backend of the local files (%s): give local.Opener one domain", dir, strings.Join(domains, ", "))
+}
+
+// isNester: the entries of b may hold roots (backend.Nester,
+// backend.LocalNester).
+func isNester(b backend.Backend) bool {
+	if _, ok := backend.As[backend.Nester](b); ok {
+		return true
+	}
+	_, ok := backend.As[backend.LocalNester](b)
+	return ok
 }
 
 // nested is the root the node id holds, when it was opened (nil else).
@@ -54,9 +105,12 @@ func (s *Session) nested(id int) *Node {
 // unlock, s.mu is let go around the opener and the backend (a listing);
 // else it is held (a plan, a save). Called with s.mu held.
 func (s *Session) openNest(ctx context.Context, n *Node, unlock bool) (*Node, error) {
-	spec, ok := s.nestSpec(n)
+	spec, ok, err := s.holds(s.backends[n.Key], n.Path)
 	if !ok {
 		return nil, fmt.Errorf("%s holds no root", s.display(n.Key, n.Path))
+	}
+	if err != nil {
+		return nil, err
 	}
 	if t := s.nested(n.ID); t != nil {
 		return t, nil
@@ -65,16 +119,7 @@ func (s *Session) openNest(ctx context.Context, n *Node, unlock bool) (*Node, er
 	if unlock {
 		s.mu.Unlock()
 	}
-	r, err := s.openRoot(ctx, spec)
-	var e backend.Entry
-	if err == nil {
-		e, err = r.B.Stat(ctx, r.Dir)
-		if err == nil && e.Type != backend.Dir && !e.LinkDir {
-			err = fmt.Errorf("%s: not a directory", spec)
-		} else if err != nil {
-			err = fmt.Errorf("%s: %w", spec, err)
-		}
-	}
+	r, e, err := s.heldRoot(ctx, spec)
 	if unlock {
 		s.mu.Lock()
 	}
@@ -92,6 +137,24 @@ func (s *Session) openNest(ctx context.Context, n *Node, unlock bool) (*Node, er
 	s.nests[id] = nest{spec: spec, root: t.ID}
 	s.nestOf[t.ID] = id
 	return t, nil
+}
+
+// heldRoot is the root a spec holds, opened: it must be a directory (or a
+// link to one), else an error. The nests of the session and the copies of
+// a save (run.held) open their roots by it. Called with s.mu held.
+func (s *Session) heldRoot(ctx context.Context, spec string) (backend.Root, backend.Entry, error) {
+	r, err := s.openRoot(ctx, spec)
+	if err != nil {
+		return backend.Root{}, backend.Entry{}, err
+	}
+	e, err := r.B.Stat(ctx, r.Dir)
+	if err != nil {
+		return backend.Root{}, backend.Entry{}, fmt.Errorf("%s: %w", spec, err)
+	}
+	if e.Type != backend.Dir && !e.LinkDir {
+		return backend.Root{}, backend.Entry{}, fmt.Errorf("%s: not a directory", spec)
+	}
+	return r, e, nil
 }
 
 // cycle: the root t, nested under the containers above (the root of the
@@ -113,13 +176,15 @@ func nestMark(err error) backend.Mark {
 }
 
 // hostOf is the node that holds the root node id (it was nested), or nil.
-// Locked.
+// It is the root recorded when the nest was opened, as long as the host
+// is not opened with another: what the buffers show under the host is
+// this root, whether it can be opened still or not. Locked.
 func (s *Session) hostOf(id int) *Node {
 	h, ok := s.nestOf[id]
 	if !ok {
 		return nil
 	}
-	if s.nested(h) == nil || s.nests[h].root != id {
+	if ns, ok := s.nests[h]; !ok || ns.root != id || s.nodes[h] == nil {
 		return nil
 	}
 	return s.nodes[h]
@@ -128,10 +193,16 @@ func (s *Session) hostOf(id int) *Node {
 // parentOf is the spec of the directory that holds the node n, with the
 // name of n there: the parent of its path, else the parent the backend
 // gives its root (backend.Neighbor), else, for a nested root, the parent
-// of its host. Locked.
+// of its host. Where roots nest each other (A: holds B:, B: holds A:),
+// it goes up no further than once. Locked.
 func (s *Session) parentOf(n *Node) (spec, name string, ok bool) {
-	if h := s.hostOf(n.ID); h != nil {
-		return s.parentOf(h)
+	for seen := map[int]bool{n.ID: true}; ; {
+		h := s.hostOf(n.ID)
+		if h == nil || seen[h.ID] {
+			break
+		}
+		seen[h.ID] = true
+		n = h
 	}
 	if n.Path != "" {
 		return s.display(n.Key, backend.Parent(n.Path)), backend.Base(n.Path), true

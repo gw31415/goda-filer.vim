@@ -124,3 +124,20 @@ func TestCopyStraightOrStaged(t *testing.T) {
 	}
 	eq(t, list(t, filepath.Join(dir, "renamed", "inner")), []string{"x", "y/", "y/z"})
 }
+
+// A copy made first (what it copies is in a directory renamed) is not
+// made in that directory: the rename would take it along.
+func TestCopyOutOfRenamed(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "d/x")
+	s := newSession()
+	b := open(t, s, 1, dir)
+	b.expand("d/")
+	b.set(b.find("d/"), b.id("d/")+"e/")
+	b.add(strings.TrimSpace(b.lines[b.find("x")]))
+	r := save(t, s, b)
+	if len(r.Left) != 0 {
+		t.Errorf("left %v", r.Left)
+	}
+	eq(t, list(t, dir), []string{"e/", "e/x", "x"})
+}

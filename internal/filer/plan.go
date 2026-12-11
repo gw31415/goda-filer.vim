@@ -72,6 +72,7 @@ type Plan struct {
 
 	lines   []*pline
 	deletes []*Op
+	gone    []goneRoot
 }
 
 // Plan compares the modified buffers with what they showed. It changes
@@ -82,10 +83,15 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	p, err := s.plan(ctx, edits)
 	var pe *ProblemsError
 	if errors.As(err, &pe) {
-		// What only a plan finds stays shown while the buffer is as it is.
+		// What only a plan finds stays shown while the buffer is as it is
+		// (of the nests, what the reading of the edits does not find).
+		_, aps := s.analyze(edits)
 		by := map[int][]Problem{}
 		for _, pr := range pe.Problems {
-			if pr.Code == "exists" || pr.Code == "read-only" || pr.Code == "bad-edit" {
+			nest := (pr.Code == "nest-gone" || pr.Code == "nest") && !slices.ContainsFunc(aps, func(q Problem) bool {
+				return q.Buf == pr.Buf && q.Line == pr.Line && q.Code == pr.Code && q.Message == pr.Message
+			})
+			if pr.Code == "exists" || pr.Code == "read-only" || pr.Code == "bad-edit" || nest {
 				by[pr.Buf] = append(by[pr.Buf], pr)
 			}
 		}
@@ -126,8 +132,8 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	a := &analysis{}
 	var ps problems
 	var frozen []*pline
-	onLine := map[int]bool{}   // the entries on a line of any buffer
-	shownAll := map[int]bool{} // the entries the saved buffers showed
+	atPlace := map[int]bool{}         // the entries on a line at their place, in any buffer
+	shownIn := map[int]map[int]bool{} // buf -> the entries it showed
 	views := map[int]*View{}
 	visible := map[int]map[int]bool{} // buf -> IDs of its base
 	for _, e := range edits {
@@ -141,9 +147,10 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		}
 		views[e.Buf] = v
 		visible[e.Buf] = map[int]bool{}
+		shownIn[e.Buf] = map[int]bool{}
 		for _, id := range e.Visible {
 			visible[e.Buf][id] = true
-			shownAll[id] = true
+			shownIn[e.Buf][id] = true
 		}
 		a.bufs = append(a.bufs, e.Buf)
 		root := s.nodes[v.Root]
@@ -166,7 +173,9 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		var own []*pline
 		for _, pl := range pls {
 			on[pl.id] = true
-			onLine[pl.id] = true
+			if n, ok := s.nodes[pl.id]; pl.id != 0 && ok && pl.key == n.Key && pl.final == n.Path {
+				atPlace[pl.id] = true
+			}
 			switch {
 			case pl.edited:
 				own = append(own, pl)
@@ -256,13 +265,40 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 			}
 		}
 	}
-	// What is nested in an entry that is on no line any more goes with
-	// it: the entry's backend says what deleting it does (the root it
-	// holds is not its own).
-	for id, n := range gone {
-		if s.goesWithHost(n, shownAll, onLine) {
-			delete(gone, id)
+	// What is nested in an entry that left its place goes with it: the
+	// entry's backend says what deleting it does (the root it holds is
+	// not its own). But an entry renamed or moved in its own backend, with
+	// a line under it deleted, is refused: whether the deletion is of the
+	// root before the entry moves or after cannot be told, and dropping it
+	// would leave what the user deleted. (Put in a buffer of another
+	// backend, its line brings the directory: cut with the lines under it
+	// or with some deleted first, the buffers are the same.)
+	elsewhere := map[int]*pline{}
+	away := func(pls []*pline) {
+		for _, pl := range pls {
+			if n, ok := s.nodes[pl.id]; pl.id != 0 && ok && pl.key == n.Key && pl.final != n.Path && elsewhere[pl.id] == nil {
+				elsewhere[pl.id] = pl
+			}
 		}
+	}
+	away(a.lines)
+	for _, ev := range a.edited {
+		away(ev.lines)
+	}
+	refused := map[int]bool{}
+	for id, n := range gone {
+		h := s.leftHost(n, shownIn, atPlace, func(h int) bool { return elsewhere[h] != nil })
+		if h == nil {
+			continue
+		}
+		if pl := elsewhere[h.ID]; pl != nil {
+			if !refused[h.ID] {
+				refused[h.ID] = true
+				ps.at(pl, "nest-moved", fmt.Sprintf("%s is renamed or moved, and a line under it is deleted (%s): save the deletion apart, then the move", s.display(h.Key, h.Path), s.display(n.Key, n.Path)))
+			}
+			continue
+		}
+		delete(gone, id)
 	}
 	a.gone = gone
 	// A new line that names such an entry (the same place, a directory or
@@ -310,6 +346,7 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 
 	s.checkInside(a.lines, &ps)
 	s.checkRoots(views, a, &ps)
+	s.checkGoneNests(a, &ps)
 
 	// The lines of the Editors are checked by their backends; here they
 	// only get their kinds, for their colours.
@@ -336,16 +373,42 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	return a, ps
 }
 
-// goesWithHost: n is in the root nested in an entry that a saved buffer
-// showed and that is on no line (deleted).
-func (s *Session) goesWithHost(n *Node, shown, onLine map[int]bool) bool {
+// leftHost is the entry, if any, that holds the root nested that n is
+// in, that a saved buffer showed with n under it and that left its place
+// (deleted, or put elsewhere): the lines that were under it are not there
+// to be deleted one by one, they go with it, and the entry's backend says
+// what deleting it does. The root is the one the entry was opened with,
+// whether its spec is the same still or not: a mount that ended meanwhile
+// is not a reason to delete the files of the root that was mounted. A
+// line of n deleted in a buffer that did not show the entry is a deletion
+// of its own (checkGoneRoots refuses it when the root goes). Of two such
+// entries, one moved in its own backend (moved) comes first, as the
+// deletion is then refused, then the first by ID. shownIn: the entries
+// each buffer showed; atPlace: the entries on a line where they are.
+func (s *Session) leftHost(n *Node, shownIn map[int]map[int]bool, atPlace map[int]bool, moved func(int) bool) *Node {
+	var hosts []int
 	for h, ns := range s.nests {
-		t := s.nodes[ns.root]
-		if t != nil && t.Key == n.Key && backend.Within(n.Path, t.Path) && shown[h] && !onLine[h] && s.nested(h) == t {
-			return true
+		host, t := s.nodes[h], s.nodes[ns.root]
+		if host == nil || t == nil || t.Key != n.Key || !backend.Within(n.Path, t.Path) || atPlace[h] {
+			continue
+		}
+		for _, shown := range shownIn {
+			if shown[h] && shown[n.ID] {
+				hosts = append(hosts, h)
+				break
+			}
 		}
 	}
-	return false
+	if len(hosts) == 0 {
+		return nil
+	}
+	slices.Sort(hosts)
+	for _, h := range hosts {
+		if moved(h) {
+			return s.nodes[h]
+		}
+	}
+	return s.nodes[hosts[0]]
 }
 
 func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
@@ -353,7 +416,8 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 	if err := ps.err(); err != nil {
 		return nil, err
 	}
-	p := &Plan{lines: a.lines, Bufs: a.bufs}
+	p := &Plan{lines: a.lines, Bufs: a.bufs, gone: s.goneRoots(ctx, a)}
+	s.checkGoneRoots(edits, a, p.gone, &ps)
 
 	// The ops, in the order of the lines, then the deletes.
 	simple := true
@@ -395,6 +459,11 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 				if _, err := s.openNest(ctx, op.node, false); err != nil {
 					ps.at(pl, "nest", err.Error())
 				}
+			} else if ns, opened := s.nests[op.node.ID]; opened {
+				// Opened once, it holds its root no more (a mount
+				// that ended): what the buffer still shows under
+				// the line is not there to be copied.
+				ps.at(pl, "nest", fmt.Sprintf("%s holds %s no more: read the buffer again", s.display(op.node.Key, op.node.Path), ns.spec))
 			}
 		}
 		op.DstLocal = s.localPath(pl.key, pl.final)
@@ -912,6 +981,20 @@ func (s *Session) localPath(key, p string) string {
 	return ""
 }
 
+// localPaths are the paths of (key, p) in the local file system: each
+// that a backend.MultiLocalizer gives, or localPath.
+func (s *Session) localPaths(key, p string) []string {
+	if l, ok := backend.As[backend.MultiLocalizer](s.backends[key]); ok {
+		if lps := l.LocalPaths(p); len(lps) > 0 {
+			return lps
+		}
+	}
+	if lp := s.localPath(key, p); lp != "" {
+		return []string{lp}
+	}
+	return nil
+}
+
 // canWrite: the backend of key can be changed (it has a Writer, or is an
 // Editor, and is not Info.ReadOnly).
 func (s *Session) canWrite(key string) bool {
@@ -1070,6 +1153,237 @@ func states(edits []Edit, a *analysis) []BufStates {
 func editorOf(b backend.Backend) backend.Editor {
 	e, _ := backend.As[backend.Editor](b)
 	return e
+}
+
+// checkGoneNests: a line that goes in a nest whose host an Editor's edit
+// of the same save deletes (the line of the host is gone, or that of an
+// entry it is in) is refused: what the edit does to the root the host
+// holds is the Editor's (ghq removes the clone), and the line would be
+// written where nothing may be left. (A line that comes out of that nest
+// is copied aside before the edit, in Apply.)
+func (s *Session) checkGoneNests(a *analysis, ps *problems) {
+	for _, pl := range a.lines {
+		if pl.bad || (pl.kind != kNew && pl.kind != kMove && pl.kind != kCopy) {
+			continue
+		}
+		if h, t := s.goneHost(a, pl.key, pl.final); h != nil {
+			ps.at(pl, "nest-gone", fmt.Sprintf("%s is in %s, which %s holds, and this save deletes the line of it: what it holds may go with it. Save the deletion apart, then make this change", s.display(pl.key, pl.final), s.display(t.Key, t.Path), s.display(h.Key, h.Path)))
+		}
+	}
+}
+
+// goneHost is a host, deleted by an Editor's edit of a, of a nest (its
+// root t) that the place (key, p) is in; nil where a host that stays
+// holds that root too (two mounts of one directory: one opened, or by
+// its spec).
+func (s *Session) goneHost(a *analysis, key, p string) (h, t *Node) {
+	var gh, gt *Node
+	for id, ns := range s.nests {
+		h, t = s.nodes[id], s.nodes[ns.root]
+		if h == nil || t == nil || t.Key != key || !backend.Within(p, t.Path) {
+			continue
+		}
+		if !s.editorDeletes(a, h) || s.nestedKept(a, ns.spec) {
+			return nil, nil
+		}
+		gh, gt = h, t
+	}
+	return gh, gt
+}
+
+// goneRoot is a root whose host an Editor's edit of a save deletes, its
+// nest opened or not: host is the display of the host, (key, dir) the
+// root ("" when it cannot be opened), local its directory in the local
+// file system ("" when it is not there), by which the root is known
+// through any domain that serves it.
+type goneRoot struct {
+	host, spec string
+	key, dir   string
+	local      string
+}
+
+// inGone: (key, p) is in the root g (or is it).
+func (s *Session) inGone(g goneRoot, key, p string) bool {
+	if g.key != "" && key == g.key && backend.Within(p, g.dir) {
+		return true
+	}
+	if g.local == "" {
+		return false
+	}
+	lp := s.localPath(key, p)
+	return lp != "" && backend.Within(lp, g.local)
+}
+
+// maxGoneDepth bounds how deep goneRoots looks under a deleted directory
+// for the entries that hold roots.
+const maxGoneDepth = 16
+
+// goneRoots are the roots held by what the Editors' edits of a delete: a
+// deleted entry that holds one, and the entries that hold one under a
+// deleted directory (asked of the backend: a tree deleted holds hosts
+// that were never shown, whose nests were never opened, and a buffer of
+// a root opened by its own spec holds none). A root that an entry the
+// edits keep holds too is not gone (nestedKept), nor one that cannot be
+// opened (nothing is there). Called with s.mu held.
+func (s *Session) goneRoots(ctx context.Context, a *analysis) []goneRoot {
+	var out []goneRoot
+	seen := map[string]bool{}
+	var walk func(b backend.Backend, key, p string, depth int)
+	walk = func(b backend.Backend, key, p string, depth int) {
+		if ctx.Err() != nil {
+			return
+		}
+		if spec, ok, err := s.holds(b, p); ok {
+			g := goneRoot{host: s.display(key, p), spec: spec}
+			if err != nil {
+				// No domain to open the local directory it holds in (or
+				// two): known by that directory alone.
+				if ln, ok := backend.As[backend.LocalNester](b); ok {
+					g.local, _ = ln.NestLocal(p)
+				}
+				if g.local != "" && !seen[g.local] {
+					seen[g.local] = true
+					out = append(out, g)
+				}
+				return
+			}
+			if seen[spec] || s.nestedKept(a, spec) {
+				return
+			}
+			seen[spec] = true
+			if r, _, err := s.heldRoot(ctx, spec); err == nil {
+				g.key, g.dir, g.local = r.Key, r.Dir, s.localPath(r.Key, r.Dir)
+				out = append(out, g)
+			}
+			return
+		}
+		if depth >= maxGoneDepth {
+			return
+		}
+		es, err := b.List(ctx, p)
+		if err != nil {
+			return
+		}
+		for _, e := range es {
+			if e.Type == backend.Dir {
+				walk(b, key, backend.Join(p, e.Name), depth+1)
+			}
+		}
+	}
+	for _, ev := range a.edited {
+		b := s.backends[ev.view.Key]
+		if !isNester(b) {
+			continue
+		}
+		for _, g := range ev.gone {
+			top := true
+			for _, o := range ev.gone {
+				if o != g && o.Key == g.Key && backend.Within(g.Path, o.Path) {
+					top = false
+					break
+				}
+			}
+			if top && g.isDir() {
+				walk(b, g.Key, g.Path, 0)
+			}
+		}
+	}
+	return out
+}
+
+// checkGoneRoots is checkGoneNests for the roots of goneRoots: a line
+// that goes in one is refused, and a line moved out of a directory one is
+// in (what moves is not what the buffer showed, or no more there), and a
+// line deleted in one, or of a directory one is in (what it deletes is
+// gone with the host before), in the buffers that showed it.
+func (s *Session) checkGoneRoots(edits []Edit, a *analysis, gone []goneRoot, ps *problems) {
+	if len(gone) == 0 {
+		return
+	}
+	at := func(g goneRoot) string {
+		if g.key != "" {
+			return s.display(g.key, g.dir)
+		}
+		return g.local
+	}
+	msg := func(key, p string, g goneRoot) string {
+		if s.holdsGone(g, &Node{Key: key, Path: p}) {
+			return fmt.Sprintf("%s has in it %s, which %s holds, and this save deletes the line of it: what it holds may go with it. Save the deletion apart, then make this change", s.display(key, p), at(g), g.host)
+		}
+		return fmt.Sprintf("%s is in %s, which %s holds, and this save deletes the line of it: what it holds may go with it. Save the deletion apart, then make this change", s.display(key, p), at(g), g.host)
+	}
+	for _, pl := range a.lines {
+		if pl.bad || (pl.kind != kNew && pl.kind != kMove && pl.kind != kCopy) {
+			continue
+		}
+		for _, g := range gone {
+			if s.inGone(g, pl.key, pl.final) {
+				ps.at(pl, "nest-gone", msg(pl.key, pl.final, g))
+				break
+			}
+			if n := s.nodes[pl.id]; pl.kind == kMove && n != nil && s.holdsGone(g, n) {
+				ps.at(pl, "nest-gone", msg(n.Key, n.Path, g))
+				break
+			}
+		}
+	}
+	reported := map[int]bool{}
+	for _, n := range a.gone {
+		if editorOf(s.backends[n.Key]) != nil {
+			continue // a line of the Editors' (the host's own, perhaps)
+		}
+		for _, g := range gone {
+			if !s.inGone(g, n.Key, n.Path) && !s.holdsGone(g, n) {
+				continue
+			}
+			for _, e := range edits {
+				if !reported[e.Buf] && slices.Contains(e.Visible, n.ID) {
+					reported[e.Buf] = true
+					ps.atBuf(e.Buf, "nest-gone", s.display(n.Key, n.Path)+" is deleted in this buffer. "+msg(n.Key, n.Path, g))
+				}
+			}
+			break
+		}
+	}
+}
+
+// holdsGone: the root g is in the directory n (not n itself).
+func (s *Session) holdsGone(g goneRoot, n *Node) bool {
+	if g.key != "" && g.key == n.Key && g.dir != n.Path && backend.Within(g.dir, n.Path) {
+		return true
+	}
+	lp := s.localPath(n.Key, n.Path)
+	return g.local != "" && lp != "" && g.local != lp && backend.Within(g.local, lp)
+}
+
+// nestedKept: a line an Editor's edit keeps is of an entry that holds
+// the root of spec (opened or not).
+func (s *Session) nestedKept(a *analysis, spec string) bool {
+	for _, ev := range a.edited {
+		for _, pl := range ev.lines {
+			n, ok := s.nodes[pl.id]
+			if !ok || pl.id == 0 || n.Key != ev.view.Key {
+				continue
+			}
+			if sp, ok := s.nestSpec(n); ok && sp == spec {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// editorDeletes: an Editor's edit of a deletes the entry n (its line is
+// gone, or that of an entry it is in).
+func (s *Session) editorDeletes(a *analysis, n *Node) bool {
+	for _, ev := range a.edited {
+		for _, g := range ev.gone {
+			if g.Key == n.Key && (g.Path == n.Path || backend.Within(n.Path, g.Path)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkRoots: a buffer with changes whose directory (or one it is in) is

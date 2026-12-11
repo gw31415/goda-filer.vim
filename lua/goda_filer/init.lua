@@ -1061,6 +1061,16 @@ end
 -- so is the undo history: an undo does not go back past a read.
 local rename_moved
 
+-- Said when a read leaves out n entries for their names.
+local function warn_bad(n)
+  if (n or 0) > 0 then
+    notify(
+      ('%d entries are not shown: their names are not UTF-8, hold a line break, or are given to two entries of one directory'):format(n),
+      host.levels.WARN
+    )
+  end
+end
+
 -- A save moved the directory (or one it is in): the buffer shows it where
 -- it is now (root: as page.root has it).
 local function root_moved(st, root)
@@ -1183,6 +1193,9 @@ local function reload(buf, reason, flip_hidden, quiet, sync)
       merge_page(buf, page, state)
     else
       show_page(buf, page, state)
+    end
+    if reason ~= 'save' then
+      warn_bad(page.root.bad_names)
     end
     if not quiet then
       rename_moved({ buf })
@@ -1591,12 +1604,7 @@ show_opened = function (buf, st, page, was, restored, hidden, reason, merged)
   end
   attach_lsp(buf)
   bufs[buf].name = host.buf_name(buf)
-  if (page.root.bad_names or 0) > 0 then
-    notify(
-      ('%d entries are not shown: their names are not UTF-8 or hold a line break'):format(page.root.bad_names),
-      host.levels.WARN
-    )
-  end
+  warn_bad(page.root.bad_names)
   read_event(buf, reason or 'open')
 end
 
@@ -2198,11 +2206,17 @@ local function expand(buf, lnum, p, deep, sync, ready)
       loaded(buf, l, e)
       return out(false)
     end
+    if st.meta[p.id] then
+      st.meta[p.id].hidden = res.hidden
+      st.meta[p.id].bad = res.bad
+    end
+    local bad = res.bad or 0
+    for _, x in ipairs(res.lines) do
+      bad = bad + (x.bad or 0)
+    end
+    warn_bad(bad)
     if l then
       -- Read in the background: put in among what came and the edits.
-      if st.meta[p.id] then
-        st.meta[p.id].hidden = res.hidden
-      end
       reconcile(buf, { under = p.id, depth = depth, lines = res.lines, whole = true, exp = open_now(res.lines) })
     else
       if st.base ~= s then
@@ -2236,9 +2250,6 @@ end
 -- open then.
 put_expanded = function (buf, st, s, lnum, p, bp, exp, res)
   local lines = res.lines
-  if st.meta[p.id] then
-    st.meta[p.id].hidden = res.hidden
-  end
   local add = view.texts(lines, st)
   for id in pairs(exp_of(lines)) do
     exp[id] = true
@@ -2705,8 +2716,8 @@ end
 
 -- What the filer buffer buf (the current buffer by default) shows: {spec,
 -- domain, key, path, backend, read_only, labeled, parent, parent_name,
--- local_path, show_hidden, hidden_count, bad_names}, as it was last read;
--- nil when buf is not a filer buffer. spec is "domain:" .. key .. path.
+-- local_path, show_hidden, hidden_count, bad_names, bad_count}, as it was
+-- last read; nil when buf is not a filer buffer. spec is "domain:" .. key .. path.
 function M.info(buf)
   buf = bufnr(buf)
   local st = is_filer(buf) and bufs[buf]

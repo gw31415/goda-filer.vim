@@ -260,9 +260,43 @@ func find(ctx context.Context, es fs.DirEntries, p string) (backend.Entry, error
 	return backend.Entry{}, fmt.Errorf("%s: %w", p, iofs.ErrNotExist)
 }
 
+// errTwins: two entries of the directory have the name (a remote that
+// allows it: Google Drive). A path names either of them, so nothing is
+// done by it: what is done would reach one of them, any.
+var errTwins = errors.New("two entries have this name, which a path cannot tell apart")
+
+// one: p names one entry at most. A remote that may hold two entries of
+// one name (fs.Features.DuplicateFiles) is asked the listing of the parent
+// (kept, as for Stat); the others hold one by their nature.
+func (r *Remote) one(ctx context.Context, p string) error {
+	if p == "" || !r.f.Features().DuplicateFiles {
+		return nil
+	}
+	es, err := r.list(ctx, backend.Parent(p))
+	if errors.Is(err, fs.ErrorDirNotFound) {
+		return nil
+	}
+	if err != nil {
+		return mapErr(err)
+	}
+	n := 0
+	for _, e := range es {
+		if e.Remote() == p {
+			n++
+		}
+	}
+	if n > 1 {
+		return fmt.Errorf("%s: %w", p, errTwins)
+	}
+	return nil
+}
+
 func (r *Remote) Stat(ctx context.Context, p string) (backend.Entry, error) {
 	if p == "" {
 		return backend.Entry{Type: backend.Dir, Size: -1}, nil
+	}
+	if err := r.one(ctx, p); err != nil {
+		return backend.Entry{}, err
 	}
 	if es, ok := r.kept(ctx, backend.Parent(p)); ok {
 		return find(ctx, es, p)
@@ -346,6 +380,9 @@ func entries(ctx context.Context, es fs.DirEntries) []backend.Entry {
 }
 
 func (r *Remote) Open(ctx context.Context, p string) (io.ReadCloser, error) {
+	if err := r.one(ctx, p); err != nil {
+		return nil, err
+	}
 	o, err := r.f.NewObject(ctx, p)
 	if err != nil {
 		return nil, mapErr(err)
@@ -393,6 +430,8 @@ func (r *Remote) Put(ctx context.Context, p string, rd io.Reader, h backend.PutH
 		if err := r.fileFree(ctx, p); err != nil {
 			return backend.Entry{}, err
 		}
+	} else if err := r.one(ctx, p); err != nil {
+		return backend.Entry{}, err
 	}
 	defer r.changed(p)
 	var (
@@ -418,6 +457,9 @@ func (r *Remote) Mkdir(ctx context.Context, dir string) error {
 }
 
 func (r *Remote) Remove(ctx context.Context, p string) error {
+	if err := r.one(ctx, p); err != nil {
+		return err
+	}
 	defer r.changed(p)
 	o, err := r.f.NewObject(ctx, p)
 	if err == nil {
@@ -430,6 +472,11 @@ func (r *Remote) Remove(ctx context.Context, p string) error {
 }
 
 func (r *Remote) Move(ctx context.Context, src, dst string) error {
+	for _, p := range []string{src, dst} {
+		if err := r.one(ctx, p); err != nil {
+			return err
+		}
+	}
 	defer r.changed(src, dst)
 	o, err := r.f.NewObject(ctx, src)
 	if err != nil && !notFile(err) {
@@ -454,6 +501,9 @@ func (r *Remote) Move(ctx context.Context, src, dst string) error {
 // many as --transfers (the rclone config of the context) says, each on
 // the server when the remote can.
 func (r *Remote) Copy(ctx context.Context, src, dst string) error {
+	if err := r.one(ctx, src); err != nil {
+		return err
+	}
 	defer r.changed(dst)
 	o, err := r.f.NewObject(ctx, src)
 	if err != nil && !notFile(err) {
@@ -519,6 +569,9 @@ func (r *Remote) copyDir(ctx context.Context, src, dst string) error {
 func (r *Remote) RemoveAll(ctx context.Context, dir string) error {
 	if dir == "" {
 		return fmt.Errorf("refusing to purge the root of %s", fs.ConfigString(r.f))
+	}
+	if err := r.one(ctx, dir); err != nil {
+		return err
 	}
 	defer r.changed(dir)
 	return mapErr(operations.Purge(ctx, r.f, dir))

@@ -85,6 +85,11 @@ Unlike the filer:
 - No confirmation window (these are OS application operations).
 - The filer never overwrites an existing file; a mount does (for
   applications saving).
+- A directory that holds the root of another domain (`backend.Nester`,
+  `backend.LocalNester`: a repository of ghq, a line of the mount list)
+  is the directory its backend lists, empty for ghq: the mount does not
+  open what it holds. Open the root it holds instead (a clone is a local
+  directory).
 
 ## The mount list
 

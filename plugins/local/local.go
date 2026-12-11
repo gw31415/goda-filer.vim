@@ -26,16 +26,30 @@ var shared = New()
 
 // Opener opens absolute paths, "~" and "~/..." (give it as the
 // backend "local" in godafiler.Options for "local:/home/me").
-// One backend serves every local root.
-func Opener() backend.Opener {
-	return backend.OpenerFunc(func(ctx context.Context, path string) (backend.Root, error) {
-		p, err := localPath(path)
-		if err != nil {
-			return backend.Root{}, err
-		}
-		return backend.Root{B: shared, Key: "/", Dir: backend.Clean(p)}, nil
-	})
+// One backend serves every local root. It is the backend.LocalOpener: the
+// local directories that other backends hold (backend.LocalNester) are
+// opened by it.
+func Opener() backend.Opener { return opener{} }
+
+type opener struct{}
+
+func (opener) OpenRoot(ctx context.Context, path string) (backend.Root, error) {
+	p, err := localPath(path)
+	if err != nil {
+		return backend.Root{}, err
+	}
+	return backend.Root{B: shared, Key: "/", Dir: backend.Clean(p)}, nil
 }
+
+// LocalRoot: the path of a local directory is that directory.
+func (opener) LocalRoot(dir string) (string, bool) {
+	if !filepath.IsAbs(dir) {
+		return "", false
+	}
+	return filepath.ToSlash(filepath.Clean(dir)), true
+}
+
+var _ backend.LocalOpener = opener{}
 
 func localPath(path string) (string, error) {
 	switch {
