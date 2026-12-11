@@ -754,10 +754,13 @@ g:goda_filer_confirm
 	end
 <	The plan is {ops, counts, simple}.
 	  ops		The list of steps. Each step is {kind, src, dst, dir,
-			src_local, dst_local, note, undoable}. kind is
-			"create", "move", "copy", "trash", "delete", "edit"
-			or "warning". undoable (on "edit" steps) is true when
-			the backend can undo it
+			src_id, src_local, dst_local, note, undoable}. kind
+			is "create", "move", "copy", "trash", "delete",
+			"edit" or "warning". src_id is the ID the backend
+			gives the entry of src, if any (rclone; it tells
+			entries of one name apart, |goda-filer-same-name|).
+			undoable (on "edit" steps) is true when the backend
+			can undo it
 	  counts	The number of steps of each kind
 	  simple	True when nothing is deleted and only backends that
 			are easy to restore by hand (local files) are touched

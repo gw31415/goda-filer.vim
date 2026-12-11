@@ -41,7 +41,10 @@ type Node struct {
 	// Name is the name of the entry: the last element of Path, but where
 	// that is its Ref (backend.Entry.Ref, an entry of a repeated name).
 	Name string
-	Type backend.Type
+	// EntryID is the ID of the entry (backend.Entry.ID), as last read;
+	// "" for none.
+	EntryID string
+	Type    backend.Type
 	// LinkDir: a symbolic link to a directory (expandable).
 	LinkDir bool
 	// Label: the whole label (backend.Entry.Label), as last read.
@@ -255,11 +258,12 @@ func (s *Session) node(key, p string, t backend.Type, linkDir bool) *Node {
 }
 
 // named gives n the name of e, its entry as the backend gave it (none:
-// n keeps its own).
+// n keeps its own), and its ID.
 func (n *Node) named(e backend.Entry) {
 	if e.Name != "" {
 		n.Name = e.Name
 	}
+	n.EntryID = e.ID
 }
 
 func (s *Session) lookup(key, p string) *Node {
@@ -269,8 +273,43 @@ func (s *Session) lookup(key, p string) *Node {
 	return nil
 }
 
+// follow: the entry at (key, from) moves to (key2, to); the views shown
+// from it by another path, its Ref where it is now of a name of its own
+// (or its name, where a Ref is its path now: backend.Entry.Ref), are of
+// the same entry, by its ID (Node.EntryID): they go with it. (The nodes of
+// that other path are left: a listing makes them again.) Locked.
+func (s *Session) follow(key, from, key2, to string) {
+	m := s.lookup(key, from)
+	if m == nil || m.EntryID == "" {
+		return
+	}
+	var alias []string
+	for _, n := range s.nodes {
+		if n != m && n.Key == key && n.EntryID == m.EntryID && !backend.Within(n.Path, from) {
+			alias = append(alias, n.Path)
+		}
+	}
+	for _, v := range s.views {
+		r := s.nodes[v.Root]
+		if r == nil || r.Key != key {
+			continue
+		}
+		for _, a := range alias {
+			if !backend.Within(r.Path, a) {
+				continue
+			}
+			p := backend.Join(from, strings.TrimPrefix(r.Path[len(a):], "/"))
+			t := s.node(key, p, r.Type, r.LinkDir)
+			t.EntryID = r.EntryID
+			v.Root = t.ID
+			break
+		}
+	}
+}
+
 // moved records that (key, from) is now (key2, to), with what is in it.
 func (s *Session) moved(key, from, key2, to string) {
+	s.follow(key, from, key2, to)
 	var ns []*Node
 	for _, n := range s.nodes {
 		if n.Key == key && backend.Within(n.Path, from) {
@@ -897,7 +936,7 @@ func (s *Session) line(v *View, key, p string, depth int, e backend.Entry) (Line
 		return Line{}, false
 	}
 	n := s.node(key, backend.Join(p, e.Elem()), e.Type, e.LinkDir)
-	n.Label, n.Name = e.Label, e.Name
+	n.Label, n.Name, n.EntryID = e.Label, e.Name, e.ID
 	_, nests := s.nestSpec(n)
 	labeled := s.backends[key].Info().Labeled
 	text := LineText(depth, n.ID, e.Name, n.isDir() || nests)
@@ -1220,6 +1259,10 @@ func (s *Session) RootInfo(buf int) (map[string]any, error) {
 
 func isNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
+// ErrChanged: the entry at the path of a buffer is not the one the buffer
+// read (Write).
+var ErrChanged = errors.New("the file is not the one read: it was renamed, moved or deleted since, or the name is another entry's now")
+
 // File is the content of a file of a backend without a local path, and
 // whether it can be written back. Data is the bytes as they are (in JSON,
 // base64: the editor decodes them as it decodes a file, by
@@ -1231,6 +1274,9 @@ type File struct {
 	// its filetype: ending with its name, not its Ref
 	// (backend.Entry.Ref).
 	Path string `json:"path"`
+	// ID is the ID of the entry (backend.Entry.ID), for Write: omitted
+	// when the backend gives none.
+	ID string `json:"id,omitempty"`
 }
 
 // Read reads the file of spec (an entry of a backend without a local path).
@@ -1252,6 +1298,7 @@ func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 	_, writable := backend.Writable(r.B)
 	if e, err := r.B.Stat(ctx, r.Dir); err == nil {
 		f.ReadOnly = !writable || e.ReadOnly
+		f.ID = e.ID
 		if e.Name != "" {
 			// Of its name, not of its Ref (backend.Entry.Ref).
 			f.Path = backend.Join(backend.Parent(r.Dir), e.Name)
@@ -1262,34 +1309,37 @@ func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 	return f, nil
 }
 
-// fileReadOnly: the file of r cannot be written (the backend, or the
-// entry, is read-only).
-func fileReadOnly(ctx context.Context, r backend.Root) bool {
-	if _, ok := backend.Writable(r.B); !ok {
-		return true
-	}
-	e, err := r.B.Stat(ctx, r.Dir)
-	return err == nil && e.ReadOnly
-}
-
-// Write writes data to the file of spec, replacing it.
-func (s *Session) Write(ctx context.Context, spec string, data []byte) error {
+// Write writes data to the file of spec, replacing it, and returns the ID
+// of the entry written (backend.Entry.ID; "" for none). id, when not "",
+// is the ID of the entry the buffer read (File.ID): the file is written
+// only over that entry. Another entry at spec (the entry read renamed or
+// moved away and another of its name there, or its name now of two
+// entries), or none (the entry read gone from spec, whose path, a Ref,
+// would be made as a name), is refused with an error wrapping
+// ErrChanged, as the editor refuses to write over a file changed since
+// it was read.
+func (s *Session) Write(ctx context.Context, spec string, data []byte, id string) (string, error) {
 	r, err := s.openRoot(ctx, spec)
 	if err != nil {
-		return err
-	}
-	if fileReadOnly(ctx, r) {
-		return fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
+		return "", err
 	}
 	w, ok := backend.Writable(r.B)
 	if !ok {
-		return fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
+		return "", fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
 	}
-	_, err = w.Put(ctx, r.Dir, bytes.NewReader(data), backend.PutHint{Size: int64(len(data)), Overwrite: true})
+	e, err := r.B.Stat(ctx, r.Dir)
+	switch {
+	case err == nil && e.ReadOnly:
+		return "", fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
+	case id != "" && err == nil && e.ID != "" && e.ID != id,
+		id != "" && (isNotExist(err) || errors.Is(err, fs.ErrExist)):
+		return "", fmt.Errorf("%s: %w", spec, ErrChanged)
+	}
+	e, err = w.Put(ctx, r.Dir, bytes.NewReader(data), backend.PutHint{Size: int64(len(data)), Overwrite: true})
 	s.mu.Lock()
 	s.listed = map[string][]backend.Entry{}
 	s.mu.Unlock()
-	return err
+	return e.ID, err
 }
 
 // pathless: the entries of es (by index) that a path does not name alone:

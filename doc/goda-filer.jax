@@ -714,10 +714,13 @@ g:goda_filer_confirm
 	    and (c.move or 0) <= 1 and (c.copy or 0) == 0)
 	end
 <	計画は {ops, counts, simple}。
-	  ops		段のリスト。各段は {kind, src, dst, dir, src_local,
-			dst_local, note, undoable}。kind は "create"・"move"・
-			"copy"・"trash"・"delete"・"edit"・"warning"。undoable
-			（"edit" のもの）はバックエンドが取り消せるとき真
+	  ops		段のリスト。各段は {kind, src, dst, dir, src_id,
+			src_local, dst_local, note, undoable}。kind は
+			"create"・"move"・"copy"・"trash"・"delete"・"edit"・
+			"warning"。src_id はバックエンドが src の項目に付けた
+			ID（rclone など。無ければ無い。同じ名前の項目を見分け
+			る。|goda-filer-same-name|）。undoable（"edit" のも
+			の）はバックエンドが取り消せるとき真
 	  counts	kind ごとの段の数
 	  simple	何も消さず、手で戻しやすいバックエンド（ローカルのファ
 			イル）だけに触れるとき真

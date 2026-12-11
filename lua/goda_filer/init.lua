@@ -1527,7 +1527,7 @@ load = function (buf, spec, reason, ready, via)
   local kept = take_session_via(buf)
   local adopt = not via and (kept or prev and prev.adopt and prev.spec == spec and prev.via) or nil
   if M._files and M._files[buf] then
-    M._files[buf] = nil
+    M._files[buf], M._file_ids[buf] = nil, nil
     pcall(host.del_augroup, 'goda_filer_file_' .. buf)
   end
   local st = { meta = {}, spec = spec, via = via or adopt, adopt = adopt and true or nil }
@@ -3543,6 +3543,21 @@ end
 local files = {}
 M._files = files
 
+-- The ID of the entry the buffer of each holds, where the backend gives
+-- IDs (read: file.id, and what a write answers): buf -> id. A write is
+-- refused when the file at the spec is another entry (a twin of its name,
+-- or the entry read moved away from the spec), and a save that moves the
+-- entry is followed by it (M._rename_files), whatever path it was read by
+-- (a name or a Ref, "name@ID").
+local file_ids = {}
+M._file_ids = file_ids
+
+-- The ID of the entry a write answered (nil for none).
+local function written_id(res)
+  local id = type(res) == 'table' and res.id
+  return type(id) == 'string' and id ~= '' and id or nil
+end
+
 -- Split text into lines, and the 'fileformat' and 'endofline' of it.
 -- The bytes of a file of a backend, through a temporary file, so that Vim
 -- reads and writes them as it does a file: 'fileencodings',
@@ -3607,6 +3622,10 @@ local function read_file(buf, cmdarg)
   local spec = files[buf]
   host.bo[buf].modifiable = true
   local ok, file = pcall(req_wait, 'read', spec)
+  file_ids[buf] = nil
+  if ok then
+    file_ids[buf] = written_id(file)
+  end
   if not ok and fresh[buf] then
     -- Not there yet: an empty buffer, as :edit of a new file.
     file = { data = '', read_only = false, path = spec:match('[^/:]*$') }
@@ -3655,10 +3674,11 @@ local function write_file(buf, cmdarg)
     host.cmd('silent doautocmd <nomodeline> BufWritePre ' .. host.fn.fnameescape(name))
   end)
   local bytes = bytes_of(buf, 1, host.line_count(buf), cmdarg)
-  local ok, err = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes))
+  local ok, res = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes), file_ids[buf])
   if not ok then
-    error('goda-filer: ' .. errmsg(err), 0)
+    error('goda-filer: ' .. errmsg(res), 0)
   end
+  file_ids[buf] = written_id(res) or file_ids[buf]
   fresh[buf] = nil
   host.bo[buf].modified = false
   host.buf_call(buf, function ()
@@ -3672,7 +3692,7 @@ local renaming = {}
 -- buf stops being the buffer of a file of a backend: an ordinary buffer of
 -- the name it has now (:saveas path, :file path).
 local function detach(buf)
-  files[buf], fresh[buf] = nil, nil
+  files[buf], fresh[buf], file_ids[buf] = nil, nil, nil
   pcall(host.del_augroup, 'goda_filer_file_' .. buf)
   host.bo[buf].buftype = ''
   host.bo[buf].swapfile = host.go.swapfile
@@ -3683,8 +3703,8 @@ end
 
 -- Renamed by :file or :saveas to a file of a backend, not written yet:
 -- buf -> the spec it was (as Vim's "not edited": E13 for a file there,
--- without !).
-local renamed = {}
+-- without !), and the ID of its entry (file_ids).
+local renamed, renamed_ids = {}, {}
 
 -- A write refused under the name buf just took in this command (:saveas,
 -- or 'cpoptions' F for a buffer with no name): as Vim does for a path, the
@@ -3786,7 +3806,7 @@ open_file = function (spec, opts)
   -- Not there yet (:edit of a new name): empty, made by :write.
   fresh[buf] = not r.exists or nil
   if not read_file(buf, opts.cmdarg) then
-    files[buf], fresh[buf] = nil, nil
+    files[buf], fresh[buf], file_ids[buf] = nil, nil, nil
     return nil
   end
   attach(buf)
@@ -3843,13 +3863,13 @@ attach = function (buf)
           local note = name_back(buf, ev.match)
           if note then
             -- Back to the file it was (the name only: nothing was read).
-            files[buf], fresh[buf] = renamed[buf], nil
-            renamed[buf] = nil
+            files[buf], fresh[buf], file_ids[buf] = renamed[buf], nil, renamed_ids[buf]
+            renamed[buf], renamed_ids[buf] = nil, nil
           end
           error('E13: File exists (add ! to override)' .. (note or ''), 0)
         end
         write_file(buf, host.v.cmdarg)
-        renamed[buf] = nil
+        renamed[buf], renamed_ids[buf] = nil, nil
         return
       end
       elsewhere(ev.event, ev.match, 1, host.line_count(buf))
@@ -3866,10 +3886,11 @@ attach = function (buf)
         if host.v.cmdbang ~= 1 then
           error('E140: Use ! to write partial buffer', 0)
         end
-        local ok, err = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes_of(buf, l1, l2, host.v.cmdarg)))
+        local ok, res = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes_of(buf, l1, l2, host.v.cmdarg)), file_ids[buf])
         if not ok then
-          error(errmsg(err), 0)
+          error(errmsg(res), 0)
         end
+        file_ids[buf] = written_id(res) or file_ids[buf]
         return
       end
       if own(ev.match) then
@@ -3891,8 +3912,11 @@ attach = function (buf)
       local r = spec and M.resolve(spec)
       if r and not r.dir and not r.local_path then
         -- The file it was, for a write refused under the new name.
-        renamed[buf] = renamed[buf] or files[buf]
-        files[buf], fresh[buf] = r.spec, not r.exists or nil
+        if not renamed[buf] then
+          renamed[buf], renamed_ids[buf] = files[buf], file_ids[buf]
+        end
+        -- Another file: the ID of its entry is known once it is written.
+        files[buf], fresh[buf], file_ids[buf] = r.spec, not r.exists or nil, nil
         host.bo[buf].readonly = false
         host.bo[buf].modifiable = true
       else
@@ -3903,7 +3927,9 @@ attach = function (buf)
   host.autocmd('BufWipeout', {
     group = group,
     buffer = buf,
-    callback = function () files[buf], fresh[buf], renamed[buf] = nil, nil, nil end
+    callback = function ()
+      files[buf], fresh[buf], renamed[buf], file_ids[buf], renamed_ids[buf] = nil, nil, nil, nil, nil
+    end
   })
 end
 
@@ -3920,11 +3946,11 @@ write_to = function (buf, spec, l1, l2, append)
   if append and r.exists then
     bytes = host.base64_decode(req_wait('read', r.spec).data or '') .. bytes
   end
-  local ok, werr = pcall(req_wait, 'write', r.spec, host.base64_encode(bytes))
+  local ok, res = pcall(req_wait, 'write', r.spec, host.base64_encode(bytes))
   if not ok then
-    error(errmsg(werr), 0)
+    error(errmsg(res), 0)
   end
-  return r
+  return r, written_id(res)
 end
 
 -- :write, :saveas, :{range}write and :write >> of a goda-filer://{spec}
@@ -3959,10 +3985,10 @@ function M._write(buf, name, l1, l2, append)
       end)
     end
     event('Pre')
-    local r = write_to(buf, spec, l1, l2, append)
+    local r, id = write_to(buf, spec, l1, l2, append)
     event('Post')
     if mine and not append and l1 == 1 and l2 == host.line_count(buf) then
-      files[buf] = r.spec
+      files[buf], file_ids[buf] = r.spec, id
       host.bo[buf].buftype = 'acwrite'
       host.bo[buf].swapfile = false
       host.bo[buf].modified = false
@@ -3976,12 +4002,24 @@ end
 
 -- The buffers of files of backends moved by a save follow them: the new
 -- spec and its name (a move to a local path makes it a buffer of that
--- path).
+-- path). A buffer of an entry with an ID (file_ids) follows the move of
+-- that ID (op.src_id), whatever path it was read by (the entry's name, or
+-- its Ref "name@ID" where two entries have the name), and not the move of
+-- another entry of the spec it has.
 function M._rename_files(ops)
   for _, op in ipairs(ops or {}) do
     if op.kind == 'move' and op.status == 'done' and op.src and op.dst then
       for b, sp in pairs(files) do
-        local rel = sp == op.src and '' or (util.startswith(sp, op.src .. '/') and sp:sub(#op.src + 1))
+        local id, src_id = file_ids[b], op.src_id ~= '' and op.src_id or nil
+        local rel
+        if id and src_id then
+          rel = id == src_id and ''
+        else
+          rel = sp == op.src and ''
+        end
+        if not rel and util.startswith(sp, op.src .. '/') then
+          rel = sp:sub(#op.src + 1)
+        end
         if rel and host.buf_valid(b) then
           local old = host.buf_name(b)
           local name

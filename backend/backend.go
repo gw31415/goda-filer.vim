@@ -82,7 +82,16 @@ type Entry struct {
 	// each entry of a repeated name, none like the Name or the Ref of
 	// another entry of the directory; without them the filer leaves the
 	// entries of that name out (it cannot tell them apart).
-	Ref     string
+	Ref string
+	// ID, in a backend that has one for its entries (an rclone remote
+	// that gives IDs, as Google Drive): what tells the entry from every
+	// other while it is there, whatever its name or path; opaque, and
+	// kept when the entry is renamed or moved in the backend. Empty: none
+	// (the entry is told by its path). The filer checks with it that a
+	// buffer of a file writes over the entry it read (see the File and
+	// Write of the filer), and that a buffer follows its entry when a
+	// save moves it.
+	ID      string
 	Type    Type
 	Size    int64 // -1 when unknown
 	ModTime time.Time

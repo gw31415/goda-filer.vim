@@ -24,6 +24,7 @@ import (
 // "a.txt@2", which every method takes in a path, as an rclone remote
 // gives them; a name that two have is a path of neither (fs.ErrExist).
 // Without refs, it gives none (a backend that cannot tell them apart).
+// The ID is the entry's ID (backend.Entry.ID), which a move keeps.
 type twinfs struct{ refs bool }
 
 // disk splits a file name into its name and ID.
@@ -85,7 +86,7 @@ func (t twinfs) entries(dir string) ([]backend.Entry, error) {
 	var out []backend.Entry
 	for _, de := range des {
 		n, id := disk(de.Name())
-		e := backend.Entry{Name: n, Type: backend.File, Size: -1}
+		e := backend.Entry{Name: n, ID: id, Type: backend.File, Size: -1}
 		if de.IsDir() {
 			e.Type = backend.Dir
 		}
@@ -110,7 +111,7 @@ func (t twinfs) Stat(_ context.Context, p string) (backend.Entry, error) {
 		return backend.Entry{}, err
 	}
 	n, id := disk(fi.Name())
-	e := backend.Entry{Name: n, Type: backend.File, Size: fi.Size()}
+	e := backend.Entry{Name: n, ID: id, Type: backend.File, Size: fi.Size()}
 	if fi.IsDir() {
 		e.Type = backend.Dir
 	}
@@ -160,7 +161,11 @@ func (t twinfs) Put(_ context.Context, p string, r io.Reader, h backend.PutHint)
 	if err != nil {
 		return backend.Entry{}, err
 	}
-	return backend.Entry{}, os.WriteFile(f, data, 0o644)
+	if err := os.WriteFile(f, data, 0o644); err != nil {
+		return backend.Entry{}, err
+	}
+	_, id := disk(filepath.Base(f))
+	return backend.Entry{Name: backend.Base(p), ID: id, Type: backend.File, Size: int64(len(data))}, nil
 }
 
 func (t twinfs) Mkdir(_ context.Context, dir string) error {
@@ -187,6 +192,9 @@ func (t twinfs) Move(_ context.Context, src, dst string) error {
 	g, err := t.free(dst)
 	if err != nil {
 		return err
+	}
+	if _, id := disk(filepath.Base(f)); id != "" {
+		g += "#" + id // the entry itself: its ID stays
 	}
 	return os.Rename(f, g)
 }
@@ -275,7 +283,7 @@ func TestSameNamesShown(t *testing.T) {
 	if string(f.Data) != "content of a.txt#2" || backend.Base(f.Path) != "a.txt" {
 		t.Fatalf("read %q (%s)", f.Data, f.Path)
 	}
-	if err := s.Write(ctx, es[1].Spec, []byte("new")); err != nil {
+	if _, err := s.Write(ctx, es[1].Spec, []byte("new"), f.ID); err != nil {
 		t.Fatal(err)
 	}
 	if content(t, dir+"/a.txt#2") != "new" || content(t, dir+"/a.txt#1") != "content of a.txt#1" {
@@ -302,8 +310,8 @@ func TestSameNamesEdits(t *testing.T) {
 		dir, s, b := setup(t)
 		b.rename(b.nth("a.txt", 2), "c.txt")
 		save(t, s, b)
-		eq(t, list(t, dir), []string{"a.txt#1", "c.txt", "d/"})
-		if content(t, dir+"/c.txt") != "content of a.txt#2" {
+		eq(t, list(t, dir), []string{"a.txt#1", "c.txt#2", "d/"})
+		if content(t, dir+"/c.txt#2") != "content of a.txt#2" {
 			t.Fatal("the other was renamed")
 		}
 		// The one left is a.txt alone now, a line of its own (a new
@@ -312,7 +320,7 @@ func TestSameNamesEdits(t *testing.T) {
 		eq(t, b.shown(), []string{"d/", "a.txt", "c.txt"})
 		b.del("a.txt")
 		save(t, s, b)
-		eq(t, list(t, dir), []string{"c.txt", "d/"})
+		eq(t, list(t, dir), []string{"c.txt#2", "d/"})
 	})
 	t.Run("delete", func(t *testing.T) {
 		dir, s, b := setup(t)
@@ -328,8 +336,8 @@ func TestSameNamesEdits(t *testing.T) {
 		b.lines = slices.Delete(b.lines, i, i+1)
 		b.lines = slices.Insert(b.lines, b.find("d/")+1, "  "+line)
 		save(t, s, b)
-		eq(t, list(t, dir), []string{"a.txt#1", "d/", "d/a.txt"})
-		if content(t, dir+"/d/a.txt") != "content of a.txt#2" {
+		eq(t, list(t, dir), []string{"a.txt#1", "d/", "d/a.txt#2"})
+		if content(t, dir+"/d/a.txt#2") != "content of a.txt#2" {
 			t.Fatal("the other was moved")
 		}
 	})
@@ -400,8 +408,8 @@ func TestSameNamesNewTwin(t *testing.T) {
 	b.rename(b.nth("a.txt", 1), "y")
 	b.add("a.txt")
 	save(t, s, b)
-	eq(t, list(t, dir), []string{"a.txt", "b.txt", "d/", "d/k#1", "d/k#2", "x", "y"})
-	if content(t, dir+"/x") != "content of a.txt#1" || content(t, dir+"/y") != "content of a.txt#2" {
+	eq(t, list(t, dir), []string{"a.txt", "b.txt", "d/", "d/k#1", "d/k#2", "x#1", "y#2"})
+	if content(t, dir+"/x#1") != "content of a.txt#1" || content(t, dir+"/y#2") != "content of a.txt#2" {
 		t.Fatal("renamed the wrong way")
 	}
 }
@@ -424,7 +432,7 @@ func TestSameNamesDirs(t *testing.T) {
 	b.render()
 	b.rename(b.nth("e/", 1), "f/")
 	save(t, s, b)
-	eq(t, list(t, dir), []string{"e#2/", "f/", "f/z.txt"})
+	eq(t, list(t, dir), []string{"e#2/", "f#1/", "f#1/z.txt"})
 }
 
 // A backend that gives no Refs: two entries of one name are left out and
@@ -508,4 +516,113 @@ func TestSameNamesCopy(t *testing.T) {
 			eq(t, list(t, src), []string{"d/", "d/a.txt#1", "d/a.txt#2", "d/b.txt"})
 		})
 	}
+}
+
+// moveOp is the move of a save (r), its source's ID.
+func moveOp(t *testing.T, r *filer.Result) *filer.Op {
+	t.Helper()
+	for _, op := range r.Ops {
+		if op.Kind == "move" {
+			return op
+		}
+	}
+	t.Fatal("no move")
+	return nil
+}
+
+// A buffer of a file writes over the entry it read (its ID, File.ID),
+// though the path it was read by (the name, or a Ref) is of another
+// entry now, or of none: refused (filer.ErrChanged), and nothing written
+// or made. The move of the entry tells its ID (Op.SrcID), for the buffer
+// to follow it.
+func TestSameNamesWriteByID(t *testing.T) {
+	t.Run("a twin came", func(t *testing.T) {
+		dir := t.TempDir()
+		tree(t, dir, "a.txt#1")
+		s := twinsSession(true)
+		spec := "twins:" + dir + "/a.txt"
+		f, err := s.Read(ctx, spec)
+		if err != nil || f.ID != "1" {
+			t.Fatal(f.ID, err)
+		}
+		tree(t, dir, "a.txt#2")
+		b := openSpec(t, s, 1, "twins:"+dir)
+		b.rename(b.nth("a.txt", 1), "a-old.txt")
+		op := moveOp(t, save(t, s, b))
+		if op.SrcID != "1" || backend.Base(op.Src) != "a.txt@1" {
+			t.Fatalf("move of %s (%q)", op.Src, op.SrcID)
+		}
+		// Not followed: the name is the other's now.
+		if _, err := s.Write(ctx, spec, []byte("mine"), f.ID); !errors.Is(err, filer.ErrChanged) {
+			t.Fatal(err)
+		}
+		eq(t, list(t, dir), []string{"a-old.txt#1", "a.txt#2"})
+		if content(t, dir+"/a.txt#2") != "content of a.txt#2" {
+			t.Fatal("written over the other")
+		}
+		// Followed (the spec of the move): written.
+		if id, err := s.Write(ctx, op.Dst, []byte("mine"), f.ID); err != nil || id != "1" {
+			t.Fatal(id, err)
+		}
+		if content(t, dir+"/a-old.txt#1") != "mine" {
+			t.Fatal("not written")
+		}
+	})
+	t.Run("the twin went", func(t *testing.T) {
+		dir := t.TempDir()
+		tree(t, dir, "a.txt#1", "a.txt#2")
+		s := twinsSession(true)
+		spec := "twins:" + dir + "/a.txt@1"
+		f, err := s.Read(ctx, spec)
+		if err != nil || f.ID != "1" || string(f.Data) != "content of a.txt#1" {
+			t.Fatal(f, err)
+		}
+		if err := os.Remove(dir + "/a.txt#2"); err != nil {
+			t.Fatal(err)
+		}
+		b := openSpec(t, s, 1, "twins:"+dir)
+		b.rename(b.nth("a.txt", 1), "b.txt")
+		op := moveOp(t, save(t, s, b))
+		if op.SrcID != "1" || backend.Base(op.Src) != "a.txt" {
+			t.Fatalf("move of %s (%q)", op.Src, op.SrcID)
+		}
+		// Not followed: the Ref is a path of nothing now, and would be
+		// made as a name.
+		if _, err := s.Write(ctx, spec, []byte("mine"), f.ID); !errors.Is(err, filer.ErrChanged) {
+			t.Fatal(err)
+		}
+		eq(t, list(t, dir), []string{"b.txt#1"})
+	})
+	t.Run("no ID", func(t *testing.T) {
+		dir := t.TempDir()
+		tree(t, dir, "a.txt#1")
+		s := twinsSession(true)
+		if _, err := s.Write(ctx, "twins:"+dir+"/new.txt", []byte("new"), ""); err != nil {
+			t.Fatal(err)
+		}
+		if content(t, dir+"/new.txt") != "new" {
+			t.Fatal("not made")
+		}
+	})
+}
+
+// A buffer of a directory shown by its Ref follows the entry when it is
+// renamed by its name (its twin gone), by its ID.
+func TestSameNamesRootFollows(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "e#1/x.txt", "e#2/y.txt")
+	s := twinsSession(true)
+	in := openSpec(t, s, 2, "twins:"+dir+"/e@1")
+	eq(t, in.shown(), []string{"x.txt"})
+	if err := os.RemoveAll(dir + "/e#2"); err != nil {
+		t.Fatal(err)
+	}
+	b := openSpec(t, s, 1, "twins:"+dir)
+	b.rename(b.find("e/"), "f/")
+	save(t, s, b)
+	if got := in.root(t); got != dir+"/f" {
+		t.Fatalf("root: %s", got)
+	}
+	in.render()
+	eq(t, in.shown(), []string{"x.txt"})
 }

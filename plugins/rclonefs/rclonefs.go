@@ -174,6 +174,7 @@ func notFile(err error) bool {
 func objEntry(o fs.Object) backend.Entry {
 	return backend.Entry{
 		Name:    backend.Base(o.Remote()),
+		ID:      idOf(o),
 		Type:    backend.File,
 		Size:    o.Size(),
 		ModTime: o.ModTime(context.Background()),
@@ -183,7 +184,7 @@ func objEntry(o fs.Object) backend.Entry {
 
 func dirEntry(ctx context.Context, d fs.Directory) backend.Entry {
 	name := backend.Base(d.Remote())
-	return backend.Entry{Name: name, Type: backend.Dir, Size: -1, ModTime: d.ModTime(ctx),
+	return backend.Entry{Name: name, ID: idOf(d), Type: backend.Dir, Size: -1, ModTime: d.ModTime(ctx),
 		Hidden: strings.HasPrefix(name, ".")}
 }
 

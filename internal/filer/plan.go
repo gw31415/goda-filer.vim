@@ -40,7 +40,11 @@ type Op struct {
 	Kind string `json:"kind"` // create, move, copy, edit, warning, trash, delete
 	Src  string `json:"src,omitempty"`
 	Dst  string `json:"dst,omitempty"`
-	Dir  bool   `json:"dir"`
+	// SrcID is the ID of the entry of Src (backend.Entry.ID), when its
+	// backend gives one: what a buffer of the file (one read by another
+	// path of it, a Ref or its name) follows a move by.
+	SrcID string `json:"src_id,omitempty"`
+	Dir   bool   `json:"dir"`
 	// Note: what an edit does, as its backend.Editor says it; a warning.
 	Note string `json:"note,omitempty"`
 	// Undoable: an edit that can be undone.
@@ -466,7 +470,7 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		}
 		if pl.id != 0 {
 			op.node = s.nodes[pl.id]
-			op.Src = s.display(op.node.Key, op.node.Path)
+			op.Src, op.SrcID = s.display(op.node.Key, op.node.Path), op.node.EntryID
 			if op.Kind == "move" {
 				if err := s.dirWritable(ctx, op.node.Key, backend.Parent(op.node.Path), op.Src); err != nil {
 					ps.at(pl, "read-only", err.Error())
@@ -513,7 +517,7 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 				}
 			}
 		}
-		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), Dir: n.isDir(), node: n, SrcLocal: s.localPath(n.Key, n.Path)}
+		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), SrcID: n.EntryID, Dir: n.isDir(), node: n, SrcLocal: s.localPath(n.Key, n.Path)}
 		for _, t := range s.opts.Trashes {
 			if t.Takes(s.backends[n.Key], n.Path) {
 				op.Kind, op.trash = "trash", t
