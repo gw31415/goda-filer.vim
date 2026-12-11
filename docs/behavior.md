@@ -113,7 +113,9 @@ The re-indent is part of the same undo step as the put.
 
 ### Edits that cannot be saved
 
-Two lines at one place (same directory, same name), a line below a file,
+Two lines at one place (same directory, same name; two entries of one
+name that are there already and stay are no error, `plugins.md` Entry.Ref),
+a line below a file,
 an invalid name (containing `/`, or `.`, `..`), moving a directory into
 itself and the like stop the save. All of them are found at once and shown
 on their lines while editing. `:write` refuses whatever way they are
@@ -202,7 +204,15 @@ save) its undo history is cleared.
   is no longer on a line. A file created outside after the read is never
   deleted.
 - A deleted line typed again (same place, same name, same kind) is the
-  original entry: nothing happens.
+  original entry: nothing happens. Of two entries of one name, the one
+  deleted is (only one gone: two gone and one typed again is a new entry).
+- Entries of one name (Google Drive) are each a line and an entry of their
+  own (`plugins.md`, Entry.Ref). A line of an entry that stays in its
+  directory with its name ends at its own path (`a.txt@ID`); a line moved,
+  renamed or new ends at its plain name. Lines are checked against each
+  other by their real names: a save that ends with two
+  entries of one name in one directory is a `duplicate` (two lines) or
+  `exists` (a name taken by entries not shown).
 - A line emptied in Insert mode (`cc<Esc>`, `S<Esc>`) keeps its hidden ID:
   it is still the line of its entry, with no name, and the save stops with
   `empty name` (or the backend's problem with an empty label) until a name

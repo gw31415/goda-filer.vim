@@ -100,6 +100,47 @@ save plan, which a user's `g:goda_filer_confirm` function uses), `Labeled`,
 name, `backend.Sort`). `Entry.ReadOnly` is a read-only file inside a
 writable backend.
 
+### Entries of one name (Entry.Ref)
+
+A path is the address of one entry: every edit, spec and buffer name is of
+a path. A backend whose directory can hold two entries of one `Name`
+(Google Drive) gives each of them `Entry.Ref`, the element that stands for
+that entry in paths (rclonefs: `name@ID`), and the filer shows them all
+and edits each as any entry. `Entry.Elem()` is the element of an entry in
+a path (`Ref`, else `Name`): a path below a directory is
+`backend.Join(dir, e.Elem())`, never `Join(dir, e.Name)`. The line shows
+`Name`; a new line's name and the destination of a move or copy are plain
+names. Without Refs the filer leaves every entry of a repeated name out
+(counted in `bad_names`), as before.
+
+The contract:
+
+- A `Ref` is unlike every `Name` and every other `Ref` of the directory,
+  and keeps reaching its entry while the entry is there (also after the
+  other entry of the name is renamed and the name is the entry's alone).
+- `Stat` of a path whose last element is a name two or more entries have
+  returns an error wrapping `fs.ErrExist`. The core reads it as "taken by
+  those entries": it lists the parent to find them (a save that would put
+  a third entry there is refused as `exists`, or replaces them when their
+  lines moved away).
+- A `Writer`, `Mover` or `Copier` given such a name as a destination or a
+  source fails with `fs.ErrExist` and touches neither entry.
+- A `Pager` part may lack the `Ref` of an entry whose name a later part
+  repeats; `backend.ListPages` then lists the directory whole with `List`.
+- A `Copier` copies a directory holding entries of one name with both, or
+  refuses with `ErrNotSupported` (the core's entry by entry copy refuses
+  such a directory too).
+- A step the backend cannot do on such an entry fails with an error that
+  does not wrap `ErrNotSupported`, so the core does not fall back to
+  copy and remove (rclonefs: a Drive folder of a repeated name is moved
+  and removed only as a root, which rclone does not do).
+
+`Node.Name` in the core keeps the real name; `Base(Node.Path)` is the
+element. `info().parent_id` lets `(goda-filer-parent)` find the right one
+of two entries of one name. Tests: `internal/filer/samename_test.go`
+(a backend with and without Refs), `plugins/rclonefs/twins_test.go` (an
+rclone backend registered in the test that keeps entries by ID, as Drive).
+
 ### Labels and Editor
 
 A line's text is the entry's label; usually the label is the name

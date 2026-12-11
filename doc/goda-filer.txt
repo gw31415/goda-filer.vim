@@ -268,6 +268,17 @@ a line under a file, a name with "/", "." or "..", moving a directory into
 itself, and so on) show as diagnostics while you edit, and |:write| refuses
 (|goda-filer-lsp|).
 
+                                                       *goda-filer-same-name*
+Some backends, like Google Drive, can hold several entries of one name in
+one directory (|goda-filer-rclonefs-same-name|). Each of them has its own
+line and is opened, renamed, moved, copied and deleted as any other entry.
+The lines are different entries, and a save acts only on the entry of the
+line. Specs and buffer names point to one of them by another name the
+backend gives it ("name@ID" in rclone). An edit whose save would leave two
+entries of one name in one directory is refused like the other edits that
+cannot be saved ("duplicate", "exists"). Two that are there already can
+stay.
+
 When a step fails, the save stops there and says what was done and what was
 left. After a save every filer buffer reads its directory again, and User
 |GodaFilerSaved| fires.
@@ -529,15 +540,18 @@ resolve({spec})
 info([{buf}])
 	What the filer buffer {buf} (the current buffer by default) shows:
 	{spec, domain, key, path, backend, read_only, labeled, parent,
-	parent_name, local_path, show_hidden, hidden_count, bad_names,
-	bad_count}.
+	parent_name, parent_id, local_path, show_hidden, hidden_count,
+	bad_names, bad_count}.
+	parent_id is the ID of the root's entry in parent (the id of
+	|goda_filer.entry()|; absent when not known; it tells apart two
+	entries of one name).
 	show_hidden is whether hidden files are shown, hidden_count the number
 	of hidden entries at the root, bad_names the number of entries that
 	cannot be shown because their names are not UTF-8, contain a
-	newline, or are given to two entries of one directory (as Google
-	Drive allows: a path, which every edit is of, cannot tell them
-	apart) in the directories listed, bad_count those of them at the
-	root. nil when {buf} is not a filer buffer.
+	newline, or are given to two entries of one directory and the
+	backend gives no name that tells them apart (|goda-filer-same-name|)
+	in the directories listed, bad_count those of them at the root. nil
+	when {buf} is not a filer buffer.
 	A directory open with nothing to show says "(empty)", or how many
 	entries it has that are not shown, as "(2 hidden, 1 not shown)".
 

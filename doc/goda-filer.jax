@@ -255,6 +255,16 @@ fidget.nvim・noice.nvim などが受け取れる）。段が済むたびに Use
 "/" を含む名前、"." や ".."、ディレクトリをその中へ移す など）は、編集して
 いる間から診断として出て、|:write| は断る（|goda-filer-lsp|）。
 
+                                                       *goda-filer-same-name*
+Google Drive のように、1 つのディレクトリに同じ名前の項目をいくつも置けるバッ
+クエンドがある（|goda-filer-rclonefs-same-name|）。そういう項目もどれも行に
+出し、ほかの項目と同じように開く・名前を変える・移す・複製する・消すことがで
+きる。行はそれぞれ別の項目で、保存はその行の項目にだけ効く。spec とバッファ
+の名前では、バックエンドが付ける別の名前（rclone では "名前@ID"）で 1 つを指
+す。ただし、保存の結果 1 つのディレクトリに同じ名前の項目が 2 つできる編集
+は、ほかの保存できない編集と同じく断る（"duplicate"、"exists"）。もとからあ
+る 2 つはそのままにしておける。
+
 途中の段が失敗すると、保存はそこで止まり、何が済んで何が残ったかを知らせる。
 保存のあとは全部のファイラのバッファがディレクトリを読み直し、User
 |GodaFilerSaved| が起きる。
@@ -504,13 +514,15 @@ resolve({spec})
 info([{buf}])
 	ファイラのバッファ {buf}（既定は今のバッファ）が見せているもの:
 	{spec, domain, key, path, backend, read_only, labeled, parent,
-	parent_name, local_path, show_hidden, hidden_count, bad_names,
-	bad_count}。
+	parent_name, parent_id, local_path, show_hidden, hidden_count,
+	bad_names, bad_count}。
+	parent_id は parent にある root の項目の ID（|goda_filer.entry()| の
+	id。分からなければ無い。同じ名前の項目が 2 つあるときに見分ける）。
 	show_hidden は隠しファイルを見せているか、hidden_count は root の隠
 	れた項目の数、bad_names は名前が UTF-8 でない、改行を含む、または同じ
-	ディレクトリの 2 つの項目に付いている（Google Drive はこれを許す。編集
-	はどれもパスで行うので、パスでは見分けられない）ために出せない項目の
-	数（一覧にあるディレクトリ全体）、bad_count はそのうち root にある数。
+	ディレクトリの 2 つの項目に付いていてバックエンドが見分ける名前を付け
+	ない（|goda-filer-same-name|）ために出せない項目の数（一覧にあるディ
+	レクトリ全体）、bad_count はそのうち root にある数。
 	{buf} がファイラのバッファでなければ nil。
 	開いたディレクトリに見せるものが無ければ "(empty)"、見せていない項目
 	があればその数を "(2 hidden, 1 not shown)" のように出す。
