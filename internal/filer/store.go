@@ -1369,6 +1369,11 @@ func (s *Session) Write(ctx context.Context, spec string, data []byte, id string
 	if !ok {
 		return "", fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
 	}
+	if id != "" {
+		// The entry there now, not as a listing kept has it (one read a
+		// moment ago may be gone, another of its name there).
+		ctx = backend.Fresh(ctx)
+	}
 	e, err := r.B.Stat(ctx, r.Dir)
 	switch {
 	case err == nil && e.ReadOnly:

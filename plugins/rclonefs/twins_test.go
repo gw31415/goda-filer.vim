@@ -101,6 +101,13 @@ func (s *store) addID(id, parent, name string, dir bool, data string) {
 	s.nodes[id] = &tnode{id: id, name: name, parent: parent, dir: dir, data: []byte(data)}
 }
 
+// del deletes the entry id (as if elsewhere).
+func (s *store) del(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.nodes, id)
+}
+
 // children of the folder id, by ID. Locked.
 func (s *store) children(id string) []*tnode {
 	var out []*tnode
@@ -926,4 +933,24 @@ func TestTwinsFilerPages(t *testing.T) {
 	}
 	eqs(t, names, []string{"e", "e", "a.txt", "a.txt", "b.txt"})
 	eqs(t, specs, []string{"e@" + ids["e1"], "e@" + ids["e2"], "a.txt@" + ids["a1"], "a.txt@" + ids["a2"], "b.txt"})
+}
+
+// A buffer's write is checked against the entry at its path now, not as
+// the listing kept has it: the file read deleted and another of its name
+// made since (elsewhere), the write is refused (filer.ErrChanged), not
+// done into the file deleted, and the new one is left.
+func TestTwinsWriteFresh(t *testing.T) {
+	st, _, ids := raceStore(t)
+	spec := fmt.Sprintf("rclone::gfvtwins,store=s%d:b.txt", runs)
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{"rclone": rclonefs.Opener()}})
+	f, err := s.Read(ctx, spec)
+	if err != nil || f.ID != ids["b"] {
+		t.Fatal(f.ID, err)
+	}
+	st.del(ids["b"])
+	st.addID("id000", "root", "b.txt", false, "other")
+	if _, err := s.Write(ctx, spec, []byte("mine"), f.ID); !errors.Is(err, filer.ErrChanged) {
+		t.Fatal(err)
+	}
+	eqs(t, st.dump(), []string{"b.txt:other", "d/", "d/in.txt:in", "g/"})
 }
