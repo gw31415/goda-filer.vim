@@ -3373,6 +3373,9 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
     vim.wait(100, function () return false end)
     vim.cmd('silent! %bwipeout!')
     vim.fn['goda#stop']('filer')
+    -- (Neovim's language client says, in a callback, that it cannot
+    -- detach from the buffers wiped: not in the session's restore.)
+    pcall(vim.wait, 200, function () return false end)
     vim.cmd('source ' .. vim.fn.fnameescape(session))
     vim.wait(4000, function () return not loading() end, 10)
   end
@@ -3404,6 +3407,7 @@ run('a nest: a session (:mksession, :restart) keeps the entry the root was enter
   vim.wait(100, function () return false end)
   vim.cmd('silent! %bwipeout!')
   vim.fn['goda#stop']('filer')
+  pcall(vim.wait, 200, function () return false end)
   rb = filer.open('slowopen:' .. dir .. '/box.nest')
   vim.wait(4000, function () return not loading() end, 10)
   check('read: not the entry\'s yet', (filer.info(rb) or {}).parent ~= 'nest:' .. dir, true)
