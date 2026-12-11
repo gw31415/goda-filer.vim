@@ -229,7 +229,8 @@ end
 
 -- What an empty directory shows: "(empty)", or how many entries it has
 -- that are not shown: dot files (hidden), and those of names that cannot
--- be shown (bad: two entries of one name, say).
+-- be shown (bad: two entries of one name that the backend cannot tell
+-- apart, say).
 function M.empty_text(hidden, bad)
   local parts = {}
   if hidden and hidden > 0 then
@@ -323,17 +324,27 @@ function M.window_options(win)
   host.setlocal(win, 'foldenable', false)
 end
 
+-- Put the cursor (in the windows of buf) on the first line of the name.
 -- meta (st.meta, optional) gives the names of the lines whose text is a
--- label.
-function M.cursor_to_name(buf, name, meta)
+-- label. id (optional): the entry's ID, whose line is taken first (two
+-- entries can have one name).
+function M.cursor_to_name(buf, name, meta, id)
+  local at
   for i, line in ipairs(host.get_lines(buf, 1)) do
     local p = M.parse(line)
     local m = meta and p.id and meta[p.id]
-    if (m and m.depth == 0 and m.name or p.name) == name then
-      for _, win in ipairs(host.fn.win_findbuf(buf)) do
-        host.set_cursor(win, i, 0)
-      end
-      return
+    -- Of two entries of one name, the one of id.
+    if id and p.id == id then
+      at = i
+      break
+    end
+    if not at and (m and m.depth == 0 and m.name or p.name) == name then
+      at = i
+    end
+  end
+  if at then
+    for _, win in ipairs(host.fn.win_findbuf(buf)) do
+      host.set_cursor(win, at, 0)
     end
   end
 end

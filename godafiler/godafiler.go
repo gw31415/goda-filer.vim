@@ -495,9 +495,15 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			}
 			return p.listen(owner)
 		},
-		// read(spec) -> {data, read_only, path}; write(spec, data): a file
-		// of a backend with no local path, in a buffer. data is base64:
-		// the bytes as they are, whatever their encoding.
+		// read(spec) -> {data, read_only, path, id, key}; write(spec,
+		// data, id, name, anew) -> {id, key, name}: a file of a backend
+		// with no local path, in a buffer. data is base64: the bytes as
+		// they are, whatever their encoding. id (from read, or the write
+		// before; may be left out) is the ID of the entry the buffer
+		// holds: the write is refused when the file at spec is not that
+		// entry (filer.ErrChanged). name is the entry's name (the last
+		// element of path), and anew (:write!) makes the file again
+		// where it is gone, when spec ends with that name (WriteOpts).
 		"read": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var spec string
 			if err := sdk.DecodeArgs(params, &spec); err != nil {
@@ -506,15 +512,18 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			return p.s.Read(ctx, spec)
 		},
 		"write": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			var spec, data string
-			if err := sdk.DecodeArgs(params, &spec, &data); err != nil {
+			var (
+				spec, data string
+				o          filer.WriteOpts
+			)
+			if err := sdk.DecodeArgs(params, &spec, &data, sdk.Optional(&o.ID), sdk.Optional(&o.Name), sdk.Optional(&o.Anew)); err != nil {
 				return nil, err
 			}
 			b, err := base64.StdEncoding.DecodeString(data)
 			if err != nil {
 				return nil, fmt.Errorf("write: the data is not base64: %w", err)
 			}
-			return nil, p.s.Write(ctx, spec, b)
+			return p.s.Write(ctx, spec, b, o)
 		},
 	}
 }

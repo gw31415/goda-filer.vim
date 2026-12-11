@@ -9,6 +9,7 @@ CONTENTS                                        *goda-filer-rclonefs-contents*
 INTRODUCTION		|goda-filer-rclonefs|
 SETUP			|goda-filer-rclonefs-setup|
 USAGE			|goda-filer-rclonefs-usage|
+SAME NAMES		|goda-filer-rclonefs-same-name|
 SPEED			|goda-filer-rclonefs-speed|
 
 ==============================================================================
@@ -86,6 +87,48 @@ it (|goda-filer-mount|). The trash plugin (|goda-filer-trash|) works only on
 entries with a local path, so deleted entries are deleted from the remote
 (if the remote has a trash of its own, what happens depends on the rclone
 backend).
+
+==============================================================================
+SAME NAMES                                     *goda-filer-rclonefs-same-name*
+
+On a remote that can hold several entries of one name in one folder, like
+Google Drive, every one of them is shown. A file of them is opened,
+written, renamed, moved, copied and deleted as any other entry
+(|goda-filer-same-name|); a folder of them is opened and copied, and what
+it holds is edited as usual (what cannot be done is below). The line
+shows the name as it is. In specs and buffer names such an entry is
+"{name}@{ID}" (the ID the remote gives the entry, with "%", "/", "@" and
+control characters in it written "%XX": the TAB in the ID of a Drive
+shortcut is "%09"). >
+	rclone:gdrive:docs/a.txt@1aBcD		one of two a.txt
+	rclone:gdrive:docs/e@1xYz/b.txt		in one of two e
+<
+A path of the name alone points to none of the entries of that name, and
+a write to it is an error too ("exists"). A buffer of a file holds its
+entry by the ID (|goda-filer-same-name|): a save that renames it renames
+the buffer, and |:write| is refused once the buffer's name is of another
+entry or of none. A "{name}@{ID}" stays a path of its entry while the
+entry keeps its name in that folder, also after the other one is renamed
+and the name is its alone. Once the entry is gone, while another entry has
+its name, "{name}@{ID}" is a path of nothing: a write there is refused,
+and no file or folder is made with "@{ID}" in its name.
+
+'isfname' has no "@" by default, so |gf| and <cfile> stop at the "@" of
+"{name}@{ID}". Add "@-@" to it where you want them to take the whole.
+
+These cannot be done.
+- Rename, move (also into another backend) or delete a folder of a
+  repeated name itself. rclone can handle that folder only as a root,
+  which it neither moves nor removes. Such a line is a diagnostic
+  ("fixed") as soon as it is edited, and |:write| refuses to save it.
+  Rename one of them in the remote's own app (the entries in them work as
+  usual, and the folder can be copied).
+- Copy a directory that holds entries of one name (one of them would be
+  lost).
+- Open a folder of a repeated name, when the rclone backend has no
+  option that roots a remote at a folder (drive's root_folder_id), or
+  when it is a Drive shortcut (its ID is two IDs, which root_folder_id
+  does not take).
 
 ==============================================================================
 SPEED                                              *goda-filer-rclonefs-speed*

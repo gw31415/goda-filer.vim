@@ -30,6 +30,13 @@ files go to the same trash as in the filer (|goda-filer-trash|). Unlike the
 filer, there is no confirmation, and existing files are overwritten so that
 applications can save.
 
+Where a folder holds several entries of one name (Google Drive,
+|goda-filer-rclonefs-same-name|), each of them appears in the mount as
+"{name}@{ID}", the name of its path in specs, and is opened and saved as
+any file. A file with an ID that an application saves over (it writes a
+temporary file and renames it over the file) is written over, so the entry
+keeps its ID and, in Drive, its revisions.
+
 ==============================================================================
 SETUP                                                 *goda-filer-mount-setup*
 

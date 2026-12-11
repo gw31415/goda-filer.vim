@@ -169,14 +169,16 @@ func (f *bfs) List(ctx context.Context, dir string) (fs.DirEntries, error) {
 	out := make(fs.DirEntries, 0, len(es))
 	seen := make(map[string]int, len(es))
 	for _, e := range es {
-		seen[e.Name]++
+		seen[e.Elem()]++
 	}
 	for _, e := range es {
-		remote := path.Join(dir, e.Name)
-		// Two entries of one name (as Google Drive allows) are one path,
-		// which every operation is of: left out, as the filer leaves
-		// them out.
-		if f.hidden(remote) || seen[e.Name] > 1 {
+		// An entry of a repeated name (as Google Drive allows) is under
+		// its Ref (backend.Entry.Ref), the name of its path: the
+		// directory holds no two entries of one name. Two of one path
+		// (a backend that gives no Refs) are left out, as the filer
+		// leaves them out: every operation is of a path.
+		remote := path.Join(dir, e.Elem())
+		if f.hidden(remote) || seen[e.Elem()] > 1 {
 			continue
 		}
 		f.note(remote, e)
@@ -280,7 +282,8 @@ func (f *bfs) Rmdir(ctx context.Context, dir string) error {
 	return err
 }
 
-// Move moves the file src to remote, over the file there (a rename).
+// Move moves the file src to remote, over the file there (a rename): one
+// with an ID or a Ref is written over (over), not removed.
 func (f *bfs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object, error) {
 	if f.readOnly(parentOf(src.Remote())) || f.readOnly(parentOf(remote)) {
 		return nil, fs.ErrorPermissionDenied
@@ -304,6 +307,9 @@ func (f *bfs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object
 		if f.w == nil {
 			return nil, fs.ErrorPermissionDenied
 		}
+		if e.Ref != "" || e.ID != "" {
+			return f.over(ctx, so, remote, dst)
+		}
 		if err := f.w.Remove(ctx, dst); err != nil {
 			return nil, err
 		}
@@ -319,6 +325,40 @@ func (f *bfs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object
 	e, err := f.b.Stat(ctx, dst)
 	if err != nil {
 		return nil, err
+	}
+	f.note(remote, e)
+	return &object{f: f, remote: remote, e: e}, nil
+}
+
+// over moves the file so over the file at remote (dst, its path in the
+// backend), an entry with an ID or a Ref (backend.Entry): written over
+// with the bytes of so, then so removed. The entry is kept, its ID with
+// it (and its revisions, where the backend keeps them): a remove and a
+// move would make another entry, and the path of one of a repeated name,
+// its Ref (name@ID), is no name to make one by.
+func (f *bfs) over(ctx context.Context, so *object, remote, dst string) (fs.Object, error) {
+	src := f.path(so.remote)
+	se, err := f.b.Stat(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	rc, err := f.b.Open(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	e, err := f.w.Put(ctx, dst, rc, backend.PutHint{Size: se.Size, ModTime: se.ModTime, Mode: se.Mode, Overwrite: true})
+	rc.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := f.w.Remove(ctx, src); err != nil {
+		return nil, err
+	}
+	f.forget(so.remote)
+	if e.Name == "" {
+		if e, err = f.b.Stat(ctx, dst); err != nil {
+			return nil, err
+		}
 	}
 	f.note(remote, e)
 	return &object{f: f, remote: remote, e: e}, nil

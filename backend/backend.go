@@ -18,7 +18,9 @@
 // plugins (package plugins).
 //
 // Paths are relative to the root of the backend, separated by "/", with no
-// leading "/". The root itself is "".
+// leading "/". The root itself is "". An element of a path is the name of
+// an entry, or its Ref, in a backend whose directory can hold two entries
+// of one name (Entry.Ref).
 package backend
 
 import (
@@ -70,7 +72,26 @@ func (t Type) String() string {
 
 // Entry is one entry of a directory.
 type Entry struct {
-	Name    string
+	Name string
+	// Ref, in a backend whose directory can hold two entries of one Name:
+	// the entry's name in paths, which tells it from the others of its
+	// Name. Every method takes it in a path in place of Name, also as an
+	// element of the paths of what a directory holds, and keeps taking it
+	// for that entry while the entry is there (its Name no longer
+	// repeated, too). Empty: Name. A backend gives one to each entry of a
+	// repeated name, none like the Name or the Ref of another entry of
+	// the directory; without them the filer leaves the entries of that
+	// name out (it cannot tell them apart).
+	Ref string
+	// ID, in a backend that has one for its entries: what tells the entry
+	// from every other entry of the backend while it is there, whatever
+	// its name or path; opaque, and kept when the entry is renamed or
+	// moved in the backend. Empty: none (the entry is told by its path).
+	// The filer checks with it that a line renames, moves or deletes the
+	// entry it showed and that a buffer of a file writes over the entry
+	// it read (see the File and Write of the filer), and a buffer follows
+	// its entry by it when a save moves it.
+	ID      string
 	Type    Type
 	Size    int64 // -1 when unknown
 	ModTime time.Time
@@ -89,11 +110,26 @@ type Entry struct {
 	// and a mount shows it and refuses it). The entry itself may still be
 	// renamed or removed, as its parent allows (a directory only empty).
 	ReadOnly bool
+	// Fixed: the entry itself cannot be renamed, moved or removed (nor
+	// put in another backend, a copy and a remove), what it holds can (a
+	// directory of a repeated name that the backend reaches only as a
+	// root of its own). The filer refuses such an edit when it is made (a
+	// diagnostic), not in the middle of a save; a copy of it is made.
+	Fixed bool
 	// Hidden: an entry not shown unless the user asks for hidden ones
 	// (g:goda_filer_show_hidden, <Plug>(goda-filer-toggle-hidden)). What is
 	// hidden is the backend's to say: the file systems hide the dot files,
 	// a list of changes hides nothing.
 	Hidden bool
+}
+
+// Elem is the element of the path of e in its directory: its Ref, else
+// its Name.
+func (e Entry) Elem() string {
+	if e.Ref != "" {
+		return e.Ref
+	}
+	return e.Name
 }
 
 // FirstLine is the first line of a label: what its line shows.
@@ -123,7 +159,8 @@ type Info struct {
 }
 
 // Sort sorts entries as the filer shows them: the directories first, then
-// by name.
+// by name, then (entries of one name, Entry.Ref) by the element of their
+// paths, so that they keep their order from one listing to the next.
 func Sort(es []Entry) {
 	sort.SliceStable(es, func(i, j int) bool {
 		di := es[i].Type == Dir || es[i].LinkDir
@@ -135,7 +172,10 @@ func Sort(es []Entry) {
 		if a != b {
 			return a < b
 		}
-		return es[i].Name < es[j].Name
+		if es[i].Name != es[j].Name {
+			return es[i].Name < es[j].Name
+		}
+		return es[i].Elem() < es[j].Elem()
 	})
 }
 
@@ -150,7 +190,11 @@ type PutHint struct {
 // Backend is the required API: reading.
 type Backend interface {
 	Info() Info
-	// Stat returns the entry at p ("" is the root, a Dir).
+	// Stat returns the entry at p ("" is the root, a Dir). In a backend
+	// whose directory can hold two entries of one name (Entry.Ref), p
+	// whose last element is a name that two entries or more have (by
+	// Name, not by Ref) is an error wrapping fs.ErrExist: the name is
+	// taken, by more than one.
 	Stat(ctx context.Context, p string) (Entry, error)
 	// List returns the entries of the directory dir (in no special order,
 	// unless Info.Ordered).
@@ -160,7 +204,10 @@ type Backend interface {
 }
 
 // Writer is a backend that can be changed. Without it (or with
-// Info.ReadOnly) a backend is read-only.
+// Info.ReadOnly) a backend is read-only. In a backend whose directory can
+// hold two entries of one name (Entry.Ref), a path whose element is a
+// name that two entries have reaches neither of them, in every method
+// (that of Writer, Mover and the rest): it fails with fs.ErrExist.
 type Writer interface {
 	// Put writes the file p from r. Its parent directory exists.
 	Put(ctx context.Context, p string, r io.Reader, h PutHint) (Entry, error)
@@ -264,8 +311,9 @@ type Mover interface {
 // Copier copies src to dst within the backend (a file, or a directory with
 // its contents). dst does not exist and its parent does. Without it the
 // filer copies through Open and Put. A directory that holds two entries of
-// one name (as Google Drive allows) is refused (ErrNotSupported) unless the
-// copy keeps both, as the filer refuses it: a path cannot tell them apart.
+// one name (Entry.Ref) is copied with both, or refused (ErrNotSupported),
+// as the filer refuses to copy it entry by entry: the copies of the two
+// would have one path.
 type Copier interface {
 	Copy(ctx context.Context, src, dst string) error
 }
@@ -532,13 +580,18 @@ type Pager interface {
 	// each part of its entries as it comes (in no special order, unless
 	// Info.Ordered: then in the order they are shown). The parts are of
 	// one listing: an entry is in one of them. An error of page stops the
-	// listing, which returns it.
+	// listing, which returns it. An entry of a name that a later part
+	// gives again may come without its Ref (Entry.Ref), which is not known
+	// yet: the whole listing is then List's (see the function ListPages).
 	ListPages(ctx context.Context, dir string, page func([]Entry) error) error
 }
 
 // ListPages lists dir of b, and returns the whole listing: through its
 // Pager, page called with a copy of each part, else with List (page is
-// not called: there is no part before the whole).
+// not called: there is no part before the whole). When the parts give a
+// name to two entries or more not each with its Ref (the Pager did not
+// know it yet), the whole is asked of List, not Fresh: the listing just
+// done may answer it.
 func ListPages(ctx context.Context, b Backend, dir string, page func([]Entry) error) ([]Entry, error) {
 	pg, ok := As[Pager](b)
 	if !ok {
@@ -560,7 +613,33 @@ func ListPages(ctx context.Context, b Backend, dir string, page func([]Entry) er
 	if all == nil {
 		all = []Entry{}
 	}
+	if unreffed(all) {
+		return b.List(context.WithValue(ctx, freshKey{}, false), dir)
+	}
 	return all, nil
+}
+
+// unreffed: two entries or more of es have one name, and one of them has
+// no Ref.
+func unreffed(es []Entry) bool {
+	seen := make(map[string]bool, len(es))
+	bare := map[string]bool{}
+	repeated := map[string]bool{}
+	for _, e := range es {
+		if seen[e.Name] {
+			repeated[e.Name] = true
+		}
+		seen[e.Name] = true
+		if e.Ref == "" {
+			bare[e.Name] = true
+		}
+	}
+	for name := range repeated {
+		if bare[name] {
+			return true
+		}
+	}
+	return false
 }
 
 // Join joins path elements into a backend path ("" stays out).

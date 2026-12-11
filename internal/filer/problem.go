@@ -67,6 +67,10 @@ const (
 //	nest-moved     a line is deleted under the entry of a nest that is
 //	               renamed or moved in its own backend in the same save
 //	read-only      a change to a read-only backend
+//	fixed          an entry renamed, moved or deleted that the backend
+//	               cannot rename, move nor delete (backend.Entry.Fixed)
+//	changed        an entry renamed, moved or deleted is not the one its
+//	               line showed (another entry has its path now)
 //	gone           the buffer's directory is gone
 //	bad-edit       a backend.Editor refuses the lines
 //	edit-warning   what a backend.Editor says of the lines (a warning)

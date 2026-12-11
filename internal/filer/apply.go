@@ -123,6 +123,11 @@ func (r *run) do(p *Plan) error {
 		// it goes: in itself, perhaps), as the next one is.
 		gi := op.Kind == "copy" && r.goneIn(op)
 		if r.destroyed(op.node, map[int]bool{}) || gi && (op.node.Key != op.pl.key || !s.canWrite(op.node.Key) || s.nested(op.node.ID) != nil) {
+			if op.Kind == "move" {
+				if err := r.same(op.node); err != nil {
+					return fail(op, err)
+				}
+			}
 			if brought(op, aside) {
 				r.brought[op.pl] = true
 			} else if err := r.aside(op); err != nil {
@@ -192,6 +197,9 @@ func (r *run) do(p *Plan) error {
 		if err := r.ctx.Err(); err != nil {
 			return fail(op, err)
 		}
+		if err := r.same(n); err != nil {
+			return fail(op, err)
+		}
 		var err error
 		if op.Kind == "trash" {
 			err = op.trash.Trash(r.ctx, s.backends[n.Key], n.Path)
@@ -249,6 +257,11 @@ func (r *run) do(p *Plan) error {
 				delete(r.pending, n.ID)
 				break // brought by the line it is in, copied
 			}
+			if _, ok := r.staged[pl]; !ok {
+				if err := r.same(n); err != nil {
+					return fail(op, err)
+				}
+			}
 			if err := r.ensureFree(key, pl.final, n); err != nil {
 				return fail(op, err)
 			}
@@ -272,6 +285,13 @@ func (r *run) do(p *Plan) error {
 			}
 			s.moved(n.Key, n.Path, key, pl.final)
 			delete(r.pending, n.ID)
+			if op.SrcID != "" {
+				// The ID there now (another, a copy into another
+				// backend), for a buffer that follows the move.
+				if e, err := s.backends[key].Stat(r.ctx, pl.final); err == nil {
+					op.DstID = e.ID
+				}
+			}
 		case kCopy:
 			if r.brought[pl] && r.there(key, pl.final) {
 				break // brought by the line it is in, copied
@@ -549,9 +569,19 @@ func (r *run) stage(key, dir string) (string, error) {
 	}
 }
 
+// same checks, just before a step renames, moves or deletes the entry
+// of n by its path, that the entry there is still the one n was read
+// as (Session.sameEntry), the backend asked now (backend.Fresh).
+func (r *run) same(n *Node) error {
+	return r.s.sameEntry(backend.Fresh(r.ctx), n)
+}
+
 // evict moves n out of the way, to a hidden name in dir; it is moved to
 // its place later.
 func (r *run) evict(n *Node, dir string) error {
+	if err := r.same(n); err != nil {
+		return err
+	}
 	st, err := r.stage(n.Key, dir)
 	if err != nil {
 		return err
@@ -571,6 +601,20 @@ func (r *run) ensureFree(key, p string, self *Node) error {
 	b := r.s.backends[key]
 	_, err := b.Stat(r.ctx, p)
 	if isNotExist(err) {
+		return nil
+	}
+	if errors.Is(err, fs.ErrExist) {
+		// The name is two entries' (backend.Entry.Ref): each moved out of
+		// the way, if each is still to move elsewhere.
+		ns, _, known := r.s.occupants(r.ctx, key, p)
+		if !known || slices.ContainsFunc(ns, func(n *Node) bool { return !r.pending[n.ID] }) {
+			return fmt.Errorf("%s: %w", r.s.display(key, p), err)
+		}
+		for _, n := range ns {
+			if err := r.evict(n, backend.Parent(p)); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	if err != nil {
@@ -715,16 +759,16 @@ func (r *run) copyIn(ctx context.Context, g *errgroup.Group, k1 string, b1 backe
 	if err != nil {
 		return err
 	}
-	// Two entries of one name are one path: the copy would read one of
-	// them twice and leave the other out. Said before anything is made.
+	// Two entries of one name would be copied to one path: the second
+	// copy would find the first there. Said before anything is made.
 	for name := range repeated(es) {
-		return fmt.Errorf("%s holds two entries named %q, which a path cannot tell apart: %w", r.s.display(k1, p1), name, backend.ErrNotSupported)
+		return fmt.Errorf("%s holds two entries named %q, which an entry by entry copy cannot keep both of: %w", r.s.display(k1, p1), name, backend.ErrNotSupported)
 	}
 	if err := w2.Mkdir(ctx, p2); err != nil {
 		return err
 	}
 	for _, c := range es {
-		c1, c2 := backend.Join(p1, c.Name), backend.Join(p2, c.Name)
+		c1, c2 := backend.Join(p1, c.Elem()), backend.Join(p2, c.Name)
 		// A directory, or an entry that holds a root, now (in order);
 		// a file in g.
 		if _, holds, _ := r.s.holds(b1, c1); c.Type == backend.Dir || holds {
@@ -846,7 +890,7 @@ func (r *run) removeTree(k, p string) error {
 			return err
 		}
 		for _, c := range es {
-			if err := r.removeTree(k, backend.Join(p, c.Name)); err != nil {
+			if err := r.removeTree(k, backend.Join(p, c.Elem())); err != nil {
 				return err
 			}
 		}

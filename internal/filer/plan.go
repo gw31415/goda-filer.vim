@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"sort"
 	"strings"
@@ -39,7 +40,25 @@ type Op struct {
 	Kind string `json:"kind"` // create, move, copy, edit, warning, trash, delete
 	Src  string `json:"src,omitempty"`
 	Dst  string `json:"dst,omitempty"`
-	Dir  bool   `json:"dir"`
+	// SrcID is the ID of the entry of Src (backend.Entry.ID), when its
+	// backend gives one: what a buffer of the file (one read by another
+	// path of it, a Ref or its name) follows a move by.
+	SrcID string `json:"src_id,omitempty"`
+	// SrcKey and DstKey are the keys of the backends of Src and Dst
+	// (File.Key): an ID is of the entry in its backend alone.
+	SrcKey string `json:"src_key,omitempty"`
+	DstKey string `json:"dst_key,omitempty"`
+	// DstID is the ID of the entry at Dst once a move is done, when its
+	// backend gives one: SrcID's, or another when the move was a copy
+	// and a remove (into another backend), for a buffer that follows the
+	// move to write over.
+	DstID string `json:"dst_id,omitempty"`
+	// SrcAlso are the other specs that the session knows the entry of a
+	// move by (its Ref, where its name was of two entries when it was
+	// read; its name, where it is of two now): a buffer of a file in it,
+	// read by one of them, follows it too.
+	SrcAlso []string `json:"src_also,omitempty"`
+	Dir     bool     `json:"dir"`
 	// Note: what an edit does, as its backend.Editor says it; a warning.
 	Note string `json:"note,omitempty"`
 	// Undoable: an edit that can be undone.
@@ -91,7 +110,7 @@ func (s *Session) Plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			nest := (pr.Code == "nest-gone" || pr.Code == "nest") && !slices.ContainsFunc(aps, func(q Problem) bool {
 				return q.Buf == pr.Buf && q.Line == pr.Line && q.Code == pr.Code && q.Message == pr.Message
 			})
-			if pr.Code == "exists" || pr.Code == "read-only" || pr.Code == "bad-edit" || nest {
+			if pr.Code == "exists" || pr.Code == "read-only" || pr.Code == "changed" || pr.Code == "bad-edit" || nest {
 				by[pr.Buf] = append(by[pr.Buf], pr)
 			}
 		}
@@ -111,8 +130,11 @@ type analysis struct {
 	lines   []*pline
 	ident   map[int]*pline
 	deletes []*Node // the top one of each deleted tree
-	gone    map[int]*Node
-	bufs    []int
+	// delBuf: a buffer that showed each of deletes (by node ID), for a
+	// problem found when the plan is made.
+	delBuf map[int]int
+	gone   map[int]*Node
+	bufs   []int
 	// edited: the lines of each view of a backend.Editor (by buffer),
 	// which the backend checks as a whole, and the entries of its base on
 	// no line.
@@ -311,18 +333,37 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		match := func(id int, n *Node) bool {
 			return n.Key == pl.key && n.Path == pl.final && n.isDir() == pl.dir
 		}
+		// Of an entry of a repeated name, by its own path (a Ref): the
+		// name typed again, if it is one entry's alone of those gone.
+		var twin *Node
 		for id, n := range gone {
 			if match(id, n) {
+				twin = nil
 				pl.id, pl.kind = id, kStay
 				ident[id] = pl
 				delete(gone, id)
 				break
 			}
+			if n.Key == pl.key && n.Path != pl.final && backend.Parent(n.Path) == backend.Parent(pl.final) &&
+				n.Name == pl.real && n.isDir() == pl.dir {
+				if twin == nil {
+					twin = n
+				} else {
+					twin = &Node{} // two: which one is not told
+				}
+			}
+		}
+		// (Not with lines under it: they are where the name is.)
+		if twin != nil && twin.ID != 0 && !hasChild(a.lines, pl) {
+			pl.id, pl.kind, pl.final = twin.ID, kStay, twin.Path
+			ident[twin.ID] = pl
+			delete(gone, twin.ID)
 		}
 	}
 
 	s.checkViews(a.lines, visible, &ps)
 	s.checkFinals(a.lines, &ps)
+	s.checkRefNames(a.lines, &ps)
 
 	// Deletes: only the top one of a deleted tree.
 	for _, n := range gone {
@@ -344,6 +385,16 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		return a.deletes[i].Path < a.deletes[j].Path
 	})
 
+	s.checkFixed(a, visible, &ps)
+	a.delBuf = map[int]int{}
+	for _, n := range a.deletes {
+		for _, buf := range a.bufs {
+			if visible[buf][n.ID] {
+				a.delBuf[n.ID] = buf
+				break
+			}
+		}
+	}
 	s.checkInside(a.lines, &ps)
 	s.checkRoots(views, a, &ps)
 	s.checkGoneNests(a, &ps)
@@ -371,6 +422,55 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 		a.lines = append(a.lines, pl)
 	}
 	return a, ps
+}
+
+// checkRefNames: a line made, moved or copied to a name that is the Ref of
+// another entry of the directory (backend.Entry.Ref: "a.txt@ID" of one of
+// two a.txt), which the backend takes for that entry, not for a name.
+// (Typed again where that entry was, it is that entry: a line that
+// stays.)
+func (s *Session) checkRefNames(lines []*pline, ps *problems) {
+	for _, pl := range lines {
+		if pl.kind != kNew && pl.kind != kMove && pl.kind != kCopy {
+			continue
+		}
+		n := s.lookup(pl.key, pl.final)
+		if n == nil || n.ID == pl.id || n.Name == backend.Base(n.Path) {
+			continue
+		}
+		ps.at(pl, "bad-name", fmt.Sprintf("%q is the path of another entry (one of the entries named %q): give it another name", backend.Base(pl.final), n.Name))
+	}
+}
+
+// checkFixed: an entry that the backend cannot rename, move nor delete
+// itself (backend.Entry.Fixed) is not, here rather than in the middle of
+// a save: a move (into another backend too, a copy and a delete, whose
+// delete would fail after the copy) at its line, a delete in the buffer
+// that showed it. What it holds is edited as any; a copy of it is made.
+func (s *Session) checkFixed(a *analysis, visible map[int]map[int]bool, ps *problems) {
+	msg := func(n *Node, what string) string {
+		return fmt.Sprintf("%s cannot be %s: the backend cannot rename, move or delete this entry itself (what is in it can be changed)", s.display(n.Key, n.Path), what)
+	}
+	for _, pl := range a.lines {
+		if n := s.nodes[pl.id]; pl.kind == kMove && n != nil && n.Fixed {
+			what := "renamed"
+			if pl.key != n.Key || backend.Parent(pl.final) != backend.Parent(n.Path) {
+				what = "moved"
+			}
+			ps.at(pl, "fixed", msg(n, what))
+		}
+	}
+	for _, n := range a.deletes {
+		if !n.Fixed {
+			continue
+		}
+		for _, buf := range a.bufs {
+			if visible[buf][n.ID] {
+				ps.atBuf(buf, "fixed", msg(n, "deleted"))
+				break
+			}
+		}
+	}
 }
 
 // leftHost is the entry, if any, that holds the root nested that n is
@@ -434,7 +534,7 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		if pl.edited || pl.frozen {
 			continue
 		}
-		op := &Op{pl: pl, Dir: pl.dir, Dst: s.display(pl.key, pl.final)}
+		op := &Op{pl: pl, Dir: pl.dir, Dst: s.display(pl.key, pl.final), DstKey: pl.key}
 		switch pl.kind {
 		case kNew:
 			op.Kind = "create"
@@ -447,10 +547,18 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		}
 		if pl.id != 0 {
 			op.node = s.nodes[pl.id]
-			op.Src = s.display(op.node.Key, op.node.Path)
+			op.Src, op.SrcID, op.SrcKey = s.display(op.node.Key, op.node.Path), op.node.EntryID, op.node.Key
 			if op.Kind == "move" {
+				for _, a := range s.aliases(op.node) {
+					op.SrcAlso = append(op.SrcAlso, s.display(op.node.Key, a))
+				}
 				if err := s.dirWritable(ctx, op.node.Key, backend.Parent(op.node.Path), op.Src); err != nil {
 					ps.at(pl, "read-only", err.Error())
+				}
+				if err := s.sameEntry(ctx, op.node); errors.Is(err, ErrChanged) {
+					ps.at(pl, "changed", err.Error())
+				} else if err != nil {
+					return nil, err
 				}
 			}
 			if _, nests := s.nestSpec(op.node); nests {
@@ -485,6 +593,14 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 		if err := s.dirWritable(ctx, n.Key, backend.Parent(n.Path), src); err != nil {
 			return nil, err
 		}
+		if err := s.sameEntry(ctx, n); err != nil {
+			buf, shown := a.delBuf[n.ID]
+			if !errors.Is(err, ErrChanged) || !shown {
+				return nil, err
+			}
+			ps.atBuf(buf, "changed", err.Error())
+			continue
+		}
 		if n.isDir() {
 			// What is in a read-only directory is not deleted with it.
 			b := s.backends[n.Key]
@@ -494,7 +610,7 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 				}
 			}
 		}
-		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), Dir: n.isDir(), node: n, SrcLocal: s.localPath(n.Key, n.Path)}
+		op := &Op{Kind: "delete", Src: s.display(n.Key, n.Path), SrcID: n.EntryID, SrcKey: n.Key, Dir: n.isDir(), node: n, SrcLocal: s.localPath(n.Key, n.Path)}
 		for _, t := range s.opts.Trashes {
 			if t.Takes(s.backends[n.Key], n.Path) {
 				op.Kind, op.trash = "trash", t
@@ -702,7 +818,7 @@ func (s *Session) carried(pl *pline) bool {
 		return false
 	}
 	n := s.nodes[pl.id]
-	if n.Key != pl.key || pl.name != backend.Base(n.Path) {
+	if n == nil || n.Key != pl.key || pl.name != n.Name {
 		return false
 	}
 	parent := pl.cnode
@@ -834,15 +950,21 @@ func (s *Session) checkViews(lines []*pline, visible map[int]map[int]bool, ps *p
 	}
 }
 
-// checkFinals: two lines cannot end at one path. Each of them gets the
-// problem, with the others as related lines; the lines under them, which
-// would clash as well, are left out.
+// checkFinals: two lines cannot end at one path, nor with one name in one
+// directory: but two entries of one name that stay where they are, each
+// by its own path (a Ref, backend.Entry.Ref), as the backend lets them.
+// Each of them gets the problem, with the others as related lines; the
+// lines under them, which would clash as well, are left out.
 func (s *Session) checkFinals(lines []*pline, ps *problems) {
+	// kept: the line ends at its entry's own path, which is not its name.
+	kept := func(pl *pline) bool { return backend.Base(pl.final) != pl.real }
+	clash := func(a, b *pline) bool { return a.final == b.final || !kept(a) || !kept(b) }
+	named := func(pl *pline) string { return backend.Join(backend.Parent(pl.final), pl.real) }
 	group := func(ls []*pline) ([]string, map[string][]*pline) {
 		at := map[string][]*pline{}
 		var keys []string
 		for _, pl := range ls {
-			k := pathKey(pl.key, pl.final)
+			k := pathKey(pl.key, named(pl))
 			same := false
 			for _, o := range at[k] {
 				if o.id != 0 && o.id == pl.id && o.buf != pl.buf {
@@ -865,11 +987,21 @@ func (s *Session) checkFinals(lines []*pline, ps *problems) {
 			ok = append(ok, pl)
 		}
 	}
+	// others: the lines of g that pl clashes with.
+	others := func(g []*pline, pl *pline) []*pline {
+		var out []*pline
+		for _, o := range g {
+			if o != pl && clash(o, pl) {
+				out = append(out, o)
+			}
+		}
+		return out
+	}
 	keys, at := group(ok)
 	dup := map[*pline]bool{}
 	for _, k := range keys {
-		if len(at[k]) > 1 {
-			for _, pl := range at[k] {
+		for _, pl := range at[k] {
+			if len(others(at[k], pl)) > 0 {
 				dup[pl] = true
 			}
 		}
@@ -891,18 +1023,13 @@ func (s *Session) checkFinals(lines []*pline, ps *problems) {
 	keys, at = group(top)
 	for _, k := range keys {
 		g := at[k]
-		if len(g) < 2 {
-			continue
-		}
 		for _, pl := range g {
-			var others []*pline
-			for _, o := range g {
-				if o != pl {
-					others = append(others, o)
-				}
+			os := others(g, pl)
+			if len(os) == 0 {
+				continue
 			}
-			p := ps.at(pl, "duplicate", fmt.Sprintf("two lines are %s: this one and %s", s.display(pl.key, pl.final), joinWhere(others, pl)))
-			for _, o := range others {
+			p := ps.at(pl, "duplicate", fmt.Sprintf("two lines are %s: this one and %s", s.display(pl.key, named(pl)), joinWhere(os, pl)))
+			for _, o := range os {
 				p.Related = append(p.Related, relatedOf(o, "the same path"))
 			}
 		}
@@ -945,8 +1072,58 @@ func (s *Session) taken(ctx context.Context, a *analysis, pl *pline, self *Node)
 	if self != nil && self.Key == key && strings.EqualFold(self.Path, p) {
 		return false // a rename of the case
 	}
-	_, err := s.backends[key].Stat(ctx, p)
-	return err == nil
+	ns, there, known := s.occupants(ctx, key, p)
+	if !there {
+		return false
+	}
+	if !known {
+		return true
+	}
+	// Two entries of one name or more, each of a node: taken unless each
+	// is shown (its lines say where they go) or is self.
+	for _, n := range ns {
+		if (self == nil || n.ID != self.ID) && a.ident[n.ID] == nil && a.gone[n.ID] == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// occupants are the entries at (key, p) as the backend has them now:
+// there, something is (the backend's Stat finds it, or says that its name
+// is two entries', fs.ErrExist); ns are their nodes (the one at p, or
+// those of the name in the listing of its directory, by their paths,
+// backend.Entry.Ref), known false when one has none (it was never shown)
+// or the listing fails.
+func (s *Session) occupants(ctx context.Context, key, p string) (ns []*Node, there, known bool) {
+	b := s.backends[key]
+	_, err := b.Stat(ctx, p)
+	switch {
+	case err == nil:
+		n := s.lookup(key, p)
+		if n == nil {
+			return nil, true, false
+		}
+		return []*Node{n}, true, true
+	case !errors.Is(err, fs.ErrExist):
+		return nil, false, false
+	}
+	dir := backend.Parent(p)
+	es, err := b.List(ctx, dir)
+	if err != nil {
+		return nil, true, false
+	}
+	for _, e := range es {
+		if e.Name != backend.Base(p) {
+			continue
+		}
+		n := s.lookup(key, backend.Join(dir, e.Elem()))
+		if n == nil {
+			return nil, true, false
+		}
+		ns = append(ns, n)
+	}
+	return ns, true, len(ns) > 0
 }
 
 // dirWritable: the entries of the directory dir of key can be added,
@@ -1266,7 +1443,7 @@ func (s *Session) goneRoots(ctx context.Context, a *analysis) []goneRoot {
 		}
 		for _, e := range es {
 			if e.Type == backend.Dir {
-				walk(b, key, backend.Join(p, e.Name), depth+1)
+				walk(b, key, backend.Join(p, e.Elem()), depth+1)
 			}
 		}
 	}

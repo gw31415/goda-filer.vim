@@ -263,7 +263,7 @@ func TestRead(t *testing.T) {
 	// A deleted file, as it was in the parent.
 	read("gittree:"+dir+":"+second+":old/d.txt", "old/d.txt\n")
 	read("gitdiff:"+dir+":"+second+":old/d.txt", "old/d.txt\n")
-	if err := s.Write(ctx, "gittree:"+dir+":"+second+":a.txt", []byte("x")); !errors.Is(err, backend.ErrReadOnly) {
+	if _, err := s.Write(ctx, "gittree:"+dir+":"+second+":a.txt", []byte("x"), filer.WriteOpts{}); !errors.Is(err, backend.ErrReadOnly) {
 		t.Fatalf("write: %v", err)
 	}
 	if _, err := s.Open(ctx, 9, "gittree:"+dir+":nosuch"); err == nil {

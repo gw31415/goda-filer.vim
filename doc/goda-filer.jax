@@ -255,6 +255,37 @@ fidget.nvim・noice.nvim などが受け取れる）。段が済むたびに Use
 "/" を含む名前、"." や ".."、ディレクトリをその中へ移す など）は、編集して
 いる間から診断として出て、|:write| は断る（|goda-filer-lsp|）。
 
+                                                       *goda-filer-same-name*
+1 つのディレクトリに同じ名前の項目をいくつも置けるバックエンド（rclone の
+Google Drive など）がある（|goda-filer-rclonefs-same-name|）。そういう項目も
+どれも行に出す。そのうちのファイルは、ほかの項目と同じように開く・名前を変え
+る・移す・複製する・消すことができる。フォルダについては
+|goda-filer-rclonefs-same-name| を見る。行はそれぞれ別の項目で、保存はその行
+の項目にだけ効く。spec とバッファの名前では、バックエンドが付ける別の名前
+（rclone では "名前@ID"）でそのうちの 1 つを指す。ただし、保存の結果 1 つの
+ディレクトリに同じ名前の項目が 2 つできる編集は、ほかの保存できない編集と同じ
+く断る（"duplicate"、"exists"）。もとからある 2 つはそのままにしておける。
+
+バックエンドが項目に ID を付けるとき（rclone の、Google Drive のように同じ名
+前の項目を置けるリモート）、行は出していた項目のものとして、その ID で扱う。保存するときに、その行のパスにほかの項目がある（出してい
+た項目をファイラの外で名前を変えた・消した、同じ名前のほかの項目が今そこにあ
+る）と、その行の名前の変更・移動・削除は断る（"changed"）。バッファを読み直す
+（|:edit!|）。
+
+ファイルのバッファは読んだ項目をその ID で覚えている。保存がその項目の名前を
+変えたり移したりすると、バッファの名前が "a.txt" でも（同じ名前の項目がほか
+にもあったときに読んだ）"a.txt@ID" でも、バッファの名前もそれに合わせて変わ
+る。保存が移したフォルダの中のファイルのバッファも同じ。バッファの名前の場所
+にあるファイルがもうその項目でなければ（ファイラの外で名前を変えた・移した・
+消した、または同じ名前のほかの項目が今そこにある）、|:write| は断り、エラー
+はできることを知らせる。
+- 今そこにある項目を読むには、ファイラからその行で開く（バッファの名前が 1
+  つの項目を指している間は |:edit!| でも読み直せる）。
+- |:saveas| でほかの名前で書く。
+- ファイルが消されていて、バッファの名前が（"名前@ID" ではなく）その名前の
+  ときは、|:w!| で新しく書く。ほかの項目の上や 2 つの項目の名前には、
+  |:w!| でも書かない。
+
 途中の段が失敗すると、保存はそこで止まり、何が済んで何が残ったかを知らせる。
 保存のあとは全部のファイラのバッファがディレクトリを読み直し、User
 |GodaFilerSaved| が起きる。
@@ -504,13 +535,15 @@ resolve({spec})
 info([{buf}])
 	ファイラのバッファ {buf}（既定は今のバッファ）が見せているもの:
 	{spec, domain, key, path, backend, read_only, labeled, parent,
-	parent_name, local_path, show_hidden, hidden_count, bad_names,
-	bad_count}。
+	parent_name, parent_id, local_path, show_hidden, hidden_count,
+	bad_names, bad_count}。
+	parent_id は parent にある root の項目の ID（|goda_filer.entry()| の
+	id。分からなければ無い。同じ名前の項目が 2 つあるときに見分ける）。
 	show_hidden は隠しファイルを見せているか、hidden_count は root の隠
 	れた項目の数、bad_names は名前が UTF-8 でない、改行を含む、または同じ
-	ディレクトリの 2 つの項目に付いている（Google Drive はこれを許す。編集
-	はどれもパスで行うので、パスでは見分けられない）ために出せない項目の
-	数（一覧にあるディレクトリ全体）、bad_count はそのうち root にある数。
+	ディレクトリの 2 つの項目に付いていてバックエンドが見分ける名前を付け
+	ない（|goda-filer-same-name|）ために出せない項目の数（一覧にあるディ
+	レクトリ全体）、bad_count はそのうち root にある数。
 	{buf} がファイラのバッファでなければ nil。
 	開いたディレクトリに見せるものが無ければ "(empty)"、見せていない項目
 	があればその数を "(2 hidden, 1 not shown)" のように出す。
@@ -702,10 +735,19 @@ g:goda_filer_confirm
 	    and (c.move or 0) <= 1 and (c.copy or 0) == 0)
 	end
 <	計画は {ops, counts, simple}。
-	  ops		段のリスト。各段は {kind, src, dst, dir, src_local,
-			dst_local, note, undoable}。kind は "create"・"move"・
-			"copy"・"trash"・"delete"・"edit"・"warning"。undoable
-			（"edit" のもの）はバックエンドが取り消せるとき真
+	  ops		段のリスト。各段は {kind, src, dst, dir, src_id,
+			src_key, dst_key, dst_id, src_also, src_local,
+			dst_local, note, undoable}。kind は "create"・
+			"move"・"copy"・"trash"・"delete"・"edit"・
+			"warning"。src_id はバックエンドが src の項目に付けた
+			ID（rclone など。無ければ無い。同じ名前の項目を見分け
+			る。|goda-filer-same-name|）。src_key と dst_key は
+			src と dst のバックエンドを表す（ID は 1 つのバック
+			エンドの中のもの）。済んだ "move" では、dst_id は dst
+			の項目の ID（ほかのバックエンドへ移したときは別の
+			ID）、src_also はその項目のほかの spec（"名前@ID" や
+			名前）。undoable（"edit" のもの）はバックエンドが取
+			り消せるとき真
 	  counts	kind ごとの段の数
 	  simple	何も消さず、手で戻しやすいバックエンド（ローカルのファ
 			イル）だけに触れるとき真

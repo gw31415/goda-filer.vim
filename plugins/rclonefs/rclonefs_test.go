@@ -139,9 +139,10 @@ func TestMoveAcrossBackends(t *testing.T) {
 	}
 }
 
-// A remote that may hold two files of one name (Google Drive) does nothing
-// by the path of two: it would reach either of them.
-func TestTwins(t *testing.T) {
+// A remote that may hold two files of one name (Google Drive) but gives
+// them no IDs does nothing by the path of two: it would reach either of
+// them.
+func TestTwinsNoIDs(t *testing.T) {
 	f, err := mockfs.NewFs(ctx, "mock", "", nil)
 	if err != nil {
 		t.Fatal(err)

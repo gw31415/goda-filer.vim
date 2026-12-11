@@ -269,6 +269,62 @@ run('an rclone remote', function ()
   check(':edit reads again', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'again' })
 end)
 
+run('a file buffer follows the move of its entry by its ID', function ()
+  local root = filer.open('rclone::memory:')
+  vim.api.nvim_buf_set_lines(root, 0, -1, false, { 'twin/a.txt' })
+  save()
+  filer.open_file('rclone::memory:twin/a.txt')
+  local b = vim.api.nvim_get_current_buf()
+  -- As if read by its Ref while its name had two entries, with an ID
+  -- (the memory remote gives none).
+  local key = 'rclone::memory:'
+  filer._files[b] = 'rclone::memory:twin/a.txt@7'
+  filer._file_ids[b] = { id = '7', key = key, name = 'a.txt' }
+  -- The move of another entry by that spec is not its own.
+  filer._rename_files({
+    { kind = 'move', status = 'done', src = 'rclone::memory:twin/a.txt@7', src_id = '8', src_key = key, dst_key = key, dst = 'rclone::memory:twin/c.txt' },
+  })
+  check('another ID: not followed', filer._files[b], 'rclone::memory:twin/a.txt@7')
+  -- Its ID in another backend: not its own either.
+  filer._rename_files({
+    { kind = 'move', status = 'done', src = 'rclone::other:a.txt', src_id = '7', src_key = 'rclone::other:', dst_key = 'rclone::other:', dst = 'rclone::other:c.txt' },
+  })
+  check('another backend: not followed', filer._files[b], 'rclone::memory:twin/a.txt@7')
+  -- The move of its entry, by its name now: followed.
+  filer._rename_files({
+    { kind = 'move', status = 'done', src = 'rclone::memory:twin/a.txt', src_id = '7', src_key = key, dst_key = key, dst_id = '7', dst = 'rclone::memory:twin/b.txt' },
+  })
+  check('its ID: followed', filer._files[b], 'rclone::memory:twin/b.txt')
+  check('its ID: renamed', vim.api.nvim_buf_get_name(b), 'goda-filer:///rclone::memory:twin/b.txt')
+  check('its ID: kept', filer._file_ids[b], { id = '7', key = key, name = 'b.txt' })
+  -- Into another backend: the ID of the entry there.
+  filer._rename_files({
+    { kind = 'move', status = 'done', src = 'rclone::memory:twin/b.txt', src_id = '7', src_key = key, dst_key = 'rclone::other:', dst_id = '9', dst = 'rclone::other:b.txt' },
+  })
+  check('another backend: followed', filer._files[b], 'rclone::other:b.txt')
+  check('another backend: its ID there', filer._file_ids[b], { id = '9', key = 'rclone::other:', name = 'b.txt' })
+  vim.cmd('silent! %bwipeout!')
+end)
+
+run('a file buffer in a folder read by its Ref follows the folder moved by its name', function ()
+  local root = filer.open('rclone::memory:')
+  vim.api.nvim_buf_set_lines(root, 0, 0, false, { 'e/f.txt' })
+  save()
+  filer.open_file('rclone::memory:e/f.txt')
+  local b = vim.api.nvim_get_current_buf()
+  -- As if read while two folders were named e (the memory remote gives
+  -- no IDs).
+  filer._files[b] = 'rclone::memory:e@3/f.txt'
+  filer._file_ids[b] = { id = '4', key = 'rclone::memory:', name = 'f.txt' }
+  filer._rename_files({
+    { kind = 'move', status = 'done', src = 'rclone::memory:e', src_id = '3', src_also = { 'rclone::memory:e@3' },
+      src_key = 'rclone::memory:', dst_key = 'rclone::memory:', dst_id = '3', dst = 'rclone::memory:g' },
+  })
+  check('followed by its Ref', filer._files[b], 'rclone::memory:g/f.txt')
+  check('its own ID kept', filer._file_ids[b], { id = '4', key = 'rclone::memory:', name = 'f.txt' })
+  vim.cmd('silent! %bwipeout!')
+end)
+
 run('the names of the buffers: goda-filer://{spec}, and g:goda_filer_bufname', function ()
   check('goda-filer:// is read by the plugin', vim.fn.exists('#BufReadCmd#goda-filer://*'), 1)
   check('no User GodaFilerOpen', vim.fn.exists('#User#GodaFilerOpen'), 0)
