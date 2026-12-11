@@ -219,13 +219,24 @@ save) its undo history is cleared.
   repeated name that the backend cannot rename, move or delete
   (Entry.Fixed: rclone) is refused as `fixed` as soon as its line is
   renamed, moved or deleted.
-- A buffer of a file of a backend that gives IDs (Entry.ID: rclone)
-  writes only over the entry it read. When the file at the buffer's name
-  is another entry now (the entry renamed or moved by another buffer of
-  the name, or elsewhere, and another of its name there) or none, `:write`
-  is refused; `:edit` reads what is there. A save that renames or moves
-  the entry renames the buffer, found by that ID whatever name it has
-  (`a.txt` or `a.txt@ID`).
+- In a backend that gives IDs (Entry.ID: rclone), a line is of the entry
+  it showed, by its ID: a path that another entry has when the buffer of
+  another reads it again gets a node of its own, and a line whose path is
+  another entry's when saved is not renamed, moved or deleted (`changed`,
+  checked at the plan and again just before the step).
+- A buffer of a file of a backend that gives IDs writes only over the
+  entry it read. When the file at the buffer's name is another entry now
+  (the entry renamed or moved by another buffer of the name, or
+  elsewhere, and another of its name there), its name two entries', or
+  none, `:write` is refused, and the error says the way out: open the
+  entry from the filer by its line (`:edit!` while the name is of one
+  entry), `:saveas`, or, for a file deleted while the buffer's name is
+  its name (not `a.txt@ID`), `:write!`, which makes it anew. A save that
+  renames or moves the entry renames the buffer, found by that ID in its
+  backend whatever name it has (`a.txt` or `a.txt@ID`), and then holds
+  the ID where it went (`dst_id`); a buffer of a file in a folder moved
+  follows it by the folder's spec or another the session knew it by
+  (`src_also`).
 - A line emptied in Insert mode (`cc<Esc>`, `S<Esc>`) keeps its hidden ID:
   it is still the line of its entry, with no name, and the save stops with
   `empty name` (or the backend's problem with an empty label) until a name

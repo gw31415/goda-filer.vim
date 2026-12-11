@@ -84,7 +84,12 @@ Unlike the filer:
 
 - No confirmation window (these are OS application operations).
 - The filer never overwrites an existing file; a mount does (for
-  applications saving).
+  applications saving). A rename over a file with an ID or a Ref
+  (`Entry.ID`, `Entry.Ref`: rclone, Drive) writes the source's bytes over
+  it (`Put` with `Overwrite`) and removes the source, so the entry keeps
+  its ID and revisions; a remove and a move would make another entry,
+  and a Ref (`name@ID`) is no name to make one by.
+- Entries of a repeated name are under their Refs (`name@ID`).
 - A directory that holds the root of another domain (`backend.Nester`,
   `backend.LocalNester`: a repository of ghq, a line of the mount list)
   is the directory its backend lists, empty for ghq: the mount does not

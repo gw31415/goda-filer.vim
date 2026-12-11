@@ -271,21 +271,33 @@ itself, and so on) show as diagnostics while you edit, and |:write| refuses
                                                        *goda-filer-same-name*
 Some backends, like Google Drive, can hold several entries of one name in
 one directory (|goda-filer-rclonefs-same-name|). Each of them has its own
-line and is opened, renamed, moved, copied and deleted as any other entry.
-The lines are different entries, and a save acts only on the entry of the
-line. Specs and buffer names point to one of them by another name the
-backend gives it ("name@ID" in rclone). An edit whose save would leave two
-entries of one name in one directory is refused like the other edits that
-cannot be saved ("duplicate", "exists"). Two that are there already can
-stay.
+line. A file of them is opened, renamed, moved, copied and deleted as any
+other entry; for folders see |goda-filer-rclonefs-same-name|. The lines are
+different entries, and a save acts only on the entry of the line. Specs
+and buffer names point to one of them by another name the backend gives
+it ("name@ID" in rclone). An edit whose save would leave two entries of
+one name in one directory is refused like the other edits that cannot be
+saved ("duplicate", "exists"). Two that are there already can stay.
 
-Where the backend gives its entries IDs (rclone), the buffer of a file
-holds the entry it read, by its ID. A save that renames or moves that
-entry renames the buffer, whatever name the buffer has ("a.txt", or
-"a.txt@ID" read while the name had two entries). |:write| is refused when
-the file at the buffer's name is no longer that entry (renamed, moved or
-deleted outside the filer, or another entry of the name there now);
-|:edit| reads what is there, |:saveas| writes it under another name.
+Where the backend gives its entries IDs (rclone), a line is of the entry
+it showed, by its ID. When another entry has its path by the time it is
+saved (the entry shown renamed or deleted outside the filer, another of
+its name there now), renaming, moving or deleting the line is refused
+("changed"): read the buffer again (|:edit!|).
+
+The buffer of a file holds the entry it read, by its ID. A save that
+renames or moves that entry renames the buffer, whatever name the buffer
+has ("a.txt", or "a.txt@ID" read while the name had two entries), and so
+do the buffers of files in a folder it moves. |:write| is refused when the
+file at the buffer's name is no longer that entry (renamed, moved or
+deleted outside the filer, or another entry of the name there now), and
+the error says what can be done:
+- To read the entry that is there now, open it from the filer by its line
+  (|:edit!| reads it again too, while the buffer's name is of one entry).
+- |:saveas| writes the buffer under another name.
+- Where the file was deleted and the buffer's name is its name (not
+  "name@ID"), |:w!| writes it anew. Over another entry, or a name of
+  two, |:w!| is refused too.
 
 When a step fails, the save stops there and says what was done and what was
 left. After a save every filer buffer reads its directory again, and User
@@ -762,13 +774,19 @@ g:goda_filer_confirm
 	end
 <	The plan is {ops, counts, simple}.
 	  ops		The list of steps. Each step is {kind, src, dst, dir,
-			src_id, src_local, dst_local, note, undoable}. kind
-			is "create", "move", "copy", "trash", "delete",
-			"edit" or "warning". src_id is the ID the backend
-			gives the entry of src, if any (rclone; it tells
-			entries of one name apart, |goda-filer-same-name|).
-			undoable (on "edit" steps) is true when the backend
-			can undo it
+			src_id, src_key, dst_key, dst_id, src_also,
+			src_local, dst_local, note, undoable}. kind is
+			"create", "move", "copy", "trash", "delete", "edit"
+			or "warning". src_id is the ID the backend gives the
+			entry of src, if any (rclone; it tells entries of one
+			name apart, |goda-filer-same-name|), and src_key and
+			dst_key name the backends of src and dst (an ID is
+			of one backend). On a "move" that is done, dst_id is
+			the ID of the entry at dst (another one after a move
+			into another backend), and src_also lists the other
+			specs the entry was known by ("name@ID", or its
+			name). undoable (on "edit" steps) is true when the
+			backend can undo it
 	  counts	The number of steps of each kind
 	  simple	True when nothing is deleted and only backends that
 			are easy to restore by hand (local files) are touched

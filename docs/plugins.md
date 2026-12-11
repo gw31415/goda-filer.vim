@@ -139,13 +139,20 @@ The contract:
   such a directory too).
 - `Entry.ID` (optional, opaque; rclonefs: the remote's ID, for every
   entry): what tells an entry from every other, kept through a rename or
-  a move. With it, `filer.File.ID` is what a buffer of the file read, and
-  `Session.Write` refuses (`filer.ErrChanged`) to write when the entry
-  at the spec is another or none; `Op.SrcID` is the ID of a step's
-  source, by which a buffer follows a move whatever path it was read by
-  (the name, or the Ref while the name had two entries), and a node of
-  the core keeps it (`Node.EntryID`), by which a filer buffer shown from
-  the entry's other path follows it.
+  a move, and of its backend alone (`filer.File.Key`, `Op.SrcKey`). With
+  it, `filer.File.ID` is what a buffer of the file read, and
+  `Session.Write` (`WriteOpts.ID`) refuses (`filer.ErrChanged`, the
+  backend asked with `backend.Fresh`) to write when the entry at the
+  spec is another or none, but makes it anew with `WriteOpts.Anew` when
+  it is none and the spec ends with its name; `Op.SrcID` is the ID of a
+  step's source, by which a buffer follows a move whatever path it was
+  read by (the name, or the Ref while the name had two entries),
+  `Op.DstID` the ID where it went, and `Op.SrcAlso` the entry's other
+  specs the core knew. A node of the core keeps it (`Node.EntryID`), by
+  which a filer buffer shown from the entry's other path follows it; a
+  path whose entry has another ID when read again gets a new node, and
+  a step that renames, moves or deletes a node by its path first checks
+  that the entry there has the node's ID (`changed`).
 - An entry that the backend cannot rename, move or remove itself has
   `Entry.Fixed` (rclonefs: a Drive folder of a repeated name, which
   rclone reaches only as a root and does not move nor remove; what it

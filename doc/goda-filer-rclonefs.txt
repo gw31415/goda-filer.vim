@@ -92,9 +92,11 @@ backend).
 SAME NAMES                                     *goda-filer-rclonefs-same-name*
 
 On a remote that can hold several entries of one name in one folder, like
-Google Drive, every one of them is shown and is opened, written, renamed,
-moved, copied and deleted as any other entry (|goda-filer-same-name|). The
-line shows the name as it is. In specs and buffer names such an entry is
+Google Drive, every one of them is shown. A file of them is opened,
+written, renamed, moved, copied and deleted as any other entry
+(|goda-filer-same-name|); a folder of them is opened and copied, and what
+it holds is edited as usual (what cannot be done is below). The line
+shows the name as it is. In specs and buffer names such an entry is
 "{name}@{ID}" (the ID the remote gives the entry, with "%", "/", "@" and
 control characters in it written "%XX": the TAB in the ID of a Drive
 shortcut is "%09"). >
@@ -107,7 +109,9 @@ entry by the ID (|goda-filer-same-name|): a save that renames it renames
 the buffer, and |:write| is refused once the buffer's name is of another
 entry or of none. A "{name}@{ID}" stays a path of its entry while the
 entry keeps its name in that folder, also after the other one is renamed
-and the name is its alone.
+and the name is its alone. Once the entry is gone, while another entry has
+its name, "{name}@{ID}" is a path of nothing: a write there is refused,
+and no file or folder is made with "@{ID}" in its name.
 
 'isfname' has no "@" by default, so |gf| and <cfile> stop at the "@" of
 "{name}@{ID}". Add "@-@" to it where you want them to take the whole.
@@ -122,7 +126,9 @@ These cannot be done.
 - Copy a directory that holds entries of one name (one of them would be
   lost).
 - Open a folder of a repeated name, when the rclone backend has no
-  option that roots a remote at a folder (drive's root_folder_id).
+  option that roots a remote at a folder (drive's root_folder_id), or
+  when it is a Drive shortcut (its ID is two IDs, which root_folder_id
+  does not take).
 
 ==============================================================================
 SPEED                                              *goda-filer-rclonefs-speed*
