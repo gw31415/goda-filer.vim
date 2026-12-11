@@ -130,8 +130,11 @@ type analysis struct {
 	lines   []*pline
 	ident   map[int]*pline
 	deletes []*Node // the top one of each deleted tree
-	gone    map[int]*Node
-	bufs    []int
+	// delBuf: a buffer that showed each of deletes (by node ID), for a
+	// problem found when the plan is made.
+	delBuf map[int]int
+	gone   map[int]*Node
+	bufs   []int
 	// edited: the lines of each view of a backend.Editor (by buffer),
 	// which the backend checks as a whole, and the entries of its base on
 	// no line.
@@ -383,6 +386,15 @@ func (s *Session) analyze(edits []Edit) (*analysis, problems) {
 	})
 
 	s.checkFixed(a, visible, &ps)
+	a.delBuf = map[int]int{}
+	for _, n := range a.deletes {
+		for _, buf := range a.bufs {
+			if visible[buf][n.ID] {
+				a.delBuf[n.ID] = buf
+				break
+			}
+		}
+	}
 	s.checkInside(a.lines, &ps)
 	s.checkRoots(views, a, &ps)
 	s.checkGoneNests(a, &ps)
@@ -580,7 +592,12 @@ func (s *Session) plan(ctx context.Context, edits []Edit) (*Plan, error) {
 			return nil, err
 		}
 		if err := s.sameEntry(ctx, n); err != nil {
-			return nil, err
+			buf, shown := a.delBuf[n.ID]
+			if !errors.Is(err, ErrChanged) || !shown {
+				return nil, err
+			}
+			ps.atBuf(buf, "changed", err.Error())
+			continue
 		}
 		if n.isDir() {
 			// What is in a read-only directory is not deleted with it.
