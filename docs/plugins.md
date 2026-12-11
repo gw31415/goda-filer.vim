@@ -138,7 +138,8 @@ The contract:
   refuses with `ErrNotSupported` (the core's entry by entry copy refuses
   such a directory too).
 - `Entry.ID` (optional, opaque; rclonefs: the remote's ID, for every
-  entry): what tells an entry from every other, kept through a rename or
+  entry of a remote whose directories can hold two entries of one name;
+  none on other remotes, whose ID may be a version's): what tells an entry from every other, kept through a rename or
   a move, and of its backend alone (`filer.File.Key`, `Op.SrcKey`). With
   it, `filer.File.ID` is what a buffer of the file read, and
   `Session.Write` (`WriteOpts.ID`) refuses (`filer.ErrChanged`, the

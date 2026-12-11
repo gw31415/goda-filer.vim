@@ -171,10 +171,10 @@ func notFile(err error) bool {
 		errors.Is(err, fs.ErrorNotAFile)
 }
 
-func objEntry(o fs.Object) backend.Entry {
+func (r *Remote) objEntry(o fs.Object) backend.Entry {
 	return backend.Entry{
 		Name:    backend.Base(o.Remote()),
-		ID:      idOf(o),
+		ID:      r.entryID(o),
 		Type:    backend.File,
 		Size:    o.Size(),
 		ModTime: o.ModTime(context.Background()),
@@ -182,9 +182,9 @@ func objEntry(o fs.Object) backend.Entry {
 	}
 }
 
-func dirEntry(ctx context.Context, d fs.Directory) backend.Entry {
+func (r *Remote) dirEntry(ctx context.Context, d fs.Directory) backend.Entry {
 	name := backend.Base(d.Remote())
-	return backend.Entry{Name: name, ID: idOf(d), Type: backend.Dir, Size: -1, ModTime: d.ModTime(ctx),
+	return backend.Entry{Name: name, ID: r.entryID(d), Type: backend.Dir, Size: -1, ModTime: d.ModTime(ctx),
 		Hidden: strings.HasPrefix(name, ".")}
 }
 
@@ -261,16 +261,16 @@ func (r *Remote) changed(ps ...string) {
 // find is the entry named name in es (the listing of its directory), as a
 // backend entry. An entry of a remote that can hold two entries of one
 // name is found by its Ref too, given (by refs) in the listing es.
-func find(ctx context.Context, es fs.DirEntries, name string) (backend.Entry, error) {
+func (r *Remote) find(ctx context.Context, es fs.DirEntries, name string) (backend.Entry, error) {
 	for _, e := range es {
 		if backend.Base(e.Remote()) != name {
 			continue
 		}
 		switch x := e.(type) {
 		case fs.Object:
-			return objEntry(x), nil
+			return r.objEntry(x), nil
 		case fs.Directory:
-			return dirEntry(ctx, x), nil
+			return r.dirEntry(ctx, x), nil
 		}
 	}
 	return backend.Entry{}, fmt.Errorf("%s: %w", name, iofs.ErrNotExist)
@@ -290,6 +290,18 @@ var errDirTwin = errors.New("a directory whose name another entry has too cannot
 // name are given Refs, name@ID (backend.Entry.Ref), and its paths are
 // read with them (at).
 func (r *Remote) dup() bool { return r.f.Features().DuplicateFiles }
+
+// entryID is the Entry.ID of e: its ID only in a remote whose
+// directories can hold two entries of one name (Features DuplicateFiles),
+// where the ID tells them apart and is kept through a rename or a move.
+// Other remotes give none: the ID of some is a version's, another after
+// each upload or rename, and the filer would take the entry for another.
+func (r *Remote) entryID(e fs.DirEntry) string {
+	if !r.dup() {
+		return ""
+	}
+	return idOf(e)
+}
 
 // idOf is the ID of the entry e of the remote ("" when it has none).
 func idOf(e fs.DirEntry) string {
@@ -614,14 +626,14 @@ func (r *Remote) Stat(ctx context.Context, p string) (backend.Entry, error) {
 			e.Ref, e.Fixed = backend.Base(p), e.Type == backend.Dir
 			return e, nil
 		}
-		return find(ctx, es, backend.Base(p))
+		return r.find(ctx, es, backend.Base(p))
 	}
 	if es, ok := r.kept(ctx, backend.Parent(p)); ok {
-		return find(ctx, es, backend.Base(p))
+		return r.find(ctx, es, backend.Base(p))
 	}
 	o, err := r.f.NewObject(ctx, p)
 	if err == nil {
-		return objEntry(o), nil
+		return r.objEntry(o), nil
 	}
 	if !notFile(err) {
 		return backend.Entry{}, mapErr(err)
@@ -632,7 +644,7 @@ func (r *Remote) Stat(ctx context.Context, p string) (backend.Entry, error) {
 	if err != nil {
 		return backend.Entry{}, mapErr(err)
 	}
-	return find(ctx, es, backend.Base(p))
+	return r.find(ctx, es, backend.Base(p))
 }
 
 func (r *Remote) List(ctx context.Context, dir string) ([]backend.Entry, error) {
@@ -710,9 +722,9 @@ func (r *Remote) refs(ctx context.Context, es fs.DirEntries, seen map[string]int
 	for _, e := range es {
 		switch x := e.(type) {
 		case fs.Object:
-			out = append(out, objEntry(x))
+			out = append(out, r.objEntry(x))
 		case fs.Directory:
-			out = append(out, dirEntry(ctx, x))
+			out = append(out, r.dirEntry(ctx, x))
 		default:
 			continue
 		}
@@ -769,7 +781,7 @@ func (r *Remote) fileFree(ctx context.Context, p string, s spot) error {
 		return fmt.Errorf("%s: %w", p, iofs.ErrExist)
 	}
 	if es, ok := r.kept(ctx, backend.Parent(p)); ok {
-		if _, err := find(ctx, es, backend.Base(s.rel)); err == nil {
+		if _, err := r.find(ctx, es, backend.Base(s.rel)); err == nil {
 			return fmt.Errorf("%s: %w", p, iofs.ErrExist)
 		}
 	}
@@ -835,7 +847,7 @@ func (r *Remote) Put(ctx context.Context, p string, rd io.Reader, h backend.PutH
 		if err := o.Update(ctx, rd, info); err != nil {
 			return backend.Entry{}, mapErr(err)
 		}
-		e := objEntry(o)
+		e := r.objEntry(o)
 		if s.ref {
 			e.Ref = backend.Base(p)
 		}
@@ -850,7 +862,7 @@ func (r *Remote) Put(ctx context.Context, p string, rd io.Reader, h backend.PutH
 	if err != nil {
 		return backend.Entry{}, mapErr(err)
 	}
-	return objEntry(o), nil
+	return r.objEntry(o), nil
 }
 
 // Mkdir makes dir, which does not exist (backend.Writer: the filer and a
