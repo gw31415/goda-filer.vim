@@ -144,7 +144,8 @@ type Info struct {
 }
 
 // Sort sorts entries as the filer shows them: the directories first, then
-// by name.
+// by name, then (entries of one name, Entry.Ref) by the element of their
+// paths, so that they keep their order from one listing to the next.
 func Sort(es []Entry) {
 	sort.SliceStable(es, func(i, j int) bool {
 		di := es[i].Type == Dir || es[i].LinkDir
@@ -156,7 +157,10 @@ func Sort(es []Entry) {
 		if a != b {
 			return a < b
 		}
-		return es[i].Name < es[j].Name
+		if es[i].Name != es[j].Name {
+			return es[i].Name < es[j].Name
+		}
+		return es[i].Elem() < es[j].Elem()
 	})
 }
 

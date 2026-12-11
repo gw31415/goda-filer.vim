@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"io"
+	"slices"
 	"testing"
 )
 
@@ -76,5 +77,26 @@ func TestFresh(t *testing.T) {
 	}
 	if !IsFresh(Fresh(ctx)) {
 		t.Fatal("not fresh")
+	}
+}
+
+// Entries of one name keep one order, whatever order they come in: by the
+// elements of their paths.
+func TestSortTwins(t *testing.T) {
+	a := []Entry{
+		{Name: "b"}, {Name: "a", Ref: "a@2"}, {Name: "d", Type: Dir, Ref: "d@9"},
+		{Name: "a", Ref: "a@1"}, {Name: "d", Type: Dir, Ref: "d@3"},
+	}
+	b := slices.Clone(a)
+	slices.Reverse(b)
+	Sort(a)
+	Sort(b)
+	var got, rev []string
+	for i := range a {
+		got, rev = append(got, a[i].Elem()), append(rev, b[i].Elem())
+	}
+	want := []string{"d@3", "d@9", "a@1", "a@2", "b"}
+	if !slices.Equal(got, want) || !slices.Equal(rev, want) {
+		t.Fatalf("got %q and %q, want %q", got, rev, want)
 	}
 }
