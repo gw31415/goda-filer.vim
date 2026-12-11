@@ -204,15 +204,28 @@ save) its undo history is cleared.
   is no longer on a line. A file created outside after the read is never
   deleted.
 - A deleted line typed again (same place, same name, same kind) is the
-  original entry: nothing happens. Of two entries of one name, the one
-  deleted is (only one gone: two gone and one typed again is a new entry).
+  original entry: nothing happens. Of two entries of one name, a line
+  typed again with the name is the deleted one when only one of them was
+  deleted; with both deleted it is a new entry, as it cannot tell which
+  one it would be.
 - Entries of one name (Google Drive) are each a line and an entry of their
   own (`plugins.md`, Entry.Ref). A line of an entry that stays in its
   directory with its name ends at its own path (`a.txt@ID`); a line moved,
   renamed or new ends at its plain name. Lines are checked against each
   other by their real names: a save that ends with two
   entries of one name in one directory is a `duplicate` (two lines) or
-  `exists` (a name taken by entries not shown).
+  `exists` (a name taken by entries not shown). A line given the path of
+  one of them (`a.txt@ID`) as a name is a `bad-name`. A folder of a
+  repeated name that the backend cannot rename, move or delete
+  (Entry.Fixed: rclone) is refused as `fixed` as soon as its line is
+  renamed, moved or deleted.
+- A buffer of a file of a backend that gives IDs (Entry.ID: rclone)
+  writes only over the entry it read. When the file at the buffer's name
+  is another entry now (the entry renamed or moved by another buffer of
+  the name, or elsewhere, and another of its name there) or none, `:write`
+  is refused; `:edit` reads what is there. A save that renames or moves
+  the entry renames the buffer, found by that ID whatever name it has
+  (`a.txt` or `a.txt@ID`).
 - A line emptied in Insert mode (`cc<Esc>`, `S<Esc>`) keeps its hidden ID:
   it is still the line of its entry, with no name, and the save stops with
   `empty name` (or the backend's problem with an empty label) until a name

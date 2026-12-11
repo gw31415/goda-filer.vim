@@ -279,6 +279,14 @@ entries of one name in one directory is refused like the other edits that
 cannot be saved ("duplicate", "exists"). Two that are there already can
 stay.
 
+Where the backend gives its entries IDs (rclone), the buffer of a file
+holds the entry it read, by its ID. A save that renames or moves that
+entry renames the buffer, whatever name the buffer has ("a.txt", or
+"a.txt@ID" read while the name had two entries). |:write| is refused when
+the file at the buffer's name is no longer that entry (renamed, moved or
+deleted outside the filer, or another entry of the name there now);
+|:edit| reads what is there, |:saveas| writes it under another name.
+
 When a step fails, the save stops there and says what was done and what was
 left. After a save every filer buffer reads its directory again, and User
 |GodaFilerSaved| fires.

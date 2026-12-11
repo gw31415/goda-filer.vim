@@ -130,6 +130,15 @@ The contract:
 - A `Copier` copies a directory holding entries of one name with both, or
   refuses with `ErrNotSupported` (the core's entry by entry copy refuses
   such a directory too).
+- `Entry.ID` (optional, opaque; rclonefs: the remote's ID, for every
+  entry): what tells an entry from every other, kept through a rename or
+  a move. With it, `filer.File.ID` is what a buffer of the file read, and
+  `Session.Write` refuses (`filer.ErrChanged`) to write when the entry
+  at the spec is another or none; `Op.SrcID` is the ID of a step's
+  source, by which a buffer follows a move whatever path it was read by
+  (the name, or the Ref while the name had two entries), and a node of
+  the core keeps it (`Node.EntryID`), by which a filer buffer shown from
+  the entry's other path follows it.
 - An entry that the backend cannot rename, move or remove itself has
   `Entry.Fixed` (rclonefs: a Drive folder of a repeated name, which
   rclone reaches only as a root and does not move nor remove; what it
