@@ -268,7 +268,7 @@ a line under a file, a name with "/", "." or "..", moving a directory into
 itself, and so on) show as diagnostics while you edit, and |:write| refuses
 (|goda-filer-lsp|).
 
-                                                       *goda-filer-same-name*
+                                                        *goda-filer-same-name*
 Some backends, like Google Drive, can hold several entries of one name in
 one directory (|goda-filer-rclonefs-same-name|). Each of them has its own
 line. A file of them is opened, renamed, moved, copied and deleted as any

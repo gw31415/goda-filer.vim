@@ -255,7 +255,7 @@ fidget.nvim・noice.nvim などが受け取れる）。段が済むたびに Use
 "/" を含む名前、"." や ".."、ディレクトリをその中へ移す など）は、編集して
 いる間から診断として出て、|:write| は断る（|goda-filer-lsp|）。
 
-                                                       *goda-filer-same-name*
+                                                        *goda-filer-same-name*
 1 つのディレクトリに同じ名前の項目をいくつも置けるバックエンド（rclone の
 Google Drive など）がある（|goda-filer-rclonefs-same-name|）。そういう項目も
 どれも行に出す。そのうちのファイルは、ほかの項目と同じように開く・名前を変え
