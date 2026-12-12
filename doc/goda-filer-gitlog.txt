@@ -21,8 +21,8 @@ backends that open Git history.
 	gittree:{dir}:{rev}	The whole tree of a commit
 	gitdiff:{dir}:{rev}	Only the files a commit changed
 
-Editing and saving the list (gitlog:) rewrites history (what git rebase -i
-does). gittree: and gitdiff: are read-only.
+{dir} can be anywhere in the work tree. Editing and saving the list
+(gitlog:) rewrites history. gittree: and gitdiff: are read-only.
 
 ==============================================================================
 SETUP                                                *goda-filer-gitlog-setup*
@@ -60,20 +60,17 @@ the commit at the time of opening, and the {rev} in the buffer name becomes
 its short hash. The path of the repository cannot contain ":". >vim
 	:call goda_filer#open('gitlog:~/src/proj')
 <
-In the list, one line is one commit and its text is the subject. The date
-is shown before it, the short hash and the branches and tags after it. A
-commit is a directory; expanding it in place (|<Plug>(goda-filer-expand)|)
-shows the files that commit changed. |<Plug>(goda-filer-open)| on the line
-of a commit opens its tree (gittree:). Going above the root of gittree: or
-gitdiff: (|<Plug>(goda-filer-parent)|) goes back to that commit in the
-list. Changed files show the letter of `git diff --name-status` (against
-the first parent). Opening a file reads its contents in that commit (it
-cannot be written back). The hover (|goda-filer-lsp|) shows the hash,
-author, date and message of the commit. The colors are in
-|goda-filer-git-highlights|.
-
-In icon of Lua plugins (|goda-filer-plugins|), the entry of a commit has
-kind "commit".
+In the list, one line is one commit and its text is the subject. The date is
+shown before it, the short hash and the branches and tags after it. A commit
+is a directory; expanding it in place (|<Plug>(goda-filer-expand)|) shows the
+files that commit changed. |<Plug>(goda-filer-open)| on the line of a commit
+opens its tree (gittree:). gitdiff: is opened by its spec
+(|goda_filer#open()|). Going above the root of gittree: or gitdiff:
+(|<Plug>(goda-filer-parent)|) goes back to that commit in the list. Changed
+files show the letter of `git diff --name-status` (against the first parent).
+Opening a file reads its contents in that commit (it cannot be written back).
+The hover (|goda-filer-lsp|) shows the hash, author, date and message of the
+commit. The colors are in |goda-filer-git-highlights|.
 
 ==============================================================================
 REWRITE                                            *goda-filer-gitlog-rewrite*
@@ -93,12 +90,17 @@ follows |g:goda_filer_confirm|.
 	Delete a commit line			Drop that commit
 	Delete a file line			Drop that change
 
-These are stopped before the save: an empty subject, new commit or file
-lines, putting a line where its path changes, a commit left with no
-changes, a merge in the range being rewritten, a rebase or the like in
-progress, and changes that do not apply. Rewriting pushed commits gives a
-warning in the confirm window whatever |g:goda_filer_confirm| says (Pushed
-in |goda-filer-gitlog-setup|).
+A directory line moves or drops the changes in it, as a file line does. If
+the commit it moves to has no directory line at that path, write a new
+directory line and put it in that.
+
+These are stopped before the save: an empty subject, a rewritten subject of a
+commit put in another (fixup), copied lines, new commit or file lines, a file
+line at the top, putting a line where its path changes, a commit left with no
+changes, dropping every commit, a merge in the range being rewritten, a rebase
+or the like in progress, and changes that do not apply. Rewriting pushed
+commits gives a warning in the confirm window whatever |g:goda_filer_confirm|
+says (Pushed in |goda-filer-gitlog-setup|).
 
 The save moves the branch of HEAD to the new commits and puts the old HEAD
 in ORIG_HEAD. To go back, run `git reset --keep ORIG_HEAD`. Rewrites that

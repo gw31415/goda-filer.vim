@@ -25,10 +25,14 @@ goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/trash 
 ==============================================================================
 SETUP                                                 *goda-filer-trash-setup*
 
-既定の config/main.go は、設定のモジュール（|goda-filer-config|）の
-godafiler.Options の Trashes に入れている。Trashes から外すと、消したものは
-ゴミ箱に行かずに消える。マウント（|goda-filer-mount|）の中で消したものも同
-じゴミ箱に入れるには、mount.Run に opts.Trashes を渡す
-（|goda-filer-mount-setup|）。
+設定のモジュール（|goda-filer-config|）の main.go に、import と、
+godafiler.Options の中の Trashes の行を足す。 >go
+	import "github.com/gw31415/goda-filer.vim/plugins/trash"
+
+	Trashes: []plugins.Trash{trash.New()},
+<
+既定の config/main.go には入っている。Trashes から外すと、消したものはゴミ箱に
+行かずに消える。マウント（|goda-filer-mount|）の中で消したものも同じゴミ箱に入
+れるには、mount.Run に opts.Trashes を渡す（|goda-filer-mount-setup|）。
 
  vim:tw=78:ts=8:noet:ft=help:norl:

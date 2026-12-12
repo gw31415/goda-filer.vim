@@ -56,9 +56,8 @@ MARKS                                                   *goda-filer-git-marks*
 HIGHLIGHTS                                         *goda-filer-git-highlights*
 
 Git の組み込みのプラグイン（plugins/git、gitstatus、gitlog）が使うハイライト
-のグループ。どれも下のグループへの既定のリンクで、カラースキームや自分の設定
-が優先される。Vim には Diagnostic* のグループが無いので、そこへリンクするもの
-は自分でリンクを付けないと色が付かない。
+のグループ。リンクの扱い（Vim の Diagnostic* も）は |goda-filer-highlights|
+と同じ。
 
 グループ			リンク先	使う場所 ~
 *hl-GodaFilerGitModified*	DiagnosticWarn	変更

@@ -26,8 +26,13 @@ good".
 ==============================================================================
 SETUP                                                 *goda-filer-trash-setup*
 
-The default config/main.go puts it in Trashes of godafiler.Options in the
-configuration module (|goda-filer-config|). Without it in Trashes, deleted
+In main.go of the configuration module (|goda-filer-config|), add the
+import and, in godafiler.Options, the Trashes line. >go
+	import "github.com/gw31415/goda-filer.vim/plugins/trash"
+
+	Trashes: []plugins.Trash{trash.New()},
+<
+The default config/main.go includes it. Without it in Trashes, deleted
 files are deleted for good. To put what is deleted in a mount
 (|goda-filer-mount|) in the same trash, pass opts.Trashes to mount.Run
 (|goda-filer-mount-setup|).

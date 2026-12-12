@@ -24,22 +24,22 @@ directories to read.
 
 Remotes are read from the same config file as the rclone command
 ($RCLONE_CONFIG or the default place), so the remotes you made with
-`rclone config` work as they are. A remote that cannot move or copy on the
-server falls back to another way, as the rclone command does.
+`rclone config` work as they are.
 
 ==============================================================================
 SETUP                                              *goda-filer-rclonefs-setup*
 
 In main.go of the configuration module (|goda-filer-config|), add the
-imports and, in the map of Backends, this line. The imports include the
-types of rclone backends you use. Remotes of a type that is not imported
-cannot be opened. >go
+imports and, in the map of Backends, this line. Also import the types of
+rclone backends you use (for local archives, archive and local): remotes of
+a type that is not imported cannot be opened. >go
 	import (
 		"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 
 		_ "github.com/rclone/rclone/backend/drive"
 		_ "github.com/rclone/rclone/backend/sftp"
 		_ "github.com/rclone/rclone/backend/archive" // zip, squashfs
+		_ "github.com/rclone/rclone/backend/local"
 	)
 
 	"rclone": rclonefs.Opener(),
@@ -86,6 +86,9 @@ backend.ReadOnly() (add "context" and "strings" to the imports too). >go
 		return r, err
 	}),
 <
+To wrap an archive remote made in the config file too, add its name to the
+condition.
+
 Hidden files (|<Plug>(goda-filer-toggle-hidden)|) are names starting with
 ".".
 
@@ -110,27 +113,22 @@ characters in it written "%XX"). >
 <
 A path of the name alone points to none of the entries of that name, and
 a write to it is an error too ("exists"). A "{name}@{ID}" points to its
-entry while the entry keeps its name in that folder, also after the other
-one is renamed and the name is its alone. Once the entry is gone, while
+entry while the entry keeps its name in that folder, also after the others
+are renamed and it alone has the name. Once the entry is gone, while
 another entry has its name, "{name}@{ID}" points to nothing: a write there
 is refused, and no file or folder is made with "@{ID}" in its name.
 
-'isfname' has no "@" by default, so |gf| and <cfile> stop at the "@" of
-"{name}@{ID}". Add "@-@" to it where you want them to take the whole.
-
 These cannot be done.
 - Rename, move (also into another backend) or delete a folder of a
-  repeated name itself. rclone can handle that folder only as a root,
-  which it can neither move nor remove. Such a line is a diagnostic
-  ("fixed") as soon as it is edited, and |:write| refuses to save it.
-  Rename one of them in the remote's own app (the entries in them work as
-  usual, and the folder can be copied).
-- Copy a directory that holds entries of one name (one of them would be
+  repeated name itself. Such a line is a diagnostic ("fixed") as soon as
+  it is edited, and |:write| refuses to save it. Rename one of them in the
+  remote's own app (the entries in them work as usual, and the folder can
+  be copied).
+- Copy a directory that holds entries sharing a name (one of them would be
   lost).
-- Open a folder of a repeated name, when the rclone backend has no option
-  that makes a folder the root (drive's root_folder_id), or when the
-  folder is a Drive shortcut (its ID is two IDs, which root_folder_id does
-  not take).
+- Open a folder of a repeated name, when the type of the rclone backend
+  has no root_folder_id option (drive has it), or when the folder is a
+  Drive shortcut.
 
 ==============================================================================
 SPEED                                              *goda-filer-rclonefs-speed*
@@ -144,9 +142,6 @@ A listing kept is not used:
 A change made elsewhere shows after 5 seconds, or when read again. Whether
 the destination of a write is free is always asked of the remote, not of a
 listing kept, so a file made elsewhere is never written over.
-
-A directory is copied 4 files at once. A remote that can copy on the
-server copies there.
 
 For a directory that takes a while to read (|goda-filer-loading|), a
 remote that answers a listing in pages (Google Drive, OneDrive, Dropbox, S3

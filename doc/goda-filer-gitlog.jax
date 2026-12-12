@@ -21,8 +21,8 @@ goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/gitlog
 	gittree:{dir}:{rev}	コミットのツリー全体
 	gitdiff:{dir}:{rev}	コミットで変わったファイルだけ
 
-一覧（gitlog:）は編集して保存すると履歴を書き換える（git rebase -i と同じこ
-と）。gittree: と gitdiff: は読むだけ。
+{dir} は作業ツリーのどこでもよい。一覧（gitlog:）は編集して保存すると履歴を
+書き換える。gittree: と gitdiff: は読むだけ。
 
 ==============================================================================
 SETUP                                                *goda-filer-gitlog-setup*
@@ -62,14 +62,12 @@ USAGE                                                *goda-filer-gitlog-usage*
 チ・タグが後ろに出る。コミットはディレクトリで、その場で開く
 （|<Plug>(goda-filer-expand)|）とそのコミットで変わったファイルが出る。コミッ
 トの行で |<Plug>(goda-filer-open)| を使うと、そのツリー（gittree:）を開く。
+gitdiff: は spec で開く（|goda_filer#open()|）。
 gittree: と gitdiff: で root より上に行くと（|<Plug>(goda-filer-parent)|）、一
 覧のそのコミットに戻る。変わったファイルには `git diff --name-status` の文字
 （最初の親と比べる）が出る。ファイルを開くとそのコミットの中身を読む（書き戻せ
 ない）。ホバー（|goda-filer-lsp|）にはコミットのハッシュ・作者・日付・メッセー
 ジが出る。色は |goda-filer-git-highlights|。
-
-Lua のプラグイン（|goda-filer-plugins|）の icon には、コミットの項目が kind
-"commit" として渡る。
 
 ==============================================================================
 REWRITE                                            *goda-filer-gitlog-rewrite*
@@ -87,10 +85,15 @@ REWRITE                                            *goda-filer-gitlog-rewrite*
 	コミットの行を消す			そのコミットを落とす
 	ファイルの行を消す			その変更を落とす
 
-次のものは保存の前に止まる。空の件名、新しいコミットやファイルの行、パスの
-変わる置き方、変更の残らないコミット、書き換える範囲のマージ、rebase などの
-途中、変更が当たらないもの。push 済みのコミットの書き換えは、
-|g:goda_filer_confirm| によらず確認のウィンドウで警告する
+ディレクトリの行は、中の変更ごとファイルの行と同じく移す・落とす。移す先の
+コミットにそのパスのディレクトリの行が無ければ、ディレクトリの行を新しく書い
+てその中に置く。
+
+次のものは保存の前に止まる。空の件名、fixup で中に置いたコミットの件名の書き
+換え、行の複製、新しいコミットやファイルの行、一番上のファイルの行、パスの変
+わる置き方、変更の残らないコミット、全部のコミットを落とすこと、書き換える範
+囲のマージ、rebase などの途中、変更が当たらないもの。push 済みのコミットの書
+き換えは、|g:goda_filer_confirm| によらず確認のウィンドウで警告する
 （|goda-filer-gitlog-setup| の Pushed）。
 
 保存すると HEAD のブランチを新しいコミットに移し、元の HEAD を ORIG_HEAD に

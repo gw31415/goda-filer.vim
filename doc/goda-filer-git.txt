@@ -47,7 +47,7 @@ work tree).
 	?	Untracked (??)				GodaFilerGitUntracked
 	!	Conflict (with U, AA, DD)		GodaFilerGitConflict
 	D	X or Y is D				GodaFilerGitDeleted
-	X	Staged only (Y blank; the letter X)	GodaFilerGitStaged
+	X	Staged only (Y blank; shows X's letter)	GodaFilerGitStaged
 	A	X is A					GodaFilerGitAdded
 	M	Anything else				GodaFilerGitModified
 
@@ -58,9 +58,8 @@ files get no mark.
 HIGHLIGHTS                                         *goda-filer-git-highlights*
 
 The highlight groups that the built-in Git plugins (plugins/git, gitstatus,
-gitlog) use. Each is a default link to the group below; color schemes and
-your own settings take precedence. Vim has no Diagnostic* groups, so the
-groups linked to them get no color unless you link them yourself.
+gitlog) use. Their links work as in |goda-filer-highlights| (Diagnostic* in
+Vim too).
 
 Group				Link		Used for ~
 *hl-GodaFilerGitModified*	DiagnosticWarn	Modified

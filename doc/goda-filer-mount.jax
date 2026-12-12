@@ -22,13 +22,14 @@ goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/mount 
 
 Linux は FUSE（fusermount3 か fusermount と /dev/fuse が要る）、macOS は
 localhost の NFS サーバーを使い、どちらも root の権限は要らない。Windows では
-マウントできない。どこを root にマウントし、いつ外すかは、呼ぶ側がいつも指定
-する。
+マウントできない。どこを root にマウントし、いつ外すかは、マウントするたびに
+指定する（|goda_filer.mount.open()|）。
 
 ファイラで書けない項目（読み取り専用のバックエンドや項目）は、マウントの中で
 も書けない。ラベルのバックエンド（gitstatus:・gitlog:）は読み取り専用でマウ
-ントする。消したものはファイラと同じゴミ箱（|goda-filer-trash|）へ行く。ファ
-イラと違い、確認は出ず、アプリの保存のために既にあるファイルを上書きする。
+ントする。消したもののうちローカルのパスのある項目は、mount.Run に渡したゴミ
+箱（|goda-filer-trash|）があればそこへ行く。ファイラと違い、確認は出ず、アプ
+リの保存のために既にあるファイルを上書きする。
 
 1 つのフォルダに同じ名前の項目がいくつもあるとき（Google Drive、
 |goda-filer-rclonefs-same-name|）、マウントの中ではどれも spec と同じ
@@ -70,9 +71,9 @@ mount.path({target}, {opts}, {cb})
 	{opts}.root: マウントする spec。{target} かその上の spec。ファイルを
 	root にすると、そのファイルだけが見えるディレクトリになる。
 	{opts}.keep: いつ外すか。"nvim"（この Neovim が終わるまで）、時間
-	（"10m"・"30s"・"2h"、数なら秒。中のファイルが使われなくなってその時
-	間で外す）、"unmount"（unmount() まで）。同じ root を何度もマウントす
-	ると、いちばん長いものまで残る。
+	（"10m"・"30s"・"2h"、数なら秒。中のファイルが最後に使われてから（使
+	われなければマウントしてから）その時間で外す）、"unmount"（unmount()
+	まで）。同じ root を何度もマウントすると、いちばん長いものまで残る。
 
                                                      *goda_filer.mount.list()*
 mount.list()
@@ -97,19 +98,15 @@ mount.unmount_all()
                                                          *goda-filer-mount-gx*
 ローカルのパスの無い項目もマウントして開く |gx| の例（既定の |gx| は
 |<Plug>(goda-filer-system-open)| で、ローカルのパスのある項目だけを開く）。
-ファイラのバッファのキーなので、|FileType| の autocmd で割り当てる。 >lua
-	vim.api.nvim_create_autocmd('FileType', {
-	  pattern = 'goda_filer',
-	  callback = function(a)
-	    vim.keymap.set('n', 'gx', function()
-	      local e = require('goda_filer').entry()
-	      if e then
-	        local mount = require('goda_filer.mount')
-	        mount.open(e, { root = e.spec, keep = 'nvim' })
-	      end
-	    end, { buffer = a.buf })
-	  end,
-	})
+ftplugin の既定のキーより後に割り当てるため、after/ftplugin/goda_filer.lua に
+書く。 >lua
+	vim.keymap.set('n', 'gx', function()
+	  local e = require('goda_filer').entry()
+	  if e then
+	    local mount = require('goda_filer.mount')
+	    mount.open(e, { root = e.spec, keep = 'nvim' })
+	  end
+	end, { buffer = true })
 <
 
 ==============================================================================
@@ -123,8 +120,8 @@ MOUNTS                                                     *goda-filer-mounts*
 
 行は、マウントした元の spec の root を入れ子に持つ（|goda-filer-nest|）。開
 くとその場に元の spec の中身（マウントしたディレクトリではない）が出て、ほか
-のバッファと同じく編集して保存できる。行に入るとその root を開き、その親は
-この一覧に戻る。
+のバッファと同じく編集して保存できる（ラベルのバックエンドのものは見せるだ
+け）。行に入るとその root を開き、その親はこの一覧に戻る。
 
 行を消して保存するとそのマウントを外す（開いているファイルがあっても。入れ
 子の中身は消さない）。行を足す・書き換える・移すことはできない。一覧は自分
@@ -145,7 +142,7 @@ User GodaFilerUnmount
 ==============================================================================
 VIM                                                     *goda-filer-mount-vim*
 
-Vim（|goda-filer-vim|）でも使える。mount.open() は macOS では open、ほかで
-は xdg-open で開く。
+Vim（|goda-filer-vim|）でも使える。keep の "nvim" は、Vim ではその Vim が終わ
+るまで。|goda-filer-mount-gx| の例は Neovim 用。
 
  vim:tw=78:ts=8:noet:ft=help:norl:
