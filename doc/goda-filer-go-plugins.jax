@@ -46,6 +46,7 @@ zip ファイルの中を読み取り専用で見せるバックエンド（開�
 		"context"
 		"io"
 		"io/fs"
+		"path/filepath"
 		"strings"
 		"sync"
 
@@ -62,6 +63,9 @@ zip ファイルの中を読み取り専用で見せるバックエンド（開�
 			path string) (backend.Root, error) {
 			file, dir, _ := strings.Cut(path, ".zip:")
 			file = strings.TrimSuffix(file, ".zip") + ".zip"
+			if abs, err := filepath.Abs(file); err == nil {
+				file = abs
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			z, ok := opened[file]
@@ -224,7 +228,8 @@ Entry のフィールド:
 	Size		分からなければ -1 にする（0 にしない。コピーでは Put
 			の h.Size として渡る）
 	Fixed		真なら、項目そのものは名前を変えたり動かしたり消したり
-			できない（中身は変えられる）
+			できない（中身は変えられる）。Stat と List で同じ値を
+			返す
 	LinkDir		Type は Symlink のままにする（Stat もリンクをたどらな
 			い）。真なら、このシンボリックリンクをディレクトリとし
 			て見せ、開くとそのパスで List を呼ぶ。コピーと削除では
@@ -261,8 +266,8 @@ Entry のフィールド:
   h.Mode が 0、h.ModTime がゼロ値なら、指定なしとして扱う。ファイルのバッファ
   を書くときは p の親が無いこともある（エラーを返してよい）。返す Entry は空
   でもよい。
-- 保存の途中で、ファイラは ".goda-filer-" で始まる名前の一時的な項目を作り、
-  Move で置き直すことがある。この名前も受け付ける。
+- 保存の途中で、ファイラは ".goda-filer-" で始まる名前の項目を一時的に作る
+  ことがある。この名前も受け付ける。
 
 任意の機能:
 
@@ -295,9 +300,10 @@ backend.Mark のフィールド:
 	Kind		項目の種類。Lua のアイコンのプラグインに kind として渡
 			る（|goda-filer-plugins|）
 
-バックエンドは自分の項目に SelfMarker（Marks）で印を付けられる。Marks はす
-ぐ返す。エラーは、印が無いのと同じに扱われる。同じ項目に SelfMarker とマー
-カー（plugins.Marker）の両方が印を付けたら、SelfMarker の印だけが使われる。
+バックエンドは自分の項目に SelfMarker（Marks(ctx, dir, names)。names の名前
+をキーにして返す）で印を付けられる。Marks はすぐ返す。エラーは、印が無いの
+と同じに扱われる。同じ項目に SelfMarker とマーカー（plugins.Marker）の両方
+が印を付けたら、SelfMarker の印だけが使われる。
 
 ------------------------------------------------------------------------------
 ラベルと Editor                                 *goda-filer-go-plugins-editor*
@@ -352,7 +358,7 @@ Item のフィールド:
 
 - Guide: Choices(ctx, p) は項目 p に付けられるラベル（Choice）を返す。
   Describe(ctx, p, text) は、行の文字列が text になっている項目 p の説明
-  （Markdown）を返す。
+  （Markdown）を返す。Describe の ctx は取り消されないので、すぐ返す。
 - Completer: Complete(ctx, dir, text) は新しい行の補完で、行の文字列全体を置
   き換える候補を返す。dir はその行が入るディレクトリ（まだ無いこともあ
   る）、text はカーソルまでの文字列。more が真なら、エディタは入力が進むたびに
