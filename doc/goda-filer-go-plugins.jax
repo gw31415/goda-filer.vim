@@ -296,7 +296,8 @@ backend.Mark のフィールド:
 	Prefix、PrefixGroup
 			行の文字列の前に出す文字列とハイライトのグループ
 	Spans		行の文字列（名前かラベル）の先頭から数えたバイトの範囲
-			[Col, End) と、そのハイライトのグループ
+			[Col, End) と、そのハイライトのグループ（リンク、実行
+			ファイル、変えた行には付かない）
 	NameGroup	Labeled のバッファで、行の後ろに出す名前のハイライ
 			トのグループ
 	Kind		項目の種類。Lua のアイコンのプラグインに kind として渡
@@ -360,7 +361,8 @@ Item のフィールド:
 
 - Guide: Choices(ctx, p) は項目 p に付けられるラベル（Choice）を返す。
   Describe(ctx, p, text) は、行の文字列が text になっている項目 p の説明
-  （Markdown）を返す。Describe の ctx は取り消されないので、すぐ返す。
+  （Markdown）を返す。ホバーで呼ばれる Describe の ctx は取り消されないので、
+  すぐ返す。
 - Completer: Complete(ctx, dir, text) は新しい行の補完で、行の文字列全体を置
   き換える候補を返す。dir はその行が入るディレクトリ（まだ無いこともあ
   る）、text はカーソルまでの文字列。more が真なら、エディタは入力が進むたびに
