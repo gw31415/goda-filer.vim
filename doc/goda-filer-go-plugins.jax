@@ -37,8 +37,8 @@ godafiler.Options に並べる値である。
 ==============================================================================
 EXAMPLE                                        *goda-filer-go-plugins-example*
 
-zip ファイルの中を読み取り専用で見せるバックエンド（開いた zip は読み直さな
-い）。spec は "zip:/path/to/a.zip:dir"。 >go
+zip ファイルの中を読み取り専用で見せるバックエンド（開いた zip は読み直さず、
+IsFresh も見ない）。spec は "zip:/path/to/a.zip:dir"。 >go
 	package zipfiler
 
 	import (
@@ -233,7 +233,7 @@ Entry のフィールド:
 	LinkDir		Type は Symlink のままにする（Stat もリンクをたどらな
 			い）。真なら、このシンボリックリンクをディレクトリとし
 			て見せ、開くとそのパスで List を呼ぶ。コピーと削除では
-			リンクそのものを扱う
+			リンクそのものを扱う。Stat と List で同じ値を返す
 	ReadOnly	書き込めるバックエンドの中の、書き込めないファイル、ま
 			たは中身を変えられないディレクトリ。Stat と List で同
 			じ値を返す
@@ -272,11 +272,13 @@ Entry のフィールド:
 任意の機能:
 
 - Mover（Move）、Copier（Copy）: src は項目 1 つ（ディレクトリは中身ごと）。
-  呼ばれるとき dst は無く、その親はある。
+  呼ばれるとき dst は無く、その親はある。Copy にはシンボリックリンクも渡る（リ
+  ンクのままコピーするか、backend.ErrNotSupported を返す）。
 - Purger（RemoveAll）: ディレクトリを中身ごと消す。
 - Localizer（LocalPath）: 項目そのもののローカルのパスを返す（写しのパスは
   返さない）。まだ無いパスにも返す。パスがあれば、ファイラから開いたファイル
-  はそのパスの普通のバッファになる。
+  はそのパスの普通のバッファになる。その書き込みは Put を通らず、Info.ReadOnly
+  も Entry.ReadOnly も効かない。
 - Linker（Readlink）、Symlinker（Symlink）: ファイラが Open と Put でコピー
   するとき、コピー元に Linker、コピー先に Symlinker があれば、シンボリック
   リンクをリンクのままコピーする。どちらかが無ければ、ファイルへのリンクは
