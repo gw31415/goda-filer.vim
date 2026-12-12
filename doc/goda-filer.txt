@@ -279,12 +279,12 @@ it ("name@ID" in rclone). An edit whose save would leave two entries of
 one name in one directory is refused like the other edits that cannot be
 saved ("duplicate", "exists"). Two that are there already can stay.
 
-Where the backend gives its entries IDs (rclone, on a remote whose
-folders can hold two entries of one name, such as Google Drive), a line is of the entry
-it showed, by its ID. When another entry has its path by the time it is
-saved (the entry shown renamed or deleted outside the filer, another of
-its name there now), renaming, moving or deleting the line is refused
-("changed"): read the buffer again (|:edit!|).
+Where the backend gives its entries IDs (rclone, on a remote whose folders can
+hold two entries of one name, such as Google Drive), a line is of the entry it
+showed, by its ID. When another entry has its path by the time it is saved
+(the entry shown renamed or deleted outside the filer, another of its name
+there now), renaming, moving or deleting the line is refused ("changed"): read
+the buffer again (|:edit!|).
 
 The buffer of a file holds the entry it read, by its ID. A save that
 renames or moves that entry renames the buffer, whatever name the buffer
