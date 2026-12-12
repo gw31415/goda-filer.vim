@@ -28,12 +28,11 @@ API はまだ固まっておらず、予告なく変わる。
 Go のプラグインは、設定のモジュール（|goda-filer-config|）の main.go が
 godafiler.Options に並べる値である。
 
-	Backends	map[string]backend.Opener。キーは domain（英小文字で
-			始まり、英小文字、数字、"-"、"_" から成る）
+	Backends	map[string]backend.Opener。キーは domain
 	Trashes		[]plugins.Trash。消す項目は、並べた順にゴミ箱に聞き、
 			最初に受けたものに入れる。どれも受けなければ完全に消す
-	Markers		[]plugins.Marker。全部に聞く。同じ項目に 2 つが印を付
-			けたら先のものを使う
+	Markers		[]plugins.Marker。同じ項目に 2 つが印を付けたら先のも
+			のを使う
 
 ==============================================================================
 EXAMPLE                                        *goda-filer-go-plugins-example*
@@ -172,7 +171,8 @@ spec と Root                                      *goda-filer-go-plugins-root*
   るようにする。
 - OpenRoot は何度も呼ばれるので、すぐ返す。
 - domain と Key が同じ root は 1 つのバックエンドとして扱われるので、同じ
-  Key には同じバックエンドを返す。
+  Key には同じバックエンドを返し、同じ場所を指す spec には、書き方が違っても
+  同じ Key を返す。
 
 ------------------------------------------------------------------------------
 必須のメソッド                                 *goda-filer-go-plugins-methods*
@@ -214,11 +214,15 @@ Entry のフィールド:
 			リの中のどの Name とも Ref とも違う値にする。付けなけ
 			れば、その名前の項目は出ない。付けた項目は、どのメソッ
 			ドでもパスの中で Ref で呼ばれる。2 つ以上の項目が持つ
-			Name で呼ばれたら fs.ErrExist を包んだエラーを返す
+			Name で呼ばれたら fs.ErrExist を包んだエラーを返す。
+			名前の重なりが無くなっても、その項目がある間は Ref で
+			呼べるようにする
 	ID		名前やパスが変わっても同じ項目を指し、バックエンドの中
 			でほかの項目と重ならない値。あれば、ファイラは行やバッ
-			ファが示した項目と同じかをこれで確かめる。Stat、List、
-			Put で同じ値を返す
+			ファが示した項目と同じかをこれで確かめる。Stat と List
+			で同じ値を返す（Put が Entry を返すなら、その ID も）
+	Size		分からなければ -1 にする（0 にしない。コピーでは Put
+			の h.Size として渡る）
 	Fixed		真なら、項目そのものは名前を変えたり動かしたり消したり
 			できない（中身は変えられる）
 	LinkDir		Type は Symlink のままにする（Stat もリンクをたどらな
@@ -253,9 +257,12 @@ Entry のフィールド:
 	}
 <
 - Put: h.Overwrite が偽で p があれば fs.ErrExist を包んだエラーを返す。
-  h.Mode が 0、h.ModTime がゼロ値なら、指定なしとして扱う。ファイルのバッ
-  ファを書くときは p の親が無いこともある（エラーを返してよい）。返す Entry
-  は空でもよい。
+  h.Overwrite が真でも p が無いことがある（そのときは作る）。h.Size が -1、
+  h.Mode が 0、h.ModTime がゼロ値なら、指定なしとして扱う。ファイルのバッファ
+  を書くときは p の親が無いこともある（エラーを返してよい）。返す Entry は空
+  でもよい。
+- 保存の途中で、ファイラは ".goda-filer-" で始まる名前の一時的な項目を作り、
+  Move で置き直すことがある。この名前も受け付ける。
 
 任意の機能:
 
@@ -363,7 +370,7 @@ Choice.Meaning が空なら、Guide の Choice ではファイラが Describe �
 - Nester.Nest(p) は p が持つ root の spec を、1 通りの書き方で返す。
 - LocalNester.NestLocal(p) はローカルのディレクトリの絶対パスを返す（spec
   ではない）。ファイラは、LocalRoot(dir) が ok を返す backend.LocalOpener
-  の domain でそれを開く。そういう opener がちょうど 1 つでなければ開けない。
+  の domain でそれを開く。
   ローカルのファイルの opener を包む opener は LocalOpener も実装し、受け持た
   ない dir には ok を偽で返す。
 - バックエンドはどちらか 1 つだけを持つ。
