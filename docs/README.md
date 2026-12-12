@@ -3,7 +3,7 @@
 English notes for AI agents working on goda-filer.vim. Users read
 `README.md` / `README.ja.md` and `:help goda-filer` (`doc/goda-filer.txt`,
 `doc/goda-filer.jax`) instead, and Go plugin authors read
-`:help goda-filer-go-plugins` (`doc/goda-filer-go-plugins.jax`).
+`:help goda-filer-go-plugins` (`doc/goda-filer-go-plugins.txt`, `.jax`).
 Authority: code, then the help, then these notes; fix a note that
 disagrees with the code.
 

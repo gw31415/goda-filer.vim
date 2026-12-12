@@ -1,0 +1,463 @@
+*goda-filer-go-plugins.txt*	Write Go plugins for goda-filer
+
+Author:  gw31415
+License: Apache-2.0
+
+==============================================================================
+CONTENTS                                      *goda-filer-go-plugins-contents*
+
+INTRODUCTION			|goda-filer-go-plugins|
+EXAMPLE				|goda-filer-go-plugins-example|
+BACKEND				|goda-filer-go-plugins-backend|
+  Spec and Root			  |goda-filer-go-plugins-root|
+  Required methods		  |goda-filer-go-plugins-methods|
+  Optional capabilities and As	  |goda-filer-go-plugins-as|
+  Writing			  |goda-filer-go-plugins-write|
+  Marks				  |goda-filer-go-plugins-marks|
+  Labels and Editor		  |goda-filer-go-plugins-editor|
+  Completion and hover		  |goda-filer-go-plugins-completion|
+  Linking to other roots	  |goda-filer-go-plugins-neighbor|
+  Listing in parts		  |goda-filer-go-plugins-pager|
+TRASHES AND MARKERS		|goda-filer-go-plugins-trash|
+
+==============================================================================
+INTRODUCTION                                           *goda-filer-go-plugins*
+
+The API is not settled yet and changes without notice.
+
+A Go plugin is a value that main.go of the configuration module
+(|goda-filer-config|) puts in godafiler.Options.
+
+	Backends	map[string]backend.Opener. The key is the domain
+	Trashes		[]plugins.Trash. An entry to delete is offered to the
+			trashes in order and goes into the first that takes
+			it. If none takes it, it is deleted for good
+	Markers		[]plugins.Marker. When two mark the same entry, the
+			earlier one is used
+
+==============================================================================
+EXAMPLE                                        *goda-filer-go-plugins-example*
+
+A backend that shows the inside of a zip file, read-only (it does not read an
+opened zip again, nor look at IsFresh). The spec is "zip:/path/to/a.zip:dir".
+>go
+	package zipfiler
+
+	import (
+		"archive/zip"
+		"context"
+		"io"
+		"io/fs"
+		"path/filepath"
+		"strings"
+		"sync"
+
+		"github.com/gw31415/goda-filer.vim/backend"
+	)
+
+	var (
+		mu     sync.Mutex
+		opened = map[string]*zipFS{}
+	)
+
+	func Opener() backend.Opener {
+		return backend.OpenerFunc(func(ctx context.Context,
+			path string) (backend.Root, error) {
+			file, dir, _ := strings.Cut(path, ".zip:")
+			file = strings.TrimSuffix(file, ".zip") + ".zip"
+			if abs, err := filepath.Abs(file); err == nil {
+				file = abs
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			z, ok := opened[file]
+			if !ok {
+				r, err := zip.OpenReader(file)
+				if err != nil {
+					return backend.Root{}, err
+				}
+				z = &zipFS{r: r, name: file}
+				opened[file] = z
+			}
+			return backend.Root{B: z, Key: file + ":",
+				Dir: backend.Clean(dir)}, nil
+		})
+	}
+
+	type zipFS struct {
+		r    *zip.ReadCloser
+		name string
+	}
+
+	func (z *zipFS) Info() backend.Info {
+		return backend.Info{Name: "zip " + z.name}
+	}
+
+	func fsPath(p string) string {
+		if p == "" {
+			return "."
+		}
+		return p
+	}
+
+	func entryOf(fi fs.FileInfo) backend.Entry {
+		e := backend.Entry{Name: fi.Name(), Type: backend.File,
+			Size: fi.Size(), ModTime: fi.ModTime(),
+			Mode: fi.Mode()}
+		if fi.IsDir() {
+			e.Type, e.Size = backend.Dir, -1
+		}
+		return e
+	}
+
+	func (z *zipFS) Stat(ctx context.Context,
+		p string) (backend.Entry, error) {
+		fi, err := fs.Stat(z.r, fsPath(p))
+		if err != nil {
+			return backend.Entry{}, err
+		}
+		return entryOf(fi), nil
+	}
+
+	func (z *zipFS) List(ctx context.Context,
+		dir string) ([]backend.Entry, error) {
+		des, err := fs.ReadDir(z.r, fsPath(dir))
+		if err != nil {
+			return nil, err
+		}
+		es := make([]backend.Entry, 0, len(des))
+		for _, de := range des {
+			fi, err := de.Info()
+			if err != nil {
+				return nil, err
+			}
+			es = append(es, entryOf(fi))
+		}
+		return es, nil
+	}
+
+	func (z *zipFS) Open(ctx context.Context,
+		p string) (io.ReadCloser, error) {
+		return z.r.Open(fsPath(p))
+	}
+<
+Add it to Backends in the configuration module. >go
+	"zip": zipfiler.Opener(),
+<
+If you also distribute it as a Vim plugin, put go.mod at the top of the
+repository. Otherwise the code the plugin manager installed is not used, and
+the build uses the version in the configuration's go.mod
+(|g:goda#workspace|).
+
+==============================================================================
+BACKEND                                        *goda-filer-go-plugins-backend*
+
+------------------------------------------------------------------------------
+Spec and Root                                     *goda-filer-go-plugins-root*
+
+The filer splits a spec (|goda-filer-spec|) at the first ":" and passes the
+rest to the backend.Opener registered for that domain. >go
+	type Opener interface {
+		OpenRoot(ctx context.Context, path string) (Root, error)
+	}
+
+	type Root struct {
+		B   Backend
+		Key string
+		Dir string
+	}
+<
+- Dir is the path in B that the spec points to. Besides the directory a
+  buffer shows, it may be a file or a path that does not exist yet (a new
+  file to write). OpenRoot returns an error only when the root itself cannot
+  be opened, not when only Dir is missing.
+- The one way to write the spec (|goda_filer.resolve()|) is
+  "domain:" + Key + Dir.
+- The spec of an entry is made the same way and passed to OpenRoot again
+  when it is opened. When Key joined with a path p is passed to OpenRoot,
+  return a Root with the same Key and p as Dir.
+- OpenRoot is called often, so return quickly.
+- Roots with the same domain and Key are taken as one backend: return the
+  same backend for the same Key, and the same Key for specs that point to
+  the same place, however they are written.
+
+------------------------------------------------------------------------------
+Required methods                               *goda-filer-go-plugins-methods*
+>go
+	type Backend interface {
+		Info() Info
+		Stat(ctx context.Context, p string) (Entry, error)
+		List(ctx context.Context, dir string) ([]Entry, error)
+		Open(ctx context.Context, p string) (io.ReadCloser, error)
+	}
+<
+- Stat returns an Entry of Type backend.Dir for "" (the top). For a path
+  that does not exist it returns an error wrapping fs.ErrNotExist.
+
+A path is relative to the top of the backend, separated by "/", with no "/"
+at either end, and holds no "." or ".." (the form of backend.Clean). Return
+Root.Dir in this form too.
+
+When backend.IsFresh(ctx) is true, Stat, List and ListPages return what is
+there now, not what the backend remembers having read.
+
+Write OpenRoot and the methods of backends, trashes and markers so that they
+may be called from several goroutines at once. Info is called each time a
+line is drawn, so return quickly.
+
+Fields of Info:
+
+	ReadOnly	cannot be changed now, even with a Writer or Editor
+	Cheap		changes are fast and stay on this machine. Used to
+			decide whether a save may skip confirmation
+			(|g:goda_filer_confirm|)
+	Ordered		shown in the order of List. If false, the filer sorts
+
+Fields of Entry:
+
+	Name		holds no "/". Entries whose names hold a line break
+			(CR, LF) or NUL, or are not UTF-8, are not shown
+	Ref		in a directory that can hold two or more entries of
+			one name, the name in paths given to each entry of
+			that name. Make it unlike every Name and Ref in the
+			directory. Without it, entries of that name are not
+			shown. With it, every method gets the entry by its Ref
+			in paths. Called with a Name that two or more entries
+			have, return an error wrapping fs.ErrExist. Keep the
+			Ref working while the entry is there, even after its
+			name no longer repeats
+	ID		a value that points to the same entry when its name or
+			path changes, and to no other entry of the backend.
+			With it, the filer checks that an entry is the one a
+			line or buffer showed. Return the same value from Stat
+			and List (and from Put, if it returns an Entry)
+	Size		-1 when unknown (not 0: a copy passes it to Put as
+			h.Size)
+	Fixed		if true, the entry itself cannot be renamed, moved or
+			removed (what it holds can change). Return the same
+			value from Stat and List
+	LinkDir		keep Type as Symlink (Stat does not follow the link
+			either). If true, the symlink is shown as a directory,
+			and opening it calls List with its path. Copy and
+			delete handle the link itself. Return the same value
+			from Stat and List
+	ReadOnly	in a writable backend, a file that cannot be written
+			or a directory whose contents cannot change. Return
+			the same value from Stat and List
+	Hidden		not shown until the user asks. The backend also
+			decides whether dot files are hidden
+
+------------------------------------------------------------------------------
+Optional capabilities and As                        *goda-filer-go-plugins-as*
+
+The filer looks for optional capabilities with backend.As[T](b). For a
+capability b lacks, As looks in the backends b wraps (Unwrap() of
+backend.Wrapper), in order.
+
+- A wrapper that changes neither paths nor entries only needs the 4
+  required methods and Unwrap: the optional capabilities of what it wraps
+  are used as they are.
+- A wrapper that changes paths or entries implements the capabilities it
+  keeps itself, and hides the rest with Hides(c reflect.Type) of
+  backend.Hider. c is the type of the capability's interface.
+
+------------------------------------------------------------------------------
+Writing                                          *goda-filer-go-plugins-write*
+>go
+	type Writer interface {
+		Put(ctx context.Context, p string, r io.Reader,
+			h PutHint) (Entry, error)
+		Mkdir(ctx context.Context, dir string) error
+		Remove(ctx context.Context, p string) error
+	}
+<
+- Put: if h.Overwrite is false and p exists, return an error wrapping
+  fs.ErrExist. p may be missing even when h.Overwrite is true (then make
+  it). Take h.Size of -1, h.Mode of 0 and a zero h.ModTime as not given.
+  When a file buffer is written, the parent of p may be missing (an error
+  is fine). The Entry returned may be empty.
+- During a save, the filer may make entries for a while with names that
+  start with ".goda-filer-". Accept these names too.
+
+Optional capabilities:
+
+- Mover (Move), Copier (Copy): src is one entry (a directory with its
+  contents). When they are called, dst does not exist and its parent does.
+  Copy also gets symlinks (copy them as links, or return
+  backend.ErrNotSupported).
+- Purger (RemoveAll): removes a directory with its contents.
+- Localizer (LocalPath): returns the local path of the entry itself (not of
+  a copy). Return it also for paths that do not exist yet. With a path, a
+  file opened from the filer becomes a plain buffer of that path. Its writes
+  do not go through Put, and neither Info.ReadOnly nor Entry.ReadOnly
+  applies.
+- Linker (Readlink), Symlinker (Symlink): when the filer copies through
+  Open and Put, and the source has a Linker and the destination a
+  Symlinker, a symlink is copied as a link. Without either, a link to a
+  file copies its contents, and copying a link to a directory fails.
+
+When Move, Copy or RemoveAll returns backend.ErrNotSupported, the filer goes
+on the way it does without that capability.
+
+------------------------------------------------------------------------------
+Marks                                            *goda-filer-go-plugins-marks*
+
+Fields of backend.Mark:
+
+	Text, Group	text shown after the line, and its highlight group
+	Prefix, PrefixGroup
+			text shown before the line's text, and its highlight
+			group
+	Spans		byte ranges [Col, End) counted from the start of the
+			line's text (the name or the label), and their
+			highlight groups (not applied to links, executables or
+			changed lines)
+	NameGroup	in a Labeled buffer, the highlight group of the name
+			shown after the line
+	Kind		the kind of the entry. Passed as kind to Lua icon
+			plugins (|goda-filer-plugins|)
+
+A backend can mark its own entries with SelfMarker (Marks(ctx, dir, names),
+returning marks keyed by the names in names). Marks returns quickly. An error
+is taken as no marks. When both a SelfMarker and a marker (plugins.Marker)
+mark the same entry, only the SelfMarker's mark is used.
+
+------------------------------------------------------------------------------
+Labels and Editor                               *goda-filer-go-plugins-editor*
+
+The lines of a backend with Info.Labeled show Entry.Label
+(|goda-filer-labeled|). A Labeled buffer is read-only unless the backend is
+an Editor.
+
+An Editor takes the whole buffer and saves it itself (saving a directory
+buffer does not use Writer).
+>go
+	type Editor interface {
+		Check(ctx context.Context, e Edit,
+			quick bool) ([]Change, []Problem)
+		Apply(ctx context.Context, e Edit) error
+	}
+<
+- Check returns what a save would do (Change), and reasons that stop the
+  save or warnings (Problem). It must change nothing. When quick is true it
+  is called during editing, so return quickly; the Changes are not used
+  then.
+- Apply is called only when a Check with quick false returned one Change or
+  more and no problem that stops the save. Without a Change, no warning is
+  shown on save either.
+
+Fields of Edit:
+
+	Root		the directory the buffer shows
+	Items		the lines (Item), in buffer order
+	Gone		paths of entries that were in the buffer and are on no
+			line now. Entries not shown, such as those in a closed
+			directory, are not in it (they were not deleted). When
+			an open directory is deleted with its lines, both the
+			directory and the entries in it are in it
+	Trash		the trash of the user's configuration (EditTrash).
+			When Apply deletes an entry and Trash.Takes(p) is
+			true, call Trash.Trash(ctx, p) instead of deleting it.
+			nil when no trash is configured
+
+Fields of Item:
+
+	Path		the entry's path when read. "" for a new line. When a
+			line is duplicated, two or more Items have the same
+			Path
+	At		the current place: the At of the parent line (the line
+			this one is indented under), or Root if none, joined
+			with the name. The name is the entry's name for an
+			existing entry of a Labeled backend, else the text
+			typed
+	Parent		the index of the parent line in Items, or -1
+	Dir		whether it is a directory. For a new line, whether it
+			ends with "/"
+	Label		the line's text (with the following lines of a
+			multi-line label)
+	Old		the label when read. "" for a new line
+
+------------------------------------------------------------------------------
+Completion and hover                        *goda-filer-go-plugins-completion*
+
+- Guide: Choices(ctx, p) returns the labels (Choice) entry p can take.
+  Describe(ctx, p, text) returns a description (Markdown) of entry p with
+  text as its line's text. The ctx of Describe called for hover is not
+  cancelled, so return quickly.
+- Completer: Complete(ctx, dir, text) completes a new line, returning
+  candidates that replace the line's whole text. dir is the directory the
+  line goes into (it may not exist yet), and text is the text up to the
+  cursor. If more is true, the editor asks again as typing goes on.
+
+When Choice.Meaning is empty, the filer asks Describe for a Choice of Guide.
+
+------------------------------------------------------------------------------
+Linking to other roots                        *goda-filer-go-plugins-neighbor*
+
+Nesting (Nester, LocalNester): the contents of an entry are another root
+(|goda-filer-nest|). The lines under a nested entry are not in the Edit of
+the backend holding it, even when that backend is an Editor.
+
+- Nester.Nest(p) returns the spec of the root p holds, in the one way to
+  write it.
+- LocalNester.NestLocal(p) returns the absolute path of a local directory
+  (not a spec). The filer opens it with the domain of the
+  backend.LocalOpener whose LocalRoot(dir) returns ok.
+  An opener that wraps the opener of local files also implements
+  LocalOpener, and returns ok false for a dir it does not serve.
+- A backend has only one of the two.
+- The contents of an entry p that holds a root are read from that root,
+  both to show and to copy (List(p) is not called).
+- Nest, NestLocal, Enter and LocalPath are asked again and again for each
+  entry, so return quickly.
+- When an entry that holds a root is deleted in a backend that is not an
+  Editor, the filer does not delete its contents, and deletes the entry the
+  same way as any other (trash, RemoveAll of Purger, Remove).
+
+Neighbor: Enter(p) is the spec of the directory opened instead when entry p
+is opened. Parent() is the spec of the parent of the backend's top (""), and
+the name of the entry in that parent that leads here.
+
+The domain name is chosen by the user's configuration, so do not hard-code
+it in capabilities that return specs (Nest, Enter, Parent). Take it as an
+argument of the function that makes the opener.
+
+------------------------------------------------------------------------------
+Listing in parts                                 *goda-filer-go-plugins-pager*
+>go
+	type Pager interface {
+		ListPages(ctx context.Context, dir string,
+			page func([]Entry) error) error
+	}
+<
+- Put each entry in one call of page only.
+- If page returns an error, stop listing and return that error.
+- List is still called when there is a Pager, so List also returns the
+  whole listing.
+- With Info.Ordered, the entries passed to page, and the order of the
+  calls, follow the order shown.
+
+==============================================================================
+TRASHES AND MARKERS                              *goda-filer-go-plugins-trash*
+>go
+	type Trash interface {
+		Takes(b backend.Backend, p string) bool
+		Trash(ctx context.Context, b backend.Backend, p string) error
+	}
+
+	type Marker interface {
+		Marks(ctx context.Context, b backend.Backend, dir string,
+			names []string) (map[string]backend.Mark, error)
+	}
+<
+- Trash.Takes changes nothing and returns quickly.
+- p may be a directory. Only the topmost directory deleted is passed, so
+  Trash moves it with its contents.
+- Look for optional capabilities of b with backend.As. Get a local path with
+  plugins.LocalPath(b, p).
+- Marker.Marks returns marks (|goda-filer-go-plugins-marks|) keyed by the
+  names in names. An error is taken as no marks.
+- Wrap a slow marker with plugins.Late(m). The listing is shown without
+  waiting long for its marks, and late marks are added afterwards.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:
