@@ -1,4 +1,4 @@
-*goda-filer-rclonefs.txt*	rclone のリモートとアーカイブを開く
+*goda-filer-rclonefs.txt*	goda-filer で rclone のリモートを開く
 
 Author:  gw31415
 License: Apache-2.0
@@ -23,16 +23,16 @@ rclone のリモート（Google Drive・S3・SFTP など）をファイラで開
 リとして開ける。
 
 リモートは rclone のコマンドと同じ設定ファイル（$RCLONE_CONFIG か既定の場所）
-から読むので、`rclone config` で作ったリモートがそのまま使える。操作は rclone
-の operations パッケージを通る。サーバーの上で移す・複製することのできないリ
-モートでは、rclone のコマンドと同じ別のやり方に切り替わる。
+から読むので、`rclone config` で作ったリモートがそのまま使える。サーバーの上
+で移す・複製することのできないリモートでは、rclone のコマンドと同じ別のやり
+方に切り替わる。
 
 ==============================================================================
 SETUP                                              *goda-filer-rclonefs-setup*
 
-設定のモジュール（|goda-filer-config|）の main.go で、domain の名前を付けて
-Backends に入れ、使う種類の rclone のバックエンドを import する。import して
-いない種類のリモートは開けない。 >go
+設定のモジュール（|goda-filer-config|）の main.go に、import と、Backends の
+map の中の次の行を足す。import には使う種類の rclone のバックエンドも入れる。
+import していない種類のリモートは開けない。 >go
 	import (
 		"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 
@@ -41,9 +41,7 @@ Backends に入れ、使う種類の rclone のバックエンドを import す�
 		_ "github.com/rclone/rclone/backend/archive" // zip・squashfs
 	)
 
-	Backends: map[string]backend.Opener{
-		"rclone": rclonefs.Opener(),
-	},
+	"rclone": rclonefs.Opener(),
 <
 既定の config/main.go には入っていない。このヘルプは "rclone" の名前で入れ
 たものとして書く。import できる種類は github.com/rclone/rclone/backend/ の下
@@ -60,25 +58,34 @@ spec は "{domain}:" の後ろに rclone のパスを書く（"remote:path"、
 	rclone::sftp,host=example.com:/srv	設定ファイルに無いリモート
 <
 spec の key（|goda-filer-spec|）はリモートの名前（"gdrive:"）。パスを "/" か
-ら書くとリモートの "/" から開く（sftp の "remote:/srv" は "/srv"、
-"remote:srv" はホームの下の srv）。
+ら書くと key は "gdrive:/" になり、リモートの "/" から開く（sftp の
+"remote:/srv" は "/srv"、"remote:srv" はホームの下の srv）。
 
 アーカイブは rclone の archive バックエンド（上のように import する）で開く。
 ディレクトリを ":archive:" で包むと中のアーカイブがディレクトリとして見
-え、アーカイブそのものを渡すとその中身を開く。 >
+え、アーカイブそのものを渡すとその中身を開く。リモートのものは
+":archive,remote='{リモートのパス}':" と書く。 >
 	rclone::archive:/home/me/dl		~/dl の zip がディレクトリに
 	rclone::archive:/home/me/dl/x.zip	x.zip の中
-	rclone::archive:gdrive:backup		リモートのアーカイブも
+	rclone::archive,remote='gdrive:backup':	リモートの backup の zip も
 <
 rclone はアーカイブを読むが書かないので、中を変える保存は rclone のエラー
-で止まる。初めから読み取り専用のバッファにするには、main.go で ":archive"
-で始まる spec のときに opener を backend.ReadOnly() で包む。
-
+で止まる。初めから読み取り専用のバッファにするには、main.go の "rclone" の行
+を次のようにして、":archive" で始まる spec の root を backend.ReadOnly() で包
+む（import に "context" と "strings" も足す）。 >go
+	"rclone": backend.OpenerFunc(func(ctx context.Context,
+		p string) (backend.Root, error) {
+		r, err := rclonefs.Opener().OpenRoot(ctx, p)
+		if err == nil && strings.HasPrefix(p, ":archive") {
+			r.B = backend.ReadOnly(r.B)
+		}
+		return r, err
+	}),
+<
 隠しファイル（|<Plug>(goda-filer-toggle-hidden)|）は "." で始まる名前。
 
-ファイルにはローカルのパスが無い。ファイラで開くと "goda-filer:///{spec}" と
-いう名前のバッファになり、|:write| で書き戻す（|goda_filer#open_file()|）。
-OS のアプリで開くにはマウントする（|goda-filer-mount|）。ゴミ箱のプラグイン
+ファイルにはローカルのパスが無い（|goda_filer#open_file()|）。OS のアプリで開
+くにはマウントする（|goda-filer-mount|）。ゴミ箱のプラグイン
 （|goda-filer-trash|）はローカルのパスのある項目だけに効くので、消した項目は
 リモートから消える（リモートの側にゴミ箱があれば、その扱いは rclone のバック
 エンドによる）。
@@ -87,25 +94,20 @@ OS のアプリで開くにはマウントする（|goda-filer-mount|）。ゴ�
 SAME NAMES                                     *goda-filer-rclonefs-same-name*
 
 Google Drive のように、1 つのフォルダに同じ名前の項目をいくつも置けるリモー
-トでは、その項目をどれも見せる。そのうちのファイルは、ほかの項目と同じように
-開く・書く・名前を変える・移す・複製する・消すことができる
-（|goda-filer-same-name|）。そのうちのフォルダは開く・複製することができ、
-中の項目はふつうに編集できる（できないことは下に書く）。行には名前がそのまま
-出る。spec とバッファの名前では、そういう項目を "{名前}@{ID}"（ID は
-リモートが項目に付けた ID。その中の "%"・"/"・"@"・制御文字は "%XX" と書く。
-Drive のショートカットの ID にある TAB は "%09"）で表す。 >
+トでは、その項目をどれも見せる。ファイルの扱いは |goda-filer-same-name| にあ
+る。そのうちのフォルダは開く・複製することができ、中の項目はふつうに編集で
+きる（できないことは下に書く）。行には名前がそのまま出る。spec とバッファの
+名前では、そういう項目を "{名前}@{ID}"（ID はリモートが項目に付けた ID。そ
+の中の "%"・"/"・"@"・制御文字は "%XX" と書く）で表す。 >
 	rclone:gdrive:docs/a.txt@1aBcD		2 つある a.txt の 1 つ
 	rclone:gdrive:docs/e@1xYz/b.txt		2 つある e の 1 つの中
 <
 名前だけのパスは、同じ名前の項目のどれも指さない。そこへの書き込みもエラー
-（"exists"）になる。ファイルのバッファは項目を ID で覚えている
-（|goda-filer-same-name|）。保存がその項目の名前を変えるとバッファの名前も変
-わり、バッファの名前がほかの項目のものになったり何も指さなくなったりしたら
-|:write| は断る。"{名前}@{ID}" は、その項目がそのフォルダでその名前である間は
-その項目を指す。もう片方の名前が変わり、名前がその項目だけのものになっても同
-じ。その項目が無くなり、ほかの項目がその名前でいるときは、"{名前}@{ID}" は何
-も指さない。そこへの書き込みは断り、名前に "@{ID}" の付いたファイルやフォルダ
-を作ることはない。
+（"exists"）になる。"{名前}@{ID}" は、その項目がそのフォルダでその名前であ
+る間はその項目を指す。もう片方の名前が変わり、名前がその項目だけのものにな
+っても同じ。その項目が無くなり、ほかの項目がその名前でいるときは、
+"{名前}@{ID}" は何も指さない。そこへの書き込みは断り、名前に "@{ID}" の付い
+たファイルやフォルダを作ることはない。
 
 'isfname' には既定で "@" が無いので、|gf| や <cfile> は "{名前}@{ID}" の "@"
 で切れる。全体を取らせたいときは "@-@" を足す。
@@ -127,9 +129,7 @@ Drive のショートカットの ID にある TAB は "%09"）で表す。 >
 SPEED                                              *goda-filer-rclonefs-speed*
 
 リモートへの問い合わせを減らすため、ディレクトリの一覧を 5 秒のあいだ覚え
-る。ディレクトリを開くときは、そのディレクトリがあるかを親の一覧で確かめて
-から一覧を読み、中のディレクトリに入るときはその一覧で確かめる。覚えた一覧
-は次のときに使わない。
+る。覚えた一覧は次のときに使わない。
 - ファイラを通してその中を変えたとき（作る・移す・消す・書く）。
 - |:edit| と |<Plug>(goda-filer-refresh)| で読み直すとき（いつもリモートに
   聞く）。
@@ -137,15 +137,11 @@ SPEED                                              *goda-filer-rclonefs-speed*
 いるかは、覚えた一覧ではなくいつもリモートに聞くので、ほかから作られたファ
 イルを上書きしない。
 
-ディレクトリの複製は、rclone copy と同じく中のファイルを並べて複製する（並
-べる数は rclone の --transfers、既定は 4）。サーバーの上で複製できるリモー
-トではサーバーの上で複製する。ほかのバックエンドとの間の複製は、ファイラが
-4 つずつ並べて複製する。
+ディレクトリの複製は、中のファイルを 4 つずつ並べて複製する。サーバーの上で
+複製できるリモートでは、サーバーの上で複製する。
 
-読むのに 0.1 秒より長くかかるディレクトリは裏で読む（|goda-filer-loading|）。
-一覧をページに分けて返すリモート（Google Drive・OneDrive・Dropbox・S3 など、
-rclone の ListP を持つもの）では、届いたページから行を出す。SFTP やローカル
-など ListP を持たないリモートは、全部そろってから出る。一覧を覚えるのは全部
-そろったときだけで、途中で捨てたものは覚えない。
+読み終わるまで時間のかかるディレクトリ（|goda-filer-loading|）は、一覧をペ
+ージに分けて返すリモート（Google Drive・OneDrive・Dropbox・S3 など）では届
+いたページから行が出る。ほかのリモート（SFTP など）は全部そろってから出る。
 
  vim:tw=78:ts=8:noet:ft=help:norl:

@@ -21,39 +21,38 @@ goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/mount 
 コミットのファイル）も、マウントすれば OS のアプリで開ける。
 
 Linux は FUSE（fusermount3 か fusermount と /dev/fuse が要る）、macOS は
-localhost の NFS サーバーを使い、どちらも root の権限は要らない。どこを root
-にマウントし、いつ外すかは、呼ぶ側がいつも指定する。
+localhost の NFS サーバーを使い、どちらも root の権限は要らない。Windows では
+マウントできない。どこを root にマウントし、いつ外すかは、呼ぶ側がいつも指定
+する。
 
-マウントの中でも、ファイラで止まる変更は止まる。読み取り専用のバックエンド
-とラベルのバックエンド（gitstatus:・gitlog:）は読み取り専用でマウントする。
-消したものはファイラと同じゴミ箱（|goda-filer-trash|）へ行く。ファイラと違
-い、確認は出ず、アプリの保存のために既にあるファイルを上書きする。
+ファイラで書けない項目（読み取り専用のバックエンドや項目）は、マウントの中で
+も書けない。ラベルのバックエンド（gitstatus:・gitlog:）は読み取り専用でマウ
+ントする。消したものはファイラと同じゴミ箱（|goda-filer-trash|）へ行く。ファ
+イラと違い、確認は出ず、アプリの保存のために既にあるファイルを上書きする。
 
 1 つのフォルダに同じ名前の項目がいくつもあるとき（Google Drive、
-|goda-filer-rclonefs-same-name|）、そのどれもマウントの中では spec のパスの名
-前と同じ "{名前}@{ID}" で出て、ふつうのファイルと同じように開いて保存できる。
-ID のあるファイルをアプリが上書きで保存する（一時ファイルを書いてファイルの名
-前に変える）と、そのファイルに書き込むので、項目の ID と Drive の版はそのまま
-残る。
+|goda-filer-rclonefs-same-name|）、マウントの中ではどれも spec と同じ
+"{名前}@{ID}" の名前で出て、ふつうのファイルと同じように開いて保存できる。ID
+のある項目（Google Drive のファイルなど）は、アプリが一時ファイルを書いて置き
+換える形で保存しても、ID と Drive の版が残る。
 
 ==============================================================================
 SETUP                                                 *goda-filer-mount-setup*
 
-設定のモジュール（|goda-filer-config|）の main で mount.Run を呼ぶと、その
-バイナリがマウントを受け持つ。マウントの一覧（|goda-filer-mounts|）を開くに
-は、ListOpener に domain の名前を付けて Backends に入れる。 >go
+設定のモジュール（|goda-filer-config|）の main.go に import を足し、host.Main
+の前で mount.Run を呼ぶと、そのバイナリがマウントを受け持つ。mount.Run は
+Backends を全部入れた後で呼ぶ（Backends に無い domain の spec はマウントでき
+ない）。マウントの一覧（|goda-filer-mounts|）を開くには、Backends の map の中
+に ListOpener の行も足す。 >go
 	import "github.com/gw31415/goda-filer.vim/plugins/mount"
 
-	Backends: map[string]backend.Opener{
-		"mounts": mount.ListOpener(),
-	},
+	"mounts": mount.ListOpener(),
 
 	mount.Run(opts.Backends, opts.Trashes...)
 <
-既定の config/main.go には入っていない。mount.Run の無いバイナリでは、
-|goda_filer.mount.open()| などはそのことをエラーで知らせる。Lua の側
-（lua/goda_filer/mount.lua）は goda-filer.vim にいつも入っているので、Lua で
-足すものは無い。
+既定の config/main.go には入っていない。このヘルプは "mounts" の名前で入れ
+たものとして書く。mount.Run の無いバイナリでは、|goda_filer.mount.open()| な
+どはそのことをエラーで知らせる。Lua で足すものは無い。
 
 ==============================================================================
 LUA API                                                 *goda-filer-mount-api*
@@ -64,8 +63,8 @@ LUA API                                                 *goda-filer-mount-api*
                                                      *goda_filer.mount.path()*
 mount.open({target}, {opts})
 mount.path({target}, {opts}, {cb})
-	マウントして、{target} のパスを |vim.ui.open()| で開く。path() は開か
-	ずに cb(path) か cb(nil, err) を呼ぶ。
+	マウントして、{target} のパスを OS のアプリで開く（Neovim では
+	|vim.ui.open()|）。path() は開かずに cb(path) か cb(nil, err) を呼ぶ。
 	{target}: 項目（|goda_filer.entry()|）か spec。ローカルのパスのある項
 	目はマウントせずにそのパス。
 	{opts}.root: マウントする spec。{target} かその上の spec。ファイルを
@@ -77,25 +76,40 @@ mount.path({target}, {opts}, {cb})
 
                                                      *goda_filer.mount.list()*
 mount.list()
-	全部の Neovim のマウント: {root, dir, pid, busy, last_used, holds}。
+	全部の Neovim のマウントのリスト。各要素は次のもの。
+	  root		マウントした spec
+	  dir		マウントしたディレクトリ（root がファイルなら、それ
+			だけが見えるディレクトリ）
+	  pid		マウントのプロセスの ID
+	  busy		中のファイルが使われているか（開いている、まだ書き
+			戻していない）
+	  last_used	最後に使われた時刻（Unix 時間の秒）
+	  holds		いつ外すかのリスト。{keep = 'nvim', pid}・
+			{keep = 'idle', seconds}・{keep = 'unmount'}
 
                                                   *goda_filer.mount.unmount()*
                                               *goda_filer.mount.unmount_all()*
 mount.unmount({root})
 mount.unmount_all()
-	マウントを外す。開いているファイルがあっても外す。
+	マウントを外す。{root} はマウントした spec。unmount_all() はほかの
+	Neovim のものも含めて全部外す。開いているファイルがあっても外す。
 
                                                          *goda-filer-mount-gx*
 ローカルのパスの無い項目もマウントして開く |gx| の例（既定の |gx| は
-|<Plug>(goda-filer-system-open)| で、ローカルのパスのある項目だけを開く）:
->lua
-	vim.keymap.set('n', 'gx', function()
-	  local e = require('goda_filer').entry()
-	  if e then
-	    local mount = require('goda_filer.mount')
-	    mount.open(e, { root = e.spec, keep = 'nvim' })
-	  end
-	end, { buffer = true })
+|<Plug>(goda-filer-system-open)| で、ローカルのパスのある項目だけを開く）。
+ファイラのバッファのキーなので、|FileType| の autocmd で割り当てる。 >lua
+	vim.api.nvim_create_autocmd('FileType', {
+	  pattern = 'goda_filer',
+	  callback = function(a)
+	    vim.keymap.set('n', 'gx', function()
+	      local e = require('goda_filer').entry()
+	      if e then
+	        local mount = require('goda_filer.mount')
+	        mount.open(e, { root = e.spec, keep = 'nvim' })
+	      end
+	    end, { buffer = a.buf })
+	  end,
+	})
 <
 
 ==============================================================================
@@ -103,13 +117,18 @@ MOUNTS                                                     *goda-filer-mounts*
 
 "mounts:" は、どの Neovim のものも含めたマウントの一覧を開く。行の文字はマ
 ウントした root の spec で、後ろにいつ外すか（"nvim <pid>"・"10m0s"・
-"unmount"）と、使われていれば "in use" が出る。行は、マウントした元の spec
-の root を入れ子に持つ（|goda-filer-nest|）。開くとその場に元の spec の中身
-（マウントしたディレクトリではない）が出て、ほかのバッファと同じく編集して保
-存できる。行に入るとその root を開き、その親はこの一覧に戻る。行を消して保存
-するとそのマウントを外す（開いているファイルがあっても。入れ子の中身は消さ
-ない）。行を足す・書き換える・移すことはできない。一覧は自分では読み直さない
-ので、|<Plug>(goda-filer-refresh)| か |:edit| で読み直す。
+"unmount"）が出る。使われていれば "in use" も出る。アプリの保存を書き戻せな
+かったファイルがあれば、"{N} not saved (see {ファイル})" も出る（そのファイ
+ルに書き戻せなかったものとエラーが書いてある）。
+
+行は、マウントした元の spec の root を入れ子に持つ（|goda-filer-nest|）。開
+くとその場に元の spec の中身（マウントしたディレクトリではない）が出て、ほか
+のバッファと同じく編集して保存できる。行に入るとその root を開き、その親は
+この一覧に戻る。
+
+行を消して保存するとそのマウントを外す（開いているファイルがあっても。入れ
+子の中身は消さない）。行を足す・書き換える・移すことはできない。一覧は自分
+では読み直さないので、|<Plug>(goda-filer-refresh)| か |:edit| で読み直す。
 
 ==============================================================================
 AUTOCMDS                                             *goda-filer-mount-events*
@@ -126,7 +145,7 @@ User GodaFilerUnmount
 ==============================================================================
 VIM                                                     *goda-filer-mount-vim*
 
-Vim（|goda-filer-vim|）でも使える。LuaJIT（の ffi）が無いと、マウントが生き
-ているかをロックではなくプロセス ID で見る。
+Vim（|goda-filer-vim|）でも使える。mount.open() は macOS では open、ほかで
+は xdg-open で開く。
 
  vim:tw=78:ts=8:noet:ft=help:norl:

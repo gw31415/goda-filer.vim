@@ -19,22 +19,20 @@ status mark (M, A, ? and so on) after the name of each entry when you open a
 local directory in a Git work tree.
 
 The marks come from running `git status`. A listing waits for it only
-briefly. If it is late, the marks shown last for that directory are shown,
-and the new marks follow. Without git, or outside a work tree, there are no
-marks.
+briefly. If it is late, the marks shown before for that directory are
+shown, and the new marks follow. Without git, or outside a work tree, there
+are no marks.
 
 To edit the changes of a work tree, use gitstatus (|goda-filer-gitstatus|).
 
 ==============================================================================
 SETUP                                                   *goda-filer-git-setup*
 
-In main.go of the configuration module (|goda-filer-config|), add it to
-Markers. >go
+In main.go of the configuration module (|goda-filer-config|), add the
+import and, in godafiler.Options, the Markers line. >go
 	import "github.com/gw31415/goda-filer.vim/plugins/git"
 
-	opts := godafiler.Options{
-		Markers: []plugins.Marker{git.New()},
-	}
+	Markers: []plugins.Marker{git.New()},
 <
 The default config/main.go does not include it.
 
@@ -49,7 +47,7 @@ work tree).
 	?	Untracked (??)				GodaFilerGitUntracked
 	!	Conflict (with U, AA, DD)		GodaFilerGitConflict
 	D	X or Y is D				GodaFilerGitDeleted
-	X	Staged only (Y blank; the mark is X)	GodaFilerGitStaged
+	X	Staged only (Y blank; the letter X)	GodaFilerGitStaged
 	A	X is A					GodaFilerGitAdded
 	M	Anything else				GodaFilerGitModified
 
@@ -60,10 +58,9 @@ files get no mark.
 HIGHLIGHTS                                         *goda-filer-git-highlights*
 
 The highlight groups that the built-in Git plugins (plugins/git, gitstatus,
-gitlog) use. The Lua plugin lua/goda_filer/plugins/git.lua
-(|goda-filer-plugins|) defines them as default links, so they are defined
-even when these plugins are not in the Go side. Color schemes and your own
-settings take precedence.
+gitlog) use. Each is a default link to the group below; color schemes and
+your own settings take precedence. Vim has no Diagnostic* groups, so the
+groups linked to them get no color unless you link them yourself.
 
 Group				Link		Used for ~
 *hl-GodaFilerGitModified*	DiagnosticWarn	Modified
@@ -72,10 +69,9 @@ Group				Link		Used for ~
 *hl-GodaFilerGitDeleted*	DiagnosticError	Deleted
 *hl-GodaFilerGitConflict*	DiagnosticError	Conflict
 *hl-GodaFilerGitUntracked*	DiagnosticHint	Untracked
-*hl-GodaFilerGitIgnored*	Comment		Ignored
 *hl-GodaFilerGitRefs*		Special		Branches and tags
 *hl-GodaFilerGitDate*		Number		Commit dates
 *hl-GodaFilerGitHash*		Identifier	Commit hashes
-*hl-GodaFilerGitScope*		Type		Prefix (feat(ui):)
+*hl-GodaFilerGitScope*		Type		Subject prefix (feat(ui):)
 
  vim:tw=78:ts=8:noet:ft=help:norl:

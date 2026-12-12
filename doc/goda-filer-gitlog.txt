@@ -27,9 +27,14 @@ does). gittree: and gitdiff: are read-only.
 ==============================================================================
 SETUP                                                *goda-filer-gitlog-setup*
 
-In main.go of the configuration module (|goda-filer-config|), name the
-three domains and add them to Backends. A domain set to "" is left out. >go
-	import "github.com/gw31415/goda-filer.vim/plugins/gitlog"
+In main.go of the configuration module (|goda-filer-config|), add the
+imports, and after opts is made (before host.Main) add these lines, which
+put the three domains in Backends. A domain set to "" is left out. >go
+	import (
+		"maps"
+
+		"github.com/gw31415/goda-filer.vim/plugins/gitlog"
+	)
 
 	maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog",
 		Tree: "gittree", Changes: "gitdiff"}.Openers())
@@ -39,10 +44,11 @@ names above. gitlog.Domains also sets these.
 
 	Max		The number of commits in the list. 0 means 1000, and a
 			negative number means all
-	Pushed		How to treat rewriting pushed commits (those on a
-			remote-tracking branch). gitlog.PushedWarn (the
-			default) warns with a diagnostic while you edit,
-			gitlog.PushedAllow says nothing, and
+	Pushed		How to treat edits that rewrite pushed commits (those
+			on a remote-tracking branch). gitlog.PushedWarn (the
+			default) also warns with a diagnostic while you edit,
+			and gitlog.PushedAllow says nothing while you edit;
+			both warn in the confirmation of the save.
 			gitlog.PushedRefuse makes it an error that stops the
 			save
 
@@ -50,56 +56,57 @@ names above. gitlog.Domains also sets these.
 USAGE                                                *goda-filer-gitlog-usage*
 
 {rev} is anything that names a commit (main, v1.0, HEAD~2). It is fixed to
-the commit at the time of opening, and the buffer is named by the short
-hash. The path of the repository cannot contain ":". >vim
+the commit at the time of opening, and the {rev} in the buffer name becomes
+its short hash. The path of the repository cannot contain ":". >vim
 	:call goda_filer#open('gitlog:~/src/proj')
 <
 In the list, one line is one commit and its text is the subject. The date
 is shown before it, the short hash and the branches and tags after it. A
-commit is a directory; opening it shows the files that commit changed.
-Entering the line of a commit (|<Plug>(goda-filer-open)|) opens its tree
-(gittree:). Going above the root of gittree: or gitdiff:
-(|<Plug>(goda-filer-parent)|) goes back to that commit in the list. Changed
-files show the letter of `git diff --name-status` (against the first
-parent). Opening a file reads its contents in that commit (it cannot be
-written back). The hover shows git show of the commit (|goda-filer-lsp|).
-The colors are in |goda-filer-git-highlights|.
+commit is a directory; expanding it in place (|<Plug>(goda-filer-expand)|)
+shows the files that commit changed. |<Plug>(goda-filer-open)| on the line
+of a commit opens its tree (gittree:). Going above the root of gittree: or
+gitdiff: (|<Plug>(goda-filer-parent)|) goes back to that commit in the
+list. Changed files show the letter of `git diff --name-status` (against
+the first parent). Opening a file reads its contents in that commit (it
+cannot be written back). The hover (|goda-filer-lsp|) shows the hash,
+author, date and message of the commit. The colors are in
+|goda-filer-git-highlights|.
 
-Lua plugins (|goda-filer-plugins|) get the entry of a commit in icon with
+In icon of Lua plugins (|goda-filer-plugins|), the entry of a commit has
 kind "commit".
 
 ==============================================================================
 REWRITE                                            *goda-filer-gitlog-rewrite*
 
-Editing and saving the list (gitlog:) rewrites history. The confirm window
-always opens.
+Editing and saving the list (gitlog:) rewrites history. It needs Git 2.40
+or later. A rewrite can be undone (see below), so whether to confirm it
+follows |g:goda_filer_confirm|.
 
 	Edit					Meaning ~
 	Reorder commit lines			Reorder
 	Rewrite a line (the subject)		reword (the first line only)
-	Write the whole with			reword (the body too)
+	Write the whole message with		reword (the body too)
 	  |goda_filer.set_label()|
-	Put a commit line right under		fixup
-	  another, opened commit
-	Put a file line under another		Move that change into that
-	  commit, at the same path		commit
+	Put a commit line in another commit	fixup
+	Put a file line in another commit,	Move that change into that
+	  at the same path			commit
 	Delete a commit line			Drop that commit
 	Delete a file line			Drop that change
 
 These are stopped before the save: an empty subject, new commit or file
-lines, a put that changes the path, a commit left with no changes, a merge
-in the range being rewritten, a rebase or the like in progress, and changes
-that do not apply (checked beforehand by building them with git merge-tree,
-Git 2.40 or later). Rewriting pushed commits gives a warning in the confirm
-window (Pushed in |goda-filer-gitlog-setup|).
+lines, putting a line where its path changes, a commit left with no
+changes, a merge in the range being rewritten, a rebase or the like in
+progress, and changes that do not apply. Rewriting pushed commits gives a
+warning in the confirm window whatever |g:goda_filer_confirm| says (Pushed
+in |goda-filer-gitlog-setup|).
 
 The save moves the branch of HEAD to the new commits and puts the old HEAD
 in ORIG_HEAD. To go back, run `git reset --keep ORIG_HEAD`. Rewrites that
 leave the tree as it was (reorder, reword, fixup, moving a change) do not
 touch the work tree or the index. A rewrite that drops changes updates the
-work tree (`git reset --keep`) and keeps what was staged staged; it is
-refused when a staged change does not apply over the new history. The
-author and author date are kept;
-signatures are dropped.
+work tree (`git reset --keep`) and keeps what was staged staged. When a
+file of a dropped change has changes in the work tree, or a staged change
+does not apply over the new history, the save fails and nothing changes.
+The author and author date are kept; signatures are dropped.
 
  vim:tw=78:ts=8:noet:ft=help:norl:

@@ -20,13 +20,11 @@ letters of a line and save to stage, unstage or discard changes.
 ==============================================================================
 SETUP                                             *goda-filer-gitstatus-setup*
 
-In main.go of the configuration module (|goda-filer-config|), add it to
-Backends under a domain name. >go
+In main.go of the configuration module (|goda-filer-config|), add the
+import and, in the map of Backends, this line. >go
 	import "github.com/gw31415/goda-filer.vim/plugins/gitstatus"
 
-	Backends: map[string]backend.Opener{
-		"gitstatus": gitstatus.Opener(),
-	},
+	"gitstatus": gitstatus.Opener(),
 <
 The default config/main.go does not include it. This help assumes it is
 added under the name "gitstatus".
@@ -41,7 +39,7 @@ USAGE                                             *goda-filer-gitstatus-usage*
 It is a tree of the changed files only, one file per line. The text of a
 line is the two letters of `git status --short`, with "." for a blank (the
 first letter is the index, the second the work tree). The name is shown
-after the line and cannot be edited (|goda-filer-labeled|). Directory lines
+after the letters and cannot be edited (|goda-filer-labeled|). Directory lines
 have no letters and show the number of files inside. Ignored files are not
 listed. The colors of the letters are in |goda-filer-git-highlights|. >
 	sub/        2
@@ -56,7 +54,8 @@ Rewrite the letters and save to do the following.
 	First letter from "." to a letter	Stage (git add -A)
 	  (.M → M., ?? → A., .D → D.)
 	First letter from a letter to "."	Unstage (git restore
-	  (M. → .M, A. → .., A. → ??)		--staged)
+	  (M. → .M, A. → ..)			--staged)
+	An added file to ?? (A. → ??)		Unstage (untracked again)
 	Second letter of a partly staged	Stage the rest too
 	  file to "." (MM → M., AM → A.)
 	Second letter to "." when the first	Discard the work tree change *
@@ -64,34 +63,25 @@ Rewrite the letters and save to do the following.
 	Both to "." (MM → ..)			Unstage, then discard *
 	First letter of a conflict to a		Mark it resolved (git add)
 	  letter (UU → M.)
-	Delete the line				Restore it to HEAD * (what is
-						not in HEAD goes away, and an
-						untracked file is deleted, or
-						put in the trash with
-						|goda-filer-trash|, which the
-						default includes)
+	Delete the line				Restore it to HEAD *
 	Delete a directory line			Restore everything in it to
 						HEAD *
 
-* cannot be undone, and always asks whatever |g:goda_filer_confirm| says.
-Any other rewrite, and adding, copying or moving lines, is stopped by a
-diagnostic before the save. Completion shows the letters you can write and
-what they mean (|goda-filer-lsp|).
+The rows marked * cannot be undone, and always ask whatever
+|g:goda_filer_confirm| says. Any other rewrite, and adding, copying or
+moving lines, is stopped by a diagnostic before the save. Completion shows
+the letters you can write and what they mean (|goda-filer-lsp|).
+
+Restoring to HEAD deletes the files not in HEAD (A. and the like). An
+untracked file (??) is put in the trash when the trash plugin
+(|goda-filer-trash|, which the default includes) is there, and deleted
+otherwise.
 
 Opening a file opens the file of the work tree. A file deleted from the
 work tree is read from the index (or from HEAD when the index has deleted
 it too), and cannot be written back.
 
-An example that expands every directory when the list opens
-(|GodaFilerRead|): >lua
-	vim.api.nvim_create_autocmd('User', {
-	  pattern = 'GodaFilerRead',
-	  callback = function(a)
-	    if a.data.spec:match('^gitstatus:') then
-	      require('goda_filer').run('expand_all', a.data.buf)
-	    end
-	  end,
-	})
-<
+To expand every directory when the list opens, make the condition on the
+spec in the example of |GodaFilerRead| "^gitstatus:".
 
  vim:tw=78:ts=8:noet:ft=help:norl:

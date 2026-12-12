@@ -27,12 +27,11 @@ git が無いときと、作業ツリーの外では印は出ない。
 ==============================================================================
 SETUP                                                   *goda-filer-git-setup*
 
-設定のモジュール（|goda-filer-config|）の main.go で Markers に入れる。 >go
+設定のモジュール（|goda-filer-config|）の main.go に、import と、
+godafiler.Options の中の Markers の行を足す。 >go
 	import "github.com/gw31415/goda-filer.vim/plugins/git"
 
-	opts := godafiler.Options{
-		Markers: []plugins.Marker{git.New()},
-	}
+	Markers: []plugins.Marker{git.New()},
 <
 既定の config/main.go には入っていない。
 
@@ -57,9 +56,9 @@ MARKS                                                   *goda-filer-git-marks*
 HIGHLIGHTS                                         *goda-filer-git-highlights*
 
 Git の組み込みのプラグイン（plugins/git、gitstatus、gitlog）が使うハイライト
-のグループ。Lua のプラグイン lua/goda_filer/plugins/git.lua
-（|goda-filer-plugins|）が既定のリンクとして定義するので、Go の側にこれらの
-プラグインを入れていなくても定義される。カラースキームや設定が優先される。
+のグループ。どれも下のグループへの既定のリンクで、カラースキームや自分の設定
+が優先される。Vim には Diagnostic* のグループが無いので、そこへリンクするもの
+は自分でリンクを付けないと色が付かない。
 
 グループ			リンク先	使う場所 ~
 *hl-GodaFilerGitModified*	DiagnosticWarn	変更
@@ -68,7 +67,6 @@ Git の組み込みのプラグイン（plugins/git、gitstatus、gitlog）が�
 *hl-GodaFilerGitDeleted*	DiagnosticError	削除
 *hl-GodaFilerGitConflict*	DiagnosticError	衝突
 *hl-GodaFilerGitUntracked*	DiagnosticHint	未追跡
-*hl-GodaFilerGitIgnored*	Comment		無視
 *hl-GodaFilerGitRefs*		Special		ブランチ・タグ
 *hl-GodaFilerGitDate*		Number		コミットの日付
 *hl-GodaFilerGitHash*		Identifier	コミットのハッシュ

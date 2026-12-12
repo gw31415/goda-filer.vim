@@ -1,4 +1,4 @@
-*goda-filer-rclonefs.txt*	Open rclone remotes and archives in goda-filer
+*goda-filer-rclonefs.txt*	Open rclone remotes in goda-filer
 
 Author:  gw31415
 License: Apache-2.0
@@ -24,16 +24,16 @@ directories to read.
 
 Remotes are read from the same config file as the rclone command
 ($RCLONE_CONFIG or the default place), so the remotes you made with
-`rclone config` work as they are. Operations go through rclone's operations
-package. A remote that cannot move or copy on the server falls back to
-another way, as the rclone command does.
+`rclone config` work as they are. A remote that cannot move or copy on the
+server falls back to another way, as the rclone command does.
 
 ==============================================================================
 SETUP                                              *goda-filer-rclonefs-setup*
 
-In main.go of the configuration module (|goda-filer-config|), add it to
-Backends under a domain name, and import the types of rclone backends you
-use. Remotes of a type that is not imported cannot be opened. >go
+In main.go of the configuration module (|goda-filer-config|), add the
+imports and, in the map of Backends, this line. The imports include the
+types of rclone backends you use. Remotes of a type that is not imported
+cannot be opened. >go
 	import (
 		"github.com/gw31415/goda-filer.vim/plugins/rclonefs"
 
@@ -42,9 +42,7 @@ use. Remotes of a type that is not imported cannot be opened. >go
 		_ "github.com/rclone/rclone/backend/archive" // zip, squashfs
 	)
 
-	Backends: map[string]backend.Opener{
-		"rclone": rclonefs.Opener(),
-	},
+	"rclone": rclonefs.Opener(),
 <
 The default config/main.go does not include it. This help assumes it is
 added under the name "rclone". The types that can be imported are the
@@ -59,59 +57,63 @@ A spec is "{domain}:" followed by an rclone path ("remote:path",
 ":backend,opt=val:path"). >
 	rclone:gdrive:docs			docs on the remote "gdrive"
 	rclone:gdrive:				The root of the remote
-	rclone::sftp,host=example.com:/srv	Not in the config file
+	rclone::sftp,host=example.com:/srv	A remote with no config entry
 <
 The key of the spec (|goda-filer-spec|) is the name of the remote
-("gdrive:"). A path written from "/" opens from "/" on the remote (for sftp,
-"remote:/srv" is "/srv" and "remote:srv" is srv under the home directory).
+("gdrive:"). With a path written from "/", the key is "gdrive:/" and the
+path opens from "/" on the remote (for sftp, "remote:/srv" is "/srv" and
+"remote:srv" is srv under the home directory).
 
 Archives are opened with rclone's archive backend (imported as above). Wrap
 a directory in ":archive:" and the archives in it show as directories; give
-the archive itself to open its contents: >
-	rclone::archive:/home/me/dl		the zip files in ~/dl
+the archive itself to open its contents. For a remote, write
+":archive,remote='{remote path}':". >
+	rclone::archive:/home/me/dl		zips in ~/dl as directories
 	rclone::archive:/home/me/dl/x.zip	inside x.zip
-	rclone::archive:gdrive:backup		archives on a remote too
+	rclone::archive,remote='gdrive:backup':	zips in backup on a remote
 <
 rclone reads archives but does not write them: a save that changes the
 inside of one stops with an error from rclone. To make such buffers
-read-only from the start, wrap the opener in main.go with
-backend.ReadOnly() for specs starting with ":archive".
-
+read-only from the start, write the "rclone" line of main.go as below,
+which wraps the root of a spec starting with ":archive" in
+backend.ReadOnly() (add "context" and "strings" to the imports too). >go
+	"rclone": backend.OpenerFunc(func(ctx context.Context,
+		p string) (backend.Root, error) {
+		r, err := rclonefs.Opener().OpenRoot(ctx, p)
+		if err == nil && strings.HasPrefix(p, ":archive") {
+			r.B = backend.ReadOnly(r.B)
+		}
+		return r, err
+	}),
+<
 Hidden files (|<Plug>(goda-filer-toggle-hidden)|) are names starting with
 ".".
 
-Files have no local path. Opened from the filer, a file becomes a buffer
-named "goda-filer:///{spec}" and is written back with |:write|
-(|goda_filer#open_file()|). To open one in an application of the OS, mount
-it (|goda-filer-mount|). The trash plugin (|goda-filer-trash|) works only on
-entries with a local path, so deleted entries are deleted from the remote
-(if the remote has a trash of its own, what happens depends on the rclone
-backend).
+Files have no local path (|goda_filer#open_file()|). To open one in an
+application of the OS, mount it (|goda-filer-mount|). The trash plugin
+(|goda-filer-trash|) works only on entries with a local path, so deleted
+entries are deleted from the remote (if the remote has a trash of its own,
+what happens depends on the rclone backend).
 
 ==============================================================================
 SAME NAMES                                     *goda-filer-rclonefs-same-name*
 
 On a remote that can hold several entries of one name in one folder, like
-Google Drive, every one of them is shown. A file of them is opened,
-written, renamed, moved, copied and deleted as any other entry
-(|goda-filer-same-name|); a folder of them is opened and copied, and what
-it holds is edited as usual (what cannot be done is below). The line
-shows the name as it is. In specs and buffer names such an entry is
-"{name}@{ID}" (the ID the remote gives the entry, with "%", "/", "@" and
-control characters in it written "%XX": the TAB in the ID of a Drive
-shortcut is "%09"). >
+Google Drive, every one of them is shown. For files of them, see
+|goda-filer-same-name|. You can open and copy a folder of them, and edit
+what it holds as usual (what cannot be done is below). The line shows the
+name as it is. In specs and buffer names such an entry is "{name}@{ID}"
+(the ID the remote gives the entry, with "%", "/", "@" and control
+characters in it written "%XX"). >
 	rclone:gdrive:docs/a.txt@1aBcD		one of two a.txt
 	rclone:gdrive:docs/e@1xYz/b.txt		in one of two e
 <
 A path of the name alone points to none of the entries of that name, and
-a write to it is an error too ("exists"). A buffer of a file holds its
-entry by the ID (|goda-filer-same-name|): a save that renames it renames
-the buffer, and |:write| is refused once the buffer's name is of another
-entry or of none. A "{name}@{ID}" stays a path of its entry while the
-entry keeps its name in that folder, also after the other one is renamed
-and the name is its alone. Once the entry is gone, while another entry has
-its name, "{name}@{ID}" is a path of nothing: a write there is refused,
-and no file or folder is made with "@{ID}" in its name.
+a write to it is an error too ("exists"). A "{name}@{ID}" points to its
+entry while the entry keeps its name in that folder, also after the other
+one is renamed and the name is its alone. Once the entry is gone, while
+another entry has its name, "{name}@{ID}" points to nothing: a write there
+is refused, and no file or folder is made with "@{ID}" in its name.
 
 'isfname' has no "@" by default, so |gf| and <cfile> stop at the "@" of
 "{name}@{ID}". Add "@-@" to it where you want them to take the whole.
@@ -119,24 +121,22 @@ and no file or folder is made with "@{ID}" in its name.
 These cannot be done.
 - Rename, move (also into another backend) or delete a folder of a
   repeated name itself. rclone can handle that folder only as a root,
-  which it neither moves nor removes. Such a line is a diagnostic
+  which it can neither move nor remove. Such a line is a diagnostic
   ("fixed") as soon as it is edited, and |:write| refuses to save it.
   Rename one of them in the remote's own app (the entries in them work as
   usual, and the folder can be copied).
 - Copy a directory that holds entries of one name (one of them would be
   lost).
-- Open a folder of a repeated name, when the rclone backend has no
-  option that roots a remote at a folder (drive's root_folder_id), or
-  when it is a Drive shortcut (its ID is two IDs, which root_folder_id
-  does not take).
+- Open a folder of a repeated name, when the rclone backend has no option
+  that makes a folder the root (drive's root_folder_id), or when the
+  folder is a Drive shortcut (its ID is two IDs, which root_folder_id does
+  not take).
 
 ==============================================================================
 SPEED                                              *goda-filer-rclonefs-speed*
 
 To ask the remote less, the listing of a directory is kept for 5 seconds.
-Opening a directory checks that it is there in the listing of its parent,
-then lists it; entering a directory in it checks in that listing. A
-listing kept is not used:
+A listing kept is not used:
 - after a change through the filer inside it (made, moved, removed,
   written);
 - when reading again with |:edit| or |<Plug>(goda-filer-refresh)| (the
@@ -145,16 +145,12 @@ A change made elsewhere shows after 5 seconds, or when read again. Whether
 the destination of a write is free is always asked of the remote, not of a
 listing kept, so a file made elsewhere is never written over.
 
-A directory is copied as rclone copy does: its files several at once (as
-many as rclone's --transfers, 4 by default), on the server when the remote
-can copy there. A copy to or from another backend is done by the filer, 4
-files at once.
+A directory is copied 4 files at once. A remote that can copy on the
+server copies there.
 
-A directory that takes longer than 0.1 seconds to read is read in the
-background (|goda-filer-loading|). A remote that answers a listing in pages
-(Google Drive, OneDrive, Dropbox, S3 and others that have rclone's ListP)
-shows the lines of each page as it comes. A remote without ListP, such as
-SFTP or local files, shows them once all are there. A listing is kept only
-once it is whole, never one dropped halfway.
+For a directory that takes a while to read (|goda-filer-loading|), a
+remote that answers a listing in pages (Google Drive, OneDrive, Dropbox, S3
+and others) shows the lines of each page as it comes. Other remotes (SFTP
+and others) show them once all are there.
 
  vim:tw=78:ts=8:noet:ft=help:norl:

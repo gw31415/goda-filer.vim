@@ -20,13 +20,11 @@ goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/gitsta
 ==============================================================================
 SETUP                                             *goda-filer-gitstatus-setup*
 
-設定のモジュール（|goda-filer-config|）の main.go で、domain の名前を付けて
-Backends に入れる。 >go
+設定のモジュール（|goda-filer-config|）の main.go に、import と、Backends の
+map の中の次の行を足す。 >go
 	import "github.com/gw31415/goda-filer.vim/plugins/gitstatus"
 
-	Backends: map[string]backend.Opener{
-		"gitstatus": gitstatus.Opener(),
-	},
+	"gitstatus": gitstatus.Opener(),
 <
 既定の config/main.go には入っていない。このヘルプは "gitstatus" の名前で入
 れたものとして書く。
@@ -40,7 +38,7 @@ USAGE                                             *goda-filer-gitstatus-usage*
 <
 変更のあるファイルだけの木で、1 ファイル 1 行。行の文字は
 `git status --short` の 2 文字で、空きを "." にしたもの（1 文字目がインデック
-ス、2 文字目が作業ツリー）。名前は行の後ろに出て、編集できない
+ス、2 文字目が作業ツリー）。名前は文字の後ろに出て、編集できない
 （|goda-filer-labeled|）。ディレクトリの行には文字が無く、中のファイルの数が
 出る。無視されたファイルは出ない。文字の色は |goda-filer-git-highlights|。 >
 	sub/        2
@@ -55,38 +53,30 @@ USAGE                                             *goda-filer-gitstatus-usage*
 	1 文字目を "." から文字に		ステージ（git add -A）
 	  （.M → M.、?? → A.、.D → D.）
 	1 文字目を文字から "." に		ステージを外す（git restore
-	  （M. → .M、A. → ..、A. → ??）		--staged）
+	  （M. → .M、A. → ..）			--staged）
+	追加したファイルを ?? に（A. → ??）	ステージを外す（未追跡に戻る）
 	一部ステージの 2 文字目を "." に	残りもステージ
 	  （MM → M.、AM → A.）
 	1 文字目が "." の 2 文字目を "." に	作業ツリーの変更を捨てる *
 	  （.M → ..）
 	両方を "." に（MM → ..）		外してから捨てる *
 	衝突の 1 文字目を文字に（UU → M.）	解決済みにする（git add）
-	行を消す				HEAD に戻す *（HEAD に無い
-						ものは消え、未追跡は消す。
-						ゴミ箱のプラグイン
-						|goda-filer-trash| を入れて
-						いれば（既定）未追跡はゴミ
-						箱へ）
+	行を消す				HEAD に戻す *
 	ディレクトリの行を消す			中を全部 HEAD に戻す *
 
 * は取り消せず、|g:goda_filer_confirm| によらずいつも確認する。ほかの書き換
 え、行を足す・複製する・移す編集は、保存の前に診断で止まる。補完で書ける文
 字と意味が出る（|goda-filer-lsp|）。
 
+HEAD に戻すと、HEAD に無いファイル（A. など）は消える。未追跡のファイル（??）
+は、ゴミ箱のプラグイン（|goda-filer-trash|、既定で入っている）があればゴミ箱
+に入れ、無ければ消す。
+
 ファイルを開くと作業ツリーのファイルを開く。作業ツリーで消えたファイルは、イ
 ンデックスの（インデックスでも消えていれば HEAD の）中身を読むだけで、書き戻
 せない。
 
-開いたときに全部のディレクトリを開いておく例（|GodaFilerRead|）: >lua
-	vim.api.nvim_create_autocmd('User', {
-	  pattern = 'GodaFilerRead',
-	  callback = function(a)
-	    if a.data.spec:match('^gitstatus:') then
-	      require('goda_filer').run('expand_all', a.data.buf)
-	    end
-	  end,
-	})
-<
+開いたときに全部のディレクトリを開いておくには、|GodaFilerRead| の例の spec
+の条件を "^gitstatus:" にする。
 
  vim:tw=78:ts=8:noet:ft=help:norl:
