@@ -15,7 +15,7 @@ files a save deletes to the user's trash instead of deleting them.
 
 Only entries with a local path (files of local: and the like) go to the
 trash. Other entries (files on an rclone remote and the like) are deleted
-even with this plugin. A file on another file system than the trash is
+even with this plugin. A file on a different file system from the trash is
 neither moved nor deleted, and an error says so (the save stops at that
 step). To delete such a file, delete it outside the filer.
 
@@ -26,15 +26,15 @@ good".
 ==============================================================================
 SETUP                                                 *goda-filer-trash-setup*
 
-In main.go of the configuration module (|goda-filer-config|), add the
-import and, in godafiler.Options, the Trashes line. >go
+The default config/main.go of the configuration module
+(|goda-filer-config|) includes it: the import and the Trashes line in
+godafiler.Options below. Without it in Trashes, deleted files are deleted
+for good. >go
 	import "github.com/gw31415/goda-filer.vim/plugins/trash"
 
 	Trashes: []plugins.Trash{trash.New()},
 <
-The default config/main.go includes it. Without it in Trashes, deleted
-files are deleted for good. To put what is deleted in a mount
-(|goda-filer-mount|) in the same trash, pass opts.Trashes to mount.Run
+What is deleted in a mount goes to the trashes given to mount.Run
 (|goda-filer-mount-setup|).
 
  vim:tw=78:ts=8:noet:ft=help:norl:

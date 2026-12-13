@@ -45,7 +45,7 @@ MARKS                                                   *goda-filer-git-marks*
 	?	未追跡（??）				GodaFilerGitUntracked
 	!	衝突（U を含むもの、AA、DD）		GodaFilerGitConflict
 	D	X か Y が D				GodaFilerGitDeleted
-	X	ステージだけ（Y が空き。印は X の文字）	GodaFilerGitStaged
+	M など	ステージだけ（Y が空き。印は X の文字）	GodaFilerGitStaged
 	A	X が A					GodaFilerGitAdded
 	M	ほか					GodaFilerGitModified
 
@@ -56,8 +56,8 @@ MARKS                                                   *goda-filer-git-marks*
 HIGHLIGHTS                                         *goda-filer-git-highlights*
 
 Git の組み込みのプラグイン（plugins/git、gitstatus、gitlog）が使うハイライト
-のグループ。リンクの扱い（Vim の Diagnostic* も）は |goda-filer-highlights|
-と同じ。
+のグループ。|goda-filer-highlights| と同じく既定のリンクとして定義する。Vim
+には Diagnostic* のグループが無いので、色を付けるにはリンクを自分で定義する。
 
 グループ			リンク先	使う場所 ~
 *hl-GodaFilerGitModified*	DiagnosticWarn	変更

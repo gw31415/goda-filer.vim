@@ -82,7 +82,7 @@ Opening a file opens the file of the work tree. A file deleted from the
 work tree is read from the index (or from HEAD when the index has deleted
 it too), and cannot be written back.
 
-To expand every directory when the list opens, make the condition on the
-spec in the example of |GodaFilerRead| "^gitstatus:".
+To expand every directory when the list opens, change the condition on
+the spec in the example of |GodaFilerRead| to "^gitstatus:".
 
  vim:tw=78:ts=8:noet:ft=help:norl:

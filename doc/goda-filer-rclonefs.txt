@@ -89,20 +89,31 @@ backend.ReadOnly() (add "context" and "strings" to the imports too). >go
 To wrap an archive remote made in the config file too, add its name to the
 condition.
 
-Hidden files (|<Plug>(goda-filer-toggle-hidden)|) are names starting with
-".".
-
+To open a .zip or .sqfs file that you |:edit| in Neovim in the filer, stop
+the zip plugin that comes with Neovim (|zip|), and pass the buffer to
+"replace" (|goda_filer.open()|) in a |BufReadCmd|. >lua
+	vim.g.loaded_zipPlugin = 1
+	vim.api.nvim_create_autocmd('BufReadCmd', {
+	  pattern = { '*.zip', '*.sqfs' },
+	  callback = function(a)
+	    local path = vim.fn.fnamemodify(a.file, ':p')
+	    vim.schedule(function()
+	      require('goda_filer').open('rclone::archive:' .. path,
+	        { replace = a.buf })
+	    end)
+	  end,
+	})
+<
 Files have no local path (|goda_filer#open_file()|). To open one in an
-application of the OS, mount it (|goda-filer-mount|). The trash plugin
-(|goda-filer-trash|) works only on entries with a local path, so deleted
-entries are deleted from the remote (if the remote has a trash of its own,
-what happens depends on the rclone backend).
+application of the OS, mount it (|goda-filer-mount|). Deleted entries are
+deleted from the remote even with the trash plugin (|goda-filer-trash|)
+(what a trash of the remote does depends on the rclone backend).
 
 ==============================================================================
 SAME NAMES                                     *goda-filer-rclonefs-same-name*
 
 On a remote that can hold several entries of one name in one folder, like
-Google Drive, every one of them is shown. For files of them, see
+Google Drive, every one of them is shown. For the files among them, see
 |goda-filer-same-name|. You can open and copy a folder of them, and edit
 what it holds as usual (what cannot be done is below). The line shows the
 name as it is. In specs and buffer names such an entry is "{name}@{ID}"

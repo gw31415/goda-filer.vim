@@ -69,21 +69,21 @@ LUA API                                                 *goda-filer-mount-api*
 mount.open({target}, {opts})
 mount.path({target}, {opts}, {cb})
 	Mount, and open the path of {target} with an application of the OS
-	(|vim.ui.open()| in Neovim). path() does not open it, and calls
-	cb(path) or cb(nil, err).
+	(|vim.ui.open()| in Neovim, open or xdg-open in Vim). path() does not
+	open it, and calls cb(path) or cb(nil, err).
 	{target}: an entry (|goda_filer.entry()|) or a spec. An entry with a
 	local path is not mounted; its own path is used.
 	{opts}.root: the spec to mount: {target} or a spec above it. A file
 	as the root gives a directory with only that file in it.
 	{opts}.keep: when to unmount. "nvim" (when this Neovim exits), a time
 	("10m", "30s", "2h"; a number is seconds; unmount that long after the
-	files inside were last used, or after mounting if they never were), or
-	"unmount" (until unmount()). Mounting the same root several times
-	keeps it as long as the longest.
+	later of the last use of the files inside and the last open() or
+	path()), or "unmount" (until unmount()). Mounting the same root
+	several times keeps it as long as the longest.
 
                                                      *goda_filer.mount.list()*
 mount.list()
-	A list of the mounts of every Neovim. Each item has these.
+	A list of the mounts of every Neovim and Vim. Each item has these.
 	  root		The spec mounted
 	  dir		The mounted directory (when the root is a file, the
 			directory with only that file in it)
@@ -99,7 +99,8 @@ mount.list()
 mount.unmount({root})
 mount.unmount_all()
 	Unmount. {root} is the spec mounted. unmount_all() unmounts every
-	mount, those of other Neovims included. Open files do not stop it.
+	mount, those of other Neovims and Vims included. Open files do not
+	stop it.
 
                                                          *goda-filer-mount-gx*
 An example |gx| that also mounts and opens entries with no local path (the
@@ -118,18 +119,16 @@ write it in after/ftplugin/goda_filer.lua. >lua
 ==============================================================================
 MOUNTS                                                     *goda-filer-mounts*
 
-"mounts:" opens the list of mounts, those of every Neovim included. The
-text of a line is the spec of the mounted root, followed by when it will
-be unmounted ("nvim <pid>", "10m0s", "unmount"). "in use" is shown too when
-it is used. When some files saved by applications could not be written
-back, "{N} not saved (see {file})" is shown too (that file lists them, with
-the errors).
+"mounts:" opens the list of mounts, those of every Neovim and Vim included.
+The text of a line is the spec of the mounted root, followed by when it will
+be unmounted ("nvim <pid>", "10m0s", "unmount"). "in use" is shown too when it
+is used. When some files saved by applications could not be written back,
+"{N} not saved (see {file})" is shown too (that file lists them, with the
+errors).
 
-A line holds the root of the mounted spec, nested (|goda-filer-nest|).
-Expanded, it shows what is in that spec (not in the mounted directory) in
-place, and you edit and save it as in any buffer (that of a label backend
-is only shown). Entering a line opens that root, whose parent is the list
-again.
+A line holds the root of the mounted spec, nested (|goda-filer-nest|; that
+of a label backend is only shown). Entering a line opens that root, whose
+parent is the list again.
 
 Deleting a line and saving unmounts it, even with open files; what is
 nested is not deleted. Lines cannot be added, rewritten or moved. The list

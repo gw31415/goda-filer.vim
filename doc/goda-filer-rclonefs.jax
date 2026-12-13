@@ -67,7 +67,7 @@ spec の key（|goda-filer-spec|）はリモートの名前（"gdrive:"）。パ
 ":archive,remote='{リモートのパス}':" と書く。 >
 	rclone::archive:/home/me/dl		~/dl の zip がディレクトリに
 	rclone::archive:/home/me/dl/x.zip	x.zip の中
-	rclone::archive,remote='gdrive:backup':	リモートの backup の zip も
+	rclone::archive,remote='gdrive:backup':	リモートの backup の中の zip
 <
 rclone はアーカイブを読むが書かないので、中を変える保存は rclone のエラー
 で止まる。初めから読み取り専用のバッファにするには、main.go の "rclone" の行
@@ -84,13 +84,25 @@ rclone はアーカイブを読むが書かないので、中を変える保存�
 <
 設定ファイルに作った archive のリモートも包むには、その名前も条件に足す。
 
-隠しファイル（|<Plug>(goda-filer-toggle-hidden)|）は "." で始まる名前。
-
+Neovim で |:edit| した .zip・.sqfs をファイラで開くには、本体の zip のプラグ
+イン（|zip|）を止め、|BufReadCmd| でそのバッファを "replace"
+（|goda_filer.open()|）に渡す。 >lua
+	vim.g.loaded_zipPlugin = 1
+	vim.api.nvim_create_autocmd('BufReadCmd', {
+	  pattern = { '*.zip', '*.sqfs' },
+	  callback = function(a)
+	    local path = vim.fn.fnamemodify(a.file, ':p')
+	    vim.schedule(function()
+	      require('goda_filer').open('rclone::archive:' .. path,
+	        { replace = a.buf })
+	    end)
+	  end,
+	})
+<
 ファイルにはローカルのパスが無い（|goda_filer#open_file()|）。OS のアプリで開
-くにはマウントする（|goda-filer-mount|）。ゴミ箱のプラグイン
-（|goda-filer-trash|）はローカルのパスのある項目だけに効くので、消した項目は
-リモートから消える（リモートの側にゴミ箱があれば、その扱いは rclone のバック
-エンドによる）。
+くにはマウントする（|goda-filer-mount|）。消した項目は、ゴミ箱のプラグイン
+（|goda-filer-trash|）があってもリモートから消える（リモートのゴミ箱の扱いは
+rclone のバックエンドによる）。
 
 ==============================================================================
 SAME NAMES                                     *goda-filer-rclonefs-same-name*

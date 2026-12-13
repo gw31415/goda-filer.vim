@@ -65,19 +65,21 @@ LUA API                                                 *goda-filer-mount-api*
 mount.open({target}, {opts})
 mount.path({target}, {opts}, {cb})
 	マウントして、{target} のパスを OS のアプリで開く（Neovim では
-	|vim.ui.open()|）。path() は開かずに cb(path) か cb(nil, err) を呼ぶ。
+	|vim.ui.open()|、Vim では open か xdg-open）。path() は開かずに
+	cb(path) か cb(nil, err) を呼ぶ。
 	{target}: 項目（|goda_filer.entry()|）か spec。ローカルのパスのある項
 	目はマウントせずにそのパス。
 	{opts}.root: マウントする spec。{target} かその上の spec。ファイルを
 	root にすると、そのファイルだけが見えるディレクトリになる。
 	{opts}.keep: いつ外すか。"nvim"（この Neovim が終わるまで）、時間
-	（"10m"・"30s"・"2h"、数なら秒。中のファイルが最後に使われてから（使
-	われなければマウントしてから）その時間で外す）、"unmount"（unmount()
-	まで）。同じ root を何度もマウントすると、いちばん長いものまで残る。
+	（"10m"・"30s"・"2h"、数なら秒。中のファイルが最後に使われたときと、
+	最後に open()・path() したときの遅いほうから、その時間で外す）、
+	"unmount"（unmount() まで）。同じ root を何度もマウントすると、いちば
+	ん長いものまで残る。
 
                                                      *goda_filer.mount.list()*
 mount.list()
-	全部の Neovim のマウントのリスト。各要素は次のもの。
+	全部の Neovim・Vim のマウントのリスト。各要素は次のもの。
 	  root		マウントした spec
 	  dir		マウントしたディレクトリ（root がファイルなら、それ
 			だけが見えるディレクトリ）
@@ -93,7 +95,7 @@ mount.list()
 mount.unmount({root})
 mount.unmount_all()
 	マウントを外す。{root} はマウントした spec。unmount_all() はほかの
-	Neovim のものも含めて全部外す。開いているファイルがあっても外す。
+	Neovim・Vim のものも含めて全部外す。開いているファイルがあっても外す。
 
                                                          *goda-filer-mount-gx*
 ローカルのパスの無い項目もマウントして開く |gx| の例（既定の |gx| は
@@ -112,16 +114,15 @@ ftplugin の既定のキーより後に割り当てるため、after/ftplugin/go
 ==============================================================================
 MOUNTS                                                     *goda-filer-mounts*
 
-"mounts:" は、どの Neovim のものも含めたマウントの一覧を開く。行の文字はマ
-ウントした root の spec で、後ろにいつ外すか（"nvim <pid>"・"10m0s"・
-"unmount"）が出る。使われていれば "in use" も出る。アプリの保存を書き戻せな
-かったファイルがあれば、"{N} not saved (see {ファイル})" も出る（そのファイ
-ルに書き戻せなかったものとエラーが書いてある）。
+"mounts:" は、どの Neovim・Vim のものも含めたマウントの一覧を開く。行の文字は
+マウントした root の spec で、後ろにいつ外すか（"nvim <pid>"・"10m0s"・
+"unmount"）が出る。使われていれば "in use" も出る。アプリの保存を書き戻せなか
+ったファイルがあれば、"{N} not saved (see {ファイル})" も出る（そのファイルに
+書き戻せなかったものとエラーが書いてある）。
 
-行は、マウントした元の spec の root を入れ子に持つ（|goda-filer-nest|）。開
-くとその場に元の spec の中身（マウントしたディレクトリではない）が出て、ほか
-のバッファと同じく編集して保存できる（ラベルのバックエンドのものは見せるだ
-け）。行に入るとその root を開き、その親はこの一覧に戻る。
+行は、マウントした元の spec の root を入れ子に持つ（|goda-filer-nest|。ラベ
+ルのバックエンドのものは見せるだけ）。行に入るとその root を開き、その親はこ
+の一覧に戻る。
 
 行を消して保存するとそのマウントを外す（開いているファイルがあっても。入れ
 子の中身は消さない）。行を足す・書き換える・移すことはできない。一覧は自分
