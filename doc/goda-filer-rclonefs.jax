@@ -86,12 +86,16 @@ rclone はアーカイブを読むが書かないので、中を変える保存�
 
 Neovim で |:edit| した .zip・.sqfs をファイラで開くには、本体の zip のプラグ
 イン（|zip|）を止め、|BufReadCmd| でそのバッファを "replace"
-（|goda_filer.open()|）に渡す。 >lua
+（|goda_filer.open()|）に渡す。ファイラが開いたリモートのファイルのバッファに
+も当たるので、ローカルにあるものだけを渡す。 >lua
 	vim.g.loaded_zipPlugin = 1
 	vim.api.nvim_create_autocmd('BufReadCmd', {
 	  pattern = { '*.zip', '*.sqfs' },
 	  callback = function(a)
 	    local path = vim.fn.fnamemodify(a.file, ':p')
+	    if vim.fn.filereadable(path) ~= 1 then
+	      return
+	    end
 	    vim.schedule(function()
 	      require('goda_filer').open('rclone::archive:' .. path,
 	        { replace = a.buf })

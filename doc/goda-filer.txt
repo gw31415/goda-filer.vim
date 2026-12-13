@@ -58,8 +58,8 @@ REQUIREMENTS                                         *goda-filer-requirements*
 - goda.vim (https://github.com/Shougo/goda.vim): builds and runs the Go side
 - Linux or macOS (Windows is untested)
 
-When the version of Neovim or Vim, or |+lua|, is missing, the plugin says so
-when it is loaded, and does not run.
+When Neovim or Vim is too old, or |+lua| is missing, the plugin says so when
+it is loaded, and does not run.
 
 ==============================================================================
 INSTALL                                                   *goda-filer-install*
@@ -102,9 +102,8 @@ Directories are read in the background (|goda-filer-loading|). Reading a file
 waits for the backend, as |:edit| waits for a file.
 
 Files open in the same window too (as in netrw). Splits, tabs and floating
-windows are not handled; combine the filer with Vim's own commands. >vim
-	:vsplit | call goda_filer#open('local:' .. getcwd())
-<
+windows are not handled: make the window with Vim's own commands first, then
+open the file (|CTRL-W_v|, then <CR>, say).
 Moving inside the filer (<CR> on a directory, going to the parent) shows the
 buffer of the destination when there is one already. When there is none, it
 reads the destination into the same buffer if the buffer has no edits, no
@@ -148,13 +147,9 @@ it is read:
 - |:w| in a buffer being read saves once it is read (you are told;
   |goda_filer.cancel()| cancels it). A save in another buffer meanwhile
   leaves out the buffer being read.
-- A backend that lists a part at a time (Google Drive, S3 and others of
-  |goda-filer-rclonefs|) shows the lines as they come (put in as above).
-- Reading again in the same buffer (another directory opened in it) drops what
-  was being read. So does deleting the buffer.
 
-User |GodaFilerLoading| and |GodaFilerLoaded| fire, and |goda_filer.status()|
-returns the buffers being read, so they can be shown in a 'statusline'.
+To show it in a 'statusline', use |GodaFilerLoading| and
+|goda_filer.status()|.
 
 A directory read before is shown at once from what was read then, and read
 again in the background. So is a buffer that is opened again. When it changed,
@@ -201,10 +196,10 @@ error.
 Editing and saving                                           *goda-filer-edit*
 
 One line is one entry. The indent (two spaces a level) says which directory it
-is in, and the text is the name. Each line starts with a hidden ID that says
-which entry it is; it moves with the line when you yank and put. Insert starts
-after the ID (|I|, |gI|), and if a change rewrites the ID (|cc|, |S|,
-":s/^/new_/", a ":s" that rewrites the digits of the ID, deleting it with
+is in, and the text is the name. After the indent, each line has a hidden ID
+that says which entry it is; it moves with the line when you yank and put.
+Insert starts after the ID (|I|, |gI|), and if a change rewrites the ID (|cc|,
+|S|, ":s/^/new_/", a ":s" that rewrites the digits of the ID, deleting it with
 <BS>), the line gets its ID back, even when the same change adds or removes
 lines. Typing the name again renames the entry. The entry of a line deleted
 with |dd| is deleted; put the line back and it is the same entry again. A line
@@ -218,13 +213,15 @@ the same name and type, it is still that entry.
 			the trash with the trash plugin |goda-filer-trash|,
 			which the default includes)
 	Move		|dd|, then |p| elsewhere or in another buffer
-	Copy		|yy|, then |p|
+	Copy		|yy|, then |p| (in the same directory, change the
+			name)
 
-Put lines (|p|, |P|, |:put|) get the indent of the depth they land at. |p| on
-the line of an opened directory puts them first inside it; |P| puts them above
-the line, at its depth. |o| on the line of an opened directory adds a line
-inside it (|goda-filer-indent|). One |u| undoes the indent fix together with
-the put.
+Lines you put (|p|, |P|, |:put|) get the indent of the depth they land at. |p|
+on the line of an opened directory puts them first inside it (beside it when
+the directory is empty); |P| puts them above the line, at its depth. |o| on
+the line of an opened directory adds a line inside it, even when it is empty.
+|O|, and |o| on other lines, put the new line at the depth of the cursor line.
+One |u| undoes the indent fix together with the put.
 
 An opened empty directory, and an empty root, show "(empty)". When there are
 entries that are not shown, their numbers show instead, as in "(2 hidden, 1
@@ -278,7 +275,8 @@ rclone). An edit whose save would leave two entries of one name in one
 directory is refused like the other edits that cannot be saved ("duplicate",
 "exists"). Two that are there already can stay.
 
-Where the backend gives its entries IDs, a line points to the entry it read by
+Where the backend gives its entries IDs of its own (not the hidden IDs of the
+lines), a line points to the entry it read by
 its ID. When that entry is no longer at the line's path by the time it is
 saved (renamed or deleted outside the filer, another entry of its name there
 now), renaming, moving or deleting the line is refused ("changed"). Then read
@@ -321,8 +319,6 @@ is opened; when it cannot, the reason is shown on the line, which stays closed
 (the other lines are not affected). The entry is opened in the background, as
 a directory is read: a slow one says it is being read (|goda-filer-loading|).
 A root shown above already is not opened again (a cycle).
-|<Plug>(goda-filer-expand-recursive)| opens no nest but the entry on the
-cursor line itself. |<Plug>(goda-filer-expand-all)| opens no nest.
 
 The lines in a nest are lines of the other backend: they are created, renamed,
 moved and deleted as any line, and saved in one plan with the rest. A line
@@ -357,12 +353,6 @@ every tab page with "tabpages", of the current one otherwise.
 
 A session restores only one window for each filer buffer. To keep a second
 window, open a second buffer (|goda-filer-buffer-name|).
-
-                                                           *goda-filer-indent*
-|o| on the line of an opened directory (|goda-filer-edit|) is done by the
-'indentexpr' of the filer. |O|, and |o| on other lines, put the new line at
-the depth of the cursor line. The indent script (|:filetype-indent-on|) sets
-'expandtab', 'shiftwidth' 2 and 'autoindent'.
 
 ------------------------------------------------------------------------------
 Undo                                                         *goda-filer-undo*
@@ -553,10 +543,11 @@ info([{buf}])
 	  show_hidden	Whether hidden files are shown
 	  hidden_count	The number of hidden files at the root not shown
 	  bad_names	The number of entries whose names cannot be shown,
-			in all the directories listed: names that are not
-			UTF-8, that contain a newline, or that two entries of
-			one directory share when the backend gives them no
-			names to tell them apart (|goda-filer-same-name|)
+			in all the directories this buffer read: names that
+			are not UTF-8, that contain a newline, or that two
+			entries of one directory share when the backend gives
+			them no names to tell them apart
+			(|goda-filer-same-name|)
 	  bad_count	Those of bad_names at the root
 
                                                           *goda_filer.entry()*
@@ -695,7 +686,8 @@ actions with no default key the same way if you use them. >vim
 <Plug>(goda-filer-collapse)
 	Toggle, open or close the directory on the cursor line. On a file (and
 	for collapse, on a closed directory too), toggle and collapse close
-	the directory that holds the line.
+	the directory that holds the line, and move the cursor to its line.
+	When lines inside have edits, they give a warning and do not close.
 
                                          *<Plug>(goda-filer-expand-recursive)*
                                        *<Plug>(goda-filer-collapse-recursive)*
@@ -1089,9 +1081,9 @@ To change it, copy config/ to stdpath('config')/goda-filer (in Vim,
 	go get github.com/gw31415/goda-filer.vim@latest
 <
 When goda.vim cannot find the directory of this plugin, the build uses the
-version in go.mod, which may not be the version of the plugin you installed.
-Then set
-|g:goda#workspace| to a list that includes the directory of this plugin.
+version in go.mod, which is not the version of the plugin you installed. In
+that case, set |g:goda#workspace| to a list that includes the directories of
+goda.vim and of this plugin (once it is set, nothing is searched for).
 
 Then edit main.go (to build, see |goda-filer-install|). The build runs
 `go mod tidy` first, so the modules of new imports are fetched. The keys of

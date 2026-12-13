@@ -64,15 +64,16 @@ In the list, one line is one commit and its text is the subject. The date is
 shown before it, the short hash and the branches and tags after it. A commit
 is a directory; expanding it in place (|<Plug>(goda-filer-expand)|) shows the
 files that commit changed. |<Plug>(goda-filer-open)| on the line of a commit
-opens its tree (gittree:). gitdiff: is opened by its spec
-(|goda_filer#open()|). Going above the root of gittree: or gitdiff:
-(|<Plug>(goda-filer-parent)|) goes back to that commit in the list. Changed
-files show the letter of `git diff --name-status` (against the first parent;
-R also shows "← old path"). Opening a file reads its contents in that
-commit (it cannot be written back). Files the commit deleted (D) are shown
-too, and read as they were in the parent commit. The hover
-(|goda-filer-lsp|) on a commit line of the list shows the hash, author, date
-and message of the commit. The colors are in |goda-filer-git-highlights|.
+opens its tree (gittree:). The hover (|goda-filer-lsp|) on a commit line of
+the list shows the hash, author, date and message of the commit.
+
+No key leads to gitdiff:; open it by writing its spec (|goda_filer#open()|).
+Going above the root of gittree: or gitdiff: (|<Plug>(goda-filer-parent)|)
+goes back to that commit in the list. Changed files show the letter of `git
+diff --name-status` (against the first parent; R also shows "← old path").
+Opening a file reads its contents in that commit (it cannot be written
+back). Files the commit deleted (D) are shown too, and read as they were in
+the parent commit. The colors are in |goda-filer-git-highlights|.
 
 ==============================================================================
 REWRITE                                            *goda-filer-gitlog-rewrite*
@@ -95,14 +96,15 @@ A directory line moves or drops the changes in it, as a file line does.
 When the commit a file or directory line moves to has no line for a
 directory on its path, write that directory line and put the line in it.
 
-These get a diagnostic while you edit, and cannot be saved: an empty
-subject, a rewritten message of a commit put in another (fixup), a commit
-line put under a file or two levels deep, copied lines, new commit or file
-lines, a file line not under a commit, putting a line where its path
-changes, a commit left with no changes, and a merge in the range being
-rewritten. These are refused when you save: dropping every commit, a rebase
-or the like in progress, and changes that do not apply. Rewriting pushed
-commits follows Pushed in |goda-filer-gitlog-setup|.
+These get a diagnostic while you edit, and cannot be saved: an empty subject,
+a rewritten message of a commit put in another (fixup), a commit line put
+under a file or two levels deep, copied lines, new commit or file lines, a
+file line not under a commit, putting a line where its path changes, a commit
+left with no changes, and a merge in the range being rewritten. These are
+refused when you save: dropping every commit, a rebase or the like in
+progress, and a rewrite that conflicts when the commits are made again (the
+commit and the files are named). Rewriting pushed commits follows Pushed in
+|goda-filer-gitlog-setup|.
 
 The save moves the branch of HEAD to the new commits and puts the old HEAD
 in ORIG_HEAD. To go back, run `git reset --keep ORIG_HEAD`. Rewrites that

@@ -124,13 +124,11 @@ The text of a line is the spec of the mounted root, followed by
 "{N} not saved (see {file})", "in use" and when it will be unmounted
 ("nvim <pid>", "10m0s", "unmount"), in this order. "{N} not saved" is
 shown when some files saved by applications could not be written back
-({file} lists them, with the errors), and "in use" when the mount is in
-use.
+({file} lists them, with the errors), and "in use" when a file in it is
+open or not written back yet.
 
-A line nests the root spec that was mounted (|goda-filer-nest|). What
-the root of a label backend holds cannot be edited there, only in the
-buffer of that root. Entering a line opens that root, whose parent is the
-list again. The line of a mount whose root is a file cannot be opened.
+A line nests the root spec that was mounted (|goda-filer-nest|). The line
+of a mount whose root is a file cannot be opened.
 
 Deleting a line and saving unmounts it, even with open files; what is
 nested is not deleted. An unmount cannot be undone, so the filer always

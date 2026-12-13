@@ -91,12 +91,16 @@ condition.
 
 To open in the filer a .zip or .sqfs file that you |:edit| in Neovim, stop
 the zip plugin that comes with Neovim (|zip|), and pass the buffer to
-"replace" (|goda_filer.open()|) in a |BufReadCmd|. >lua
+"replace" (|goda_filer.open()|) in a |BufReadCmd|. The autocmd also fires
+for buffers of remote files the filer opened, so pass only local files. >lua
 	vim.g.loaded_zipPlugin = 1
 	vim.api.nvim_create_autocmd('BufReadCmd', {
 	  pattern = { '*.zip', '*.sqfs' },
 	  callback = function(a)
 	    local path = vim.fn.fnamemodify(a.file, ':p')
+	    if vim.fn.filereadable(path) ~= 1 then
+	      return
+	    end
 	    vim.schedule(function()
 	      require('goda_filer').open('rclone::archive:' .. path,
 	        { replace = a.buf })
