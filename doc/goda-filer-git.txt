@@ -18,10 +18,9 @@ plugins/git, a built-in plugin of goda-filer (|goda-filer.txt|), shows a Git
 status mark (M, A, ? and so on) after the name of each entry when you open a
 local directory in a Git work tree.
 
-The marks come from running `git status`. A listing waits for `git status`
-only briefly. If it is late, the marks shown before for that directory are
-shown, and the new marks follow. Without git, or outside a work tree, there
-are no marks.
+A listing waits for `git status` only briefly. If `git status` is slow, the
+marks shown before for that directory are shown, and the new marks follow.
+Without git, or outside a work tree, there are no marks.
 
 To edit the changes of a work tree, use gitstatus (|goda-filer-gitstatus|).
 
@@ -51,8 +50,8 @@ the work tree).
 	A	X is A					GodaFilerGitAdded
 	M	Anything else				GodaFilerGitModified
 
-A directory shows the mark of the first changed entry found in it. Ignored
-files get no mark.
+A directory shows the mark of the changed entry in it that `git status`
+lists first. Ignored files get no mark.
 
 ==============================================================================
 HIGHLIGHTS                                         *goda-filer-git-highlights*

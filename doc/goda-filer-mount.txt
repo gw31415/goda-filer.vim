@@ -1,4 +1,4 @@
-*goda-filer-mount.txt*	Mount goda-filer entries and open them in OS apps
+*goda-filer-mount.txt*	Mount goda-filer entries to open in OS applications
 
 Author:  gw31415
 License: Apache-2.0
@@ -18,7 +18,7 @@ INTRODUCTION                                                *goda-filer-mount*
 
 plugins/mount, a built-in plugin of goda-filer (|goda-filer.txt|), mounts a
 spec on the local file system. Entries with no local path (remote files,
-files of a commit) can then be opened with the system's applications.
+files of a commit) can then be opened in OS applications.
 
 Linux uses FUSE (it needs fusermount3 or fusermount, and /dev/fuse); macOS
 uses an NFS server on localhost. Neither needs root privileges. Windows
@@ -27,10 +27,9 @@ at each mount (|goda_filer.mount.open()|).
 
 Entries that the filer cannot write (read-only backends and entries) cannot
 be written in a mount either. Label backends (gitstatus:, gitlog:) are
-mounted read-only. Deleted entries with a local path go to the trash
-passed to mount.Run (|goda-filer-trash|), if there is one. In a mount,
-unlike in the filer, nothing asks for confirmation, and existing files are
-overwritten too, so that applications can save.
+mounted read-only. In a mount, unlike in the filer, nothing asks for
+confirmation, and existing files are overwritten too, so that applications
+can save.
 
 Where a folder holds several entries of one name (Google Drive,
 |goda-filer-rclonefs-same-name|), each of them appears in the mount under
@@ -68,7 +67,7 @@ The functions are in this module. >lua
                                                      *goda_filer.mount.path()*
 mount.open({target}, {opts})
 mount.path({target}, {opts}, {cb})
-	Mount, and open the path of {target} with an application of the OS
+	Mount, and open the path of {target} in an OS application
 	(|vim.ui.open()| in Neovim, open or xdg-open in Vim). path() does not
 	open it, and calls cb(path) or cb(nil, err).
 	{target}: an entry (|goda_filer.entry()|) or a spec. An entry with a
@@ -79,7 +78,7 @@ mount.path({target}, {opts}, {cb})
 	("10m", "30s", "2h"; a number is seconds; unmount that long after the
 	later of the last use of the files inside and the last open() or
 	path()), or "unmount" (until unmount()). Mounting the same root
-	several times keeps it as long as the longest.
+	several times keeps it until every keep given has ended.
 
                                                      *goda_filer.mount.list()*
 mount.list()
@@ -120,13 +119,14 @@ write it in after/ftplugin/goda_filer.lua. >lua
 MOUNTS                                                     *goda-filer-mounts*
 
 "mounts:" opens the list of mounts, those of every Neovim and Vim included.
-The text of a line is the spec of the mounted root, followed by when it will
-be unmounted ("nvim <pid>", "10m0s", "unmount"). "in use" is shown too when
-the mount is in use. When some files saved by applications could not be
-written back, "{N} not saved (see {file})" is shown too (that file lists them,
-with the errors).
+The text of a line is the spec of the mounted root, followed by
+"{N} not saved (see {file})", "in use" and when it will be unmounted
+("nvim <pid>", "10m0s", "unmount"), in this order. "{N} not saved" is
+shown when some files saved by applications could not be written back
+({file} lists them, with the errors), and "in use" when the mount is in
+use.
 
-A line holds the root of the mounted spec, nested (|goda-filer-nest|). What
+A line nests the root spec that was mounted (|goda-filer-nest|). What
 the root of a label backend holds cannot be edited there, only in the
 buffer of that root. Entering a line opens that root, whose parent is the
 list again. The line of a mount whose root is a file cannot be opened.

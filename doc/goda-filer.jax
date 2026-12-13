@@ -58,7 +58,8 @@ REQUIREMENTS                                         *goda-filer-requirements*
 - goda.vim（https://github.com/Shougo/goda.vim）: Go の側をビルドして動かす
 - Linux か macOS（Windows は試していない）
 
-古いエディタでは、プラグインを読んだときにそのことを伝え、Lua の側は動かない。
+要件を満たさないエディタでは、プラグインを読んだときにそのことを伝え、動かな
+い。
 
 ==============================================================================
 INSTALL                                                   *goda-filer-install*
@@ -82,7 +83,8 @@ $XDG_CACHE_HOME/vim/goda-filer/、$XDG_CACHE_HOME が無ければ
 
 遅延読み込みでは、プラグインマネージャーがこのプラグインを読むまで
 `:edit goda-filer:///…` もセッションも開けない。autoload の関数を呼んだときに
-読み込むマネージャーでは、それより前に |goda_filer#open()| を呼ぶ。
+読み込むマネージャーでは、その名前やセッションを開く前に |goda_filer#open()|
+を呼ぶ。
 
 ==============================================================================
 USAGE                                                       *goda-filer-usage*
@@ -113,8 +115,7 @@ USAGE                                                       *goda-filer-usage*
 
 ファイラのバッファの filetype は "goda_filer"。ウィンドウには、そのバッファに
 だけ効く形で 'conceallevel'（2）・'concealcursor'（"nvic"）と 'nofoldenable'
-を設定する。ほかの見た目（'cursorline' など）は |FileType| や after/ftplugin
-で自分で決める。
+を設定する。
 
                                                           *goda-filer-loading*
 ディレクトリを開く・読み直す（|:edit|、|<Plug>(goda-filer-refresh)|、隠しファ
@@ -190,14 +191,14 @@ domain の無い spec や、設定に無い domain の spec はエラーにな�
 ------------------------------------------------------------------------------
 編集と保存                                                   *goda-filer-edit*
 
-1 行が 1 項目。字下げ（1 段に空白 2 つ）がどのディレクトリにあるかを表し、文字
-が名前になる。行の先頭にはどの項目かを表す隠れた ID があり、ヤンクや貼り付けで
-一緒に動く。挿入は ID の後ろから始まり（|I|、|gI|）、変更が ID を書き換えても
-（|cc|、|S|、":s/^/new_/"、ID の数字を書き換える ":s"、<BS> で消す）、同じ変更
-で行が増えたり減ったりしても、行に ID が戻る。名前を打ち直せば名前の変更にな
-る。|dd| で消した行の項目は消える。その行を貼り戻せば同じ項目に戻る。打ち直し
-た行は新しい項目だが、消した項目と同じ場所に同じ名前・同じ種類で打ち直すと元の
-項目のままになる。
+1 行が 1 項目。字下げ（1 つの深さに空白 2 つ）がどのディレクトリにあるかを表
+し、文字が名前になる。行の先頭にはどの項目かを表す隠れた ID があり、ヤンクや貼
+り付けで一緒に動く。挿入は ID の後ろから始まり（|I|、|gI|）、変更が ID を書き
+換えても（|cc|、|S|、":s/^/new_/"、ID の数字を書き換える ":s"、<BS> で消す）、
+同じ変更で行が増えたり減ったりしても、行に ID が戻る。名前を打ち直せば名前の変
+更になる。|dd| で消した行の項目は消える。その行を貼り戻せば同じ項目に戻る。打
+ち直した行は新しい項目だが、消した項目と同じ場所に同じ名前・同じ種類で打ち直す
+と元の項目のままになる。
 
 	名前の変更	名前を書き換えて |:write|
 	作る		行を足す。"/" で終わる名前はディレクトリ。
@@ -211,7 +212,7 @@ domain の無い spec や、設定に無い domain の spec はエラーにな�
 貼った行（|p|、|P|、|:put|）は、入った場所の深さに字下げを直す。|p| を開いたデ
 ィレクトリの行ですると、その中の先頭に入る。|P| はその行の上に、同じ深さで入
 る。開いたディレクトリの行で |o| すると、その中に行を足す
-（|goda-filer-indent|）。字下げの直しは貼り付けと同じ 1 つの undo の段になる。
+（|goda-filer-indent|）。字下げの直しは貼り付けと一緒に 1 回の |u| で戻る。
 
 開いた空のディレクトリの下と、空の root には "(empty)" と出る。見せる行が無く
 ても見せていない項目があれば、代わりに "(2 hidden, 1 not shown)" のようにその
@@ -226,8 +227,8 @@ domain の無い spec や、設定に無い domain の spec はエラーにな�
 で次の段の前に止められる。1 秒より長くかかる保存は、始まりと終わりを知らせる。
 
 |:wq|・|:x|・|:exit|・|:wqall|・|:xall|・":write | quit"・|ZZ| は、保存が済ん
-でからウィンドウを閉じる（Vim を終える）。保存をやめたときは閉じない。次のとき
-は保存だけして、ウィンドウは残る。
+でからウィンドウを閉じる（最後のウィンドウなら Vim を終える）。保存をやめたと
+きは閉じない。次のときは保存だけして、ウィンドウは残る。
 - ほかにも保存していないバッファがあり、今のウィンドウが最後のウィンドウのとき
   （|:wqall| と |:xall| ではウィンドウの数によらない）。|:quit| が |E162| で断
   るのと同じで（'confirm' と 'autowriteall' も |:quit| と同じに効く）、
@@ -266,9 +267,9 @@ domain の無い spec や、設定に無い domain の spec はエラーにな�
 
 ファイルのバッファも、読んだ項目をその ID で覚えている。保存がその項目の名前を
 変えたり移したりすると（その項目を含むフォルダを移したときも）、バッファの名前
-もそれに合わせて変わる。バッファの名前が "a.txt" でも "a.txt@ID" でも同じ。バ
-ッファの名前の場所にあるファイルがもうその項目でなければ（上と同じ）、|:write|
-は断り、エラーはできることを知らせる。
+もそれに合わせて変わる（"a.txt" と "a.txt@ID" のどちらの名前で開いたバッファ
+も）。バッファの名前の場所にあるファイルがもうその項目でなければ（上と同じ）、
+|:write| は断り、エラーの文に次の手立てが出る。
 - 今そこにある項目を読むには、ファイラからその行で開く（バッファの名前が 1 つ
   の項目を指していれば |:edit!| でもよい）。
 - |:saveas| でほかの名前で書く。
@@ -286,9 +287,10 @@ domain の無い spec や、設定に無い domain の spec はエラーにな�
                                                           *goda-filer-labeled*
 名前の代わりにラベルを見せるバックエンドがある（gitstatus: はファイルの状態、
 gitlog: はコミットの件名、mounts: はマウントした root の spec）。名前はラベル
-の後ろに出る。行の文字を書き換えると、そのバックエンドの操作になり、編集してい
-る間にバックエンドが確かめる。ラベルは複数行でもよく、行には 1 行目が出る。全
-体は |goda_filer.label()| と |goda_filer.set_label()| で読み書きする。
+の後ろに出る。行の文字を書き換えると、バックエンドがそれを操作として読み（何が
+起きるかはそれぞれのヘルプ。|goda-filer-gitstatus| など）、編集している間に確
+かめる。ラベルは複数行でもよく、行には 1 行目が出る。全体は
+|goda_filer.label()| と |goda_filer.set_label()| で読み書きする。
 
                                                              *goda-filer-nest*
 項目の中に、別のバックエンドの root を入れ子に持つバックエンドがある（マウント
@@ -330,17 +332,16 @@ root を入れ子に持つ項目をコピーすると、その root の中身を
 すかは、セッションそのものと同じく 'sessionoptions' に従う。"blank" が無ければ
 残さない（そのときセッションはファイラのバッファのウィンドウを残さない）。
 "tabpages" があればすべてのタブページのウィンドウのものを、無ければ今のタブ
-ページのウィンドウのものだけを残す。プラグインを読み込んでいないときに書いたセ
-ッションには残らない。
+ページのウィンドウのものだけを残す。
 
 セッションは、ファイラのバッファごとに 1 つのウィンドウだけを戻す。2 つ目のウ
 ィンドウを残したいときは、2 つ目のバッファ（|goda-filer-buffer-name|）を開く。
 
                                                            *goda-filer-indent*
 開いたディレクトリの行での |o|（|goda-filer-edit|）は、ファイラの 'indentexpr'
-による。|O| とほかの行での |o| は前の行の字下げを引き継ぐ。字下げのスクリプト
-（|:filetype-indent-on|）が 'expandtab'・'shiftwidth' 2・'autoindent' を設定
-する。
+による。|O| とほかの行での |o| は、カーソル行と同じ深さに入る。字下げのスクリ
+プト（|:filetype-indent-on|）が 'expandtab'・'shiftwidth' 2・'autoindent' を設
+定する。
 
 ------------------------------------------------------------------------------
 undo                                                         *goda-filer-undo*
@@ -444,8 +445,7 @@ goda_filer#build()
 
                                                          *goda_filer#binary()*
 goda_filer#binary()
-	Go の側のバイナリのパス（|g:goda_filer#binary| があればそれ）。それを
-	別の用途で起動するプラグインのためのもの。
+	Go の側のバイナリのパス（|g:goda_filer#binary| があればそれ）。
 
                                                            *goda_filer#open()*
                                                            *goda_filer.open()*
@@ -460,8 +460,8 @@ open({spec} [, {opts}])
 			自分の |BufReadCmd| から使う。root を入れ子に持つ項
 			目（|goda-filer-nest|）なら、ファイラのバッファと同
 			じくバッファの名前をその root の spec にする。編集の
-			あるファイラのバッファに別の spec は読まない（警告
-			して nil）
+			あるファイラのバッファに別の spec は読まない（nil
+			とエラー）
 	  replace	今のウィンドウの、ディレクトリの代わりのバッファ
 			（|goda-filer-netrw|）。編集のあるバッファ、ほかの
 			ウィンドウにも出ているバッファ、ファイラのバッファ
@@ -498,10 +498,9 @@ lsp_info()
                                                         *goda_filer.resolve()*
 resolve({spec})
 	{spec} を 1 通りの書き方にしたものと、それが何か: {spec, exists, dir,
-	local_path, nest}。nest は、その項目そのものが入れ子に持つ root の
-	spec（|goda-filer-nest|。ここでは開かない）で、{spec} を開くとその
-	root か、その root がさらに持つ root が出る。そういう項目はディレクト
-	リとする。失敗したら nil とエラー。
+	local_path, nest}。nest は、その項目が入れ子に持つ root の spec
+	（|goda-filer-nest|。ここでは開かない）。そういう項目はディレクトリと
+	する。失敗したら nil とエラー。
 
                                                            *goda_filer.info()*
 info([{buf}])
@@ -561,9 +560,10 @@ label([{buf} [, {lnum}]])
 
                                                       *goda_filer.set_label()*
 set_label({buf}, {lnum}, {text})
-	{lnum} 行目の項目のラベル全体を {text} にする。行には {text} の 1 行目
-	が出る（undo できる変更）。ほかの編集と同じく |:write| で保存する。
-	true、または nil とエラーを返す。
+	{buf}（0 なら今のバッファ）の {lnum} 行目の項目のラベル全体を {text}
+	にする。行には {text} の 1 行目が出る（undo できる変更）。ほかの編集と
+	同じく |:write| で保存する。true、または nil とエラーを返す（失敗する
+	のは label() と同じとき）。
 
                                                             *goda_filer.run()*
 run({action} [, {buf}])
@@ -626,8 +626,9 @@ KEY MAPPINGS                                                 *goda-filer-maps*
                                                         *g:no_goda_filer_maps*
 g:no_goda_filer_maps（か |g:no_plugin_maps|）を設定すると、これらも確認のウィ
 ンドウのキー（|goda-filer-confirm|）も割り当てない。<Plug> のマップは
-after/ftplugin/goda_filer.vim か |FileType| の autocmd で自分で割り当てる。既
-定のキーの無い動作も同じ。 >vim
+after/ftplugin/goda_filer.vim（確認のウィンドウは
+after/ftplugin/goda_filer_confirm.vim）か |FileType| の autocmd で自分で割り当
+てる。既定のキーの無い動作も、使うなら同じように割り当てる。 >vim
 	nmap <buffer> g.    <Plug>(goda-filer-toggle-hidden)
 	nmap <buffer> <C-l> <Plug>(goda-filer-refresh)
 <
@@ -713,8 +714,8 @@ VARIABLES                                                 *goda-filer-options*
                                                     *g:goda_filer_show_hidden*
 g:goda_filer_show_hidden
 	真なら、ディレクトリを開いたときに隠しファイルも見せる。開いているバッ
-	ファは、変えたあとに |:edit| や |<Plug>(goda-filer-refresh)| で読み直
-	しても変わらない。今のバッファだけ切り替えるには
+	ファは、この変数を変えたあとに |:edit| や |<Plug>(goda-filer-refresh)|
+	で読み直しても変わらない。今のバッファだけ切り替えるには
 	|<Plug>(goda-filer-toggle-hidden)| を使う。
 	Default: v:false
 
@@ -759,8 +760,9 @@ g:goda_filer_bufname
 	パスのあるファイル（dir が偽）に名前を返すと、そのパスでなく返した名前
 	を |:edit| する。
 	"goda-filer://" で始まらない名前は、プラグインの |BufReadCmd| もセッシ
-	ョンも読まない。自分の |BufReadCmd| から |goda_filer.open()| に "buf"
-	を渡して読む。セッションはバッファに名前を付けるだけで読まないので、
+	ョンも読まない。自分の |BufReadCmd| から、ディレクトリは
+	|goda_filer.open()|、ファイルは |goda_filer.open_file()| に "buf" を渡
+	して読む。セッションはバッファに名前を付けるだけで読まないので、
 	|SessionLoadPost| の autocmd でも同じように読む。 >lua
 	-- local:{dir} のディレクトリを filer://{dir（~ 付き）} という名前で
 	-- 開き、その名前から読む
@@ -833,7 +835,7 @@ User GodaFilerSaved
 	段のリスト（|g:goda_filer_confirm| と同じ形に、"status"（"done"・
 	"failed"・"not_run"）と "error" が付く）。left は失敗した段が残した隠
 	れた ".goda-filer-..." の項目の spec のリスト。保存のあとバッファは読
-	み直すので、済まなかった段の編集は消える。
+	み直すので、済まなかった段の編集はバッファから消える。
 
                                                             *GodaFilerLoading*
 User GodaFilerLoading
@@ -980,11 +982,10 @@ additionalSchemes に足す。 >vim
 （|goda_filer#build()| のあとなど）変わらない。起動し直すと中継のコマンドは終
 わるので、クライアントでサーバーを起動し直す（coc.nvim では :CocRestart）。
 
-MS-Windows ではサーバーは 127.0.0.1 の TCP で待ち、|goda_filer.lsp_info()| と
-|GodaFilerLspAttach| には pipe の代わりに host と port がある（cmd は "...
-goda-filer-lsp tcp:127.0.0.1:{port}"）。TCP には認証が無く、同じマシンのほかの
-ユーザーもつなげる。Go の側を起動し直すと port が変わるので、
-|goda_filer#lsp_info()| を読み直してサーバーを登録し直す。
+Windows ではサーバーは 127.0.0.1 の TCP で待ち、|goda_filer.lsp_info()| と
+|GodaFilerLspAttach| には pipe の代わりに host と port がある。TCP には認証が
+無く、同じマシンのほかのユーザーもつなげる。Go の側を起動し直すと port が変わ
+るので、|goda_filer#lsp_info()| を読み直してサーバーを登録し直す。
 
 ==============================================================================
 BUILT-IN PLUGINS                                         *goda-filer-backends*
@@ -1018,9 +1019,10 @@ domain の名前と入れるプラグイン（|goda-filer-backends|）は、Go �
 go.mod の "replace" の行を消して、そこで次を実行する。 >sh
 	go get github.com/gw31415/goda-filer.vim@latest
 <
-goda.vim がこのプラグインのディレクトリを見つけられないと go.mod の版でビルド
-されるので、そのときは |g:goda#workspace| に、このプラグインのディレクトリを含
-むリストを設定する。
+goda.vim はこのプラグインのディレクトリを 'runtimepath'・'packpath' とその隣で
+探す。そこに無いと go.mod の版でビルドされ、入れたプラグインと版がずれる。その
+ときは |g:goda#workspace| に、このプラグインのディレクトリを含むリストを設定す
+る。
 
 それから main.go を書き換える（ビルドは |goda-filer-install|）。ビルドの前に
 `go mod tidy` が走るので、import を足せば要るモジュールも取ってくる。Backends
@@ -1119,12 +1121,12 @@ Neovim との違い:
 - |ZZ| を見分けないので、ファイラのバッファでの |ZZ| は保存だけして、ウィンド
   ウは残る（|goda-filer-save|）。|:wq| と |:x| は閉じる。
 - 保存の確認（と失敗の知らせ）は |popup| で、長い行は折り返す。キーはそのバッ
-  ファの左辺が 1 キーのマップ（ftplugin goda_filer_confirm）と、スクロールの
-  j、k、<Down>、<Up>、<PageDown>、<PageUp>、CTRL-E、CTRL-Y、CTRL-D、CTRL-U、
-  CTRL-F、CTRL-B、G。ほかのキーは使えない（: も）。CTRL-C で閉じると「しない」
-  になる。裏で進んだ保存の失敗の知らせは、Normal モードの間だけキーを受ける
-  （挿入モードなどではキーは今のバッファに行く）。|:filetype-plugin-on| が無い
-  とマップが無く、CTRL-C だけになる。
+  ファの左辺が 1 キーのマップ（既定は ftplugin/goda_filer_confirm.vim のもの）
+  と、スクロールの j、k、<Down>、<Up>、<PageDown>、<PageUp>、CTRL-E、CTRL-Y、
+  CTRL-D、CTRL-U、CTRL-F、CTRL-B、G。ほかのキーは使えない（: も）。CTRL-C で閉
+  じると「しない」になる。裏で進んだ保存の失敗の知らせは、Normal モードの間だ
+  けキーを受ける（挿入モードなどではキーは今のバッファに行く）。
+  |:filetype-plugin-on| が無いとマップが無く、CTRL-C だけになる。
                                                         *g:Goda_filer_bufname*
                                                         *g:Goda_filer_confirm*
 - グローバル変数に |Funcref| を入れられるのは大文字で始まる名前だけ

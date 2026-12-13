@@ -46,7 +46,7 @@ names above. These can also be set in gitlog.Domains.
 			negative number means all
 	Pushed		How to treat edits that rewrite pushed commits (those
 			on a remote-tracking branch). gitlog.PushedWarn (the
-			default) also warns with a diagnostic while you edit,
+			default) warns with a diagnostic while you edit too,
 			and gitlog.PushedAllow says nothing while you edit;
 			both warn in the confirmation of the save, whatever
 			|g:goda_filer_confirm| says. gitlog.PushedRefuse makes
@@ -77,8 +77,8 @@ and message of the commit. The colors are in |goda-filer-git-highlights|.
 ==============================================================================
 REWRITE                                            *goda-filer-gitlog-rewrite*
 
-Rewriting needs Git 2.40 or later. It can be undone (see below), so
-whether to confirm it follows |g:goda_filer_confirm|.
+Rewriting needs Git 2.40 or later. A rewrite can be undone, so whether to
+confirm it follows |g:goda_filer_confirm|.
 
 	Edit					Meaning ~
 	Reorder commit lines			Reorder
@@ -95,19 +95,20 @@ A directory line moves or drops the changes in it, as a file line does. If
 the commit it moves to has no directory line at that path, write a new one
 and put the lines in it.
 
-These are stopped before the save: an empty subject, a rewritten message of
-a commit put in another (fixup), a commit line put under a file or two levels
-deep, copied lines, new commit or file lines, a file line not under a commit,
-putting a line where its path changes, a commit left with no changes,
-dropping every commit, a merge in the range being rewritten, a rebase or the
-like in progress, and changes that do not apply. Rewriting pushed commits
-follows Pushed in |goda-filer-gitlog-setup|.
+These get a diagnostic while you edit, and cannot be saved: an empty
+subject, a rewritten message of a commit put in another (fixup), a commit
+line put under a file or two levels deep, copied lines, new commit or file
+lines, a file line not under a commit, putting a line where its path
+changes, a commit left with no changes, and a merge in the range being
+rewritten. These are refused when you save: dropping every commit, a rebase
+or the like in progress, and changes that do not apply. Rewriting pushed
+commits follows Pushed in |goda-filer-gitlog-setup|.
 
 The save moves the branch of HEAD to the new commits and puts the old HEAD
 in ORIG_HEAD. To go back, run `git reset --keep ORIG_HEAD`. Rewrites that
 leave the tree as it was (reorder, reword, fixup, moving a change) do not
 touch the work tree or the index. A rewrite that drops changes updates the
-work tree (`git reset --keep`) and keeps what was staged staged. When a
+work tree (`git reset --keep`) and leaves the staged changes staged. When a
 file of a dropped change has changes in the work tree, or a staged change
 does not apply over the new history, the save fails and nothing changes.
 The author and author date are kept; signatures are dropped.

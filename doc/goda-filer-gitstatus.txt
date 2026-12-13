@@ -32,8 +32,8 @@ added under the name "gitstatus".
 ==============================================================================
 USAGE                                             *goda-filer-gitstatus-usage*
 
-"gitstatus:{dir}" opens the list of changes of the whole Git work tree that
-{dir} is in ({dir} can be anywhere in the work tree). >vim
+"gitstatus:{dir}" opens the list of changes of the whole work tree that {dir}
+is in. >vim
 	:call goda_filer#open('gitstatus:~/src/proj')
 <
 It is a tree of the changed files only, one file per line. The text of a
@@ -61,7 +61,7 @@ Rewrite the letters and save to do the following.
 	  file to "." (MM → M., AM → A.)
 	Second letter to "." when the first	Discard the work tree change *
 	  is "." (.M → ..)
-	A file with two letters to	Unstage, then discard *
+	A file with two letters to		Unstage, then discard *
 	  ".." (MM → ..)
 	First letter of a conflict to a		Mark it resolved (git add)
 	  letter (UU → M.)
@@ -75,10 +75,10 @@ copying or moving lines, is stopped by a diagnostic before the save.
 Completion shows the letters you can write and what they mean
 (|goda-filer-lsp|).
 
-Restoring to HEAD deletes the files not in HEAD (A. and the like). An
-untracked file (??) is put in the trash when the trash plugin
-(|goda-filer-trash|, which the default includes) is there, and deleted
-otherwise.
+Restoring to HEAD deletes the files not in HEAD (A. and the like) without
+putting them in the trash. An untracked file (??) is put in the trash when
+the trash plugin (|goda-filer-trash|, which the default includes) is there,
+and deleted otherwise.
 
 Opening a file opens the file of the work tree. A file deleted from the
 work tree is read from the index (or from HEAD when the index has deleted

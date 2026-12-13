@@ -27,9 +27,8 @@ localhost の NFS サーバーを使い、どちらも root の権限は要ら�
 
 ファイラで書けない項目（読み取り専用のバックエンドや項目）は、マウントの中で
 も書けない。ラベルのバックエンド（gitstatus:・gitlog:）は読み取り専用でマウ
-ントする。消したもののうちローカルのパスのある項目は、mount.Run に渡したゴミ
-箱（|goda-filer-trash|）があればそこへ行く。マウントの中では、ファイラと違っ
-て確認は出ず、アプリが保存できるように既にあるファイルも上書きする。
+ントする。マウントの中では、ファイラと違って確認は出ず、アプリが保存できるよ
+うに既にあるファイルも上書きする。
 
 1 つのフォルダに同じ名前の項目がいくつもあるとき（Google Drive、
 |goda-filer-rclonefs-same-name|）、マウントの中ではどれも spec と同じ
@@ -75,8 +74,8 @@ mount.path({target}, {opts}, {cb})
 	{opts}.keep: いつ外すか。"nvim"（この Neovim が終わるまで）、時間
 	（"10m"・"30s"・"2h"、数なら秒。中のファイルが最後に使われたときと、最
 	後に open()・path() したときの遅いほうから、その時間が経つと外す）、
-	"unmount"（unmount() まで）。同じ root を何度もマウントすると、いちば
-	ん長いものまで残る。
+	"unmount"（unmount() まで）。同じ root を何度もマウントすると、渡した
+	keep がどれも終わるまで残る。
 
                                                      *goda_filer.mount.list()*
 mount.list()
@@ -116,10 +115,11 @@ ftplugin の既定のキーより後に割り当てるため、after/ftplugin/go
 MOUNTS                                                     *goda-filer-mounts*
 
 "mounts:" は、どの Neovim・Vim のものも含めたマウントの一覧を開く。行の文字は
-マウントした root の spec で、後ろにいつ外すか（"nvim <pid>"・"10m0s"・
-"unmount"）が出る。使われていれば "in use" も出る。アプリの保存を書き戻せなか
-ったファイルがあれば、"{N} not saved (see {ファイル})" も出る（そのファイルに
-書き戻せなかったものとエラーが書いてある）。
+マウントした root の spec で、後ろに "{N} not saved (see {ファイル})"、
+"in use"、いつ外すか（"nvim <pid>"・"10m0s"・"unmount"）が、この順に出る。
+"{N} not saved" はアプリの保存を書き戻せなかったファイルがあるときに出て、
+{ファイル} に書き戻せなかったものとエラーが書いてある。"in use" は使われて
+いるときに出る。
 
 行は、マウントした元の spec の root を入れ子に持つ（|goda-filer-nest|）。ラ
 ベルのバックエンドの root の中身は、ここでは編集できず、その root のバッファ
