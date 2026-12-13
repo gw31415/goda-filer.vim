@@ -28,9 +28,9 @@ at each mount (|goda_filer.mount.open()|).
 Entries that the filer cannot write (read-only backends and entries) cannot
 be written in a mount either. Label backends (gitstatus:, gitlog:) are
 mounted read-only. Deleted entries with a local path go to the trash
-passed to mount.Run (|goda-filer-trash|), if there is one. Unlike the
-filer, there is no confirmation, and existing files are overwritten so
-that applications can save.
+passed to mount.Run (|goda-filer-trash|), if there is one. In a mount,
+unlike in the filer, nothing asks for confirmation, and existing files are
+overwritten too, so that applications can save.
 
 Where a folder holds several entries of one name (Google Drive,
 |goda-filer-rclonefs-same-name|), each of them appears in the mount under
@@ -56,12 +56,12 @@ Backends. >go
 <
 The default config/main.go does not include it. This help assumes it is
 added under the name "mounts". In a binary without mount.Run,
-|goda_filer.mount.open()| and the others report this with an error. There
-is nothing to add in Lua.
+|goda_filer.mount.open()| and the others report this with an error.
 
 ==============================================================================
 LUA API                                                 *goda-filer-mount-api*
->lua
+
+The functions are in this module. >lua
 	local mount = require('goda_filer.mount')
 <
                                                      *goda_filer.mount.open()*
@@ -121,19 +121,21 @@ MOUNTS                                                     *goda-filer-mounts*
 
 "mounts:" opens the list of mounts, those of every Neovim and Vim included.
 The text of a line is the spec of the mounted root, followed by when it will
-be unmounted ("nvim <pid>", "10m0s", "unmount"). "in use" is shown too when it
-is used. When some files saved by applications could not be written back,
-"{N} not saved (see {file})" is shown too (that file lists them, with the
-errors).
+be unmounted ("nvim <pid>", "10m0s", "unmount"). "in use" is shown too when
+the mount is in use. When some files saved by applications could not be
+written back, "{N} not saved (see {file})" is shown too (that file lists them,
+with the errors).
 
-A line holds the root of the mounted spec, nested (|goda-filer-nest|; that
-of a label backend is only shown). Entering a line opens that root, whose
-parent is the list again.
+A line holds the root of the mounted spec, nested (|goda-filer-nest|). What
+the root of a label backend holds cannot be edited there, only in the
+buffer of that root. Entering a line opens that root, whose parent is the
+list again. The line of a mount whose root is a file cannot be opened.
 
 Deleting a line and saving unmounts it, even with open files; what is
-nested is not deleted. Lines cannot be added, rewritten or moved. The list
-does not read itself again; read it with |<Plug>(goda-filer-refresh)| or
-|:edit|.
+nested is not deleted. An unmount cannot be undone, so the filer always
+asks first, whatever |g:goda_filer_confirm| says. Lines cannot be added,
+rewritten or moved. The list is not updated on its own; read it again with
+|<Plug>(goda-filer-refresh)| or |:edit|.
 
 ==============================================================================
 AUTOCMDS                                             *goda-filer-mount-events*
@@ -144,8 +146,9 @@ User autocmds (|goda-filer-events|).
                                                             *GodaFilerUnmount*
 User GodaFilerMount
 User GodaFilerUnmount
-	A mount is ready (also when one is reused; data is {root, dir}), or a
-	mount this Neovim used was unmounted (data is {root}).
+	GodaFilerMount fires when a mount is ready (also when one is reused),
+	and GodaFilerUnmount when a mount this Neovim used was unmounted. data
+	is {root, dir} and {root} respectively.
 
 ==============================================================================
 VIM                                                     *goda-filer-mount-vim*

@@ -47,8 +47,8 @@ SETUP                                                *goda-filer-gitlog-setup*
 			の）を書き換える編集をどう扱うか。gitlog.PushedWarn
 			（既定）は編集している間も診断で警告し、
 			gitlog.PushedAllow は編集している間は何も出さない。ど
-			ちらも保存の確認で警告する。gitlog.PushedRefuse はエラ
-			ーにして保存させない
+			ちらも |g:goda_filer_confirm| によらず保存の確認で警告
+			する。gitlog.PushedRefuse はエラーにして保存させない
 
 ==============================================================================
 USAGE                                                *goda-filer-gitlog-usage*
@@ -56,7 +56,7 @@ USAGE                                                *goda-filer-gitlog-usage*
 {rev} はコミットを指すもの（main、v1.0、HEAD~2）。開いたときのコミットに決ま
 り、バッファの名前の {rev} はその短いハッシュになる。リポジトリのパスに ":"
 は書けない。 >vim
-	:call goda_filer#open('gitlog:~/src/proj')
+	:call goda_filer#open('gittree:~/src/proj:v1.0')
 <
 一覧の 1 行は 1 コミットで、行の文字は件名。日付が前に、短いハッシュとブラン
 チ・タグが後ろに出る。コミットはディレクトリで、その場で開く
@@ -65,7 +65,7 @@ USAGE                                                *goda-filer-gitlog-usage*
 gitdiff: は spec で開く（|goda_filer#open()|）。
 gittree: と gitdiff: で root より上に行くと（|<Plug>(goda-filer-parent)|）、一
 覧のそのコミットに戻る。変わったファイルには `git diff --name-status` の文字
-（最初の親と比べる。R・C は "← 元のパス" も）が出る。ファイルを開くとそのコミ
+（最初の親と比べる。R は "← 元のパス" も）が出る。ファイルを開くとそのコミ
 ットの中身を読む（書き戻せない）。コミットで消したファイル（D）も出て、親のコ
 ミットの中身を読む。一覧のコミットの行のホバー（|goda-filer-lsp|）には、コミッ
 トのハッシュ・作者・日付・メッセージが出る。色は |goda-filer-git-highlights|。
@@ -90,13 +90,12 @@ REWRITE                                            *goda-filer-gitlog-rewrite*
 コミットにそのパスのディレクトリの行が無ければ、ディレクトリの行を新しく書い
 てその中に置く。
 
-次のものは保存の前に止まる。空の件名、fixup で中に置いたコミットのメッセージ
-の書き換え、ファイルの下や 2 段の入れ子に置いたコミットの行、行の複製、新しい
-コミットやファイルの行、一番上のファイルの行、パスの変わる置き方、変更の残ら
-ないコミット、全部のコミットを落とすこと、書き換える範囲のマージ、rebase など
-の途中、変更が当たらないもの。push 済みのコミットの書き換えは、
-|g:goda_filer_confirm| によらず確認のウィンドウで警告する（PushedRefuse でな
-ければ。|goda-filer-gitlog-setup| の Pushed）。
+次のものは保存の前に止まる。空の件名、fixup で中に置いたコミットのメッセージの
+書き換え、ファイルの下や 2 段の入れ子に置いたコミットの行、行の複製、新しいコ
+ミットやファイルの行、コミットの下に無いファイルの行、パスの変わる置き方、変更
+の残らないコミット、全部のコミットを落とすこと、書き換える範囲のマージ、rebase
+などの途中、変更が当たらないもの。push 済みのコミットの書き換えは
+|goda-filer-gitlog-setup| の Pushed に従う。
 
 保存すると HEAD のブランチを新しいコミットに移し、元の HEAD を ORIG_HEAD に
 置く。戻すには `git reset --keep ORIG_HEAD`。ツリーが変わらない書き換え（並べ

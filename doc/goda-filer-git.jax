@@ -18,8 +18,9 @@ goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/git �
 業ツリーにあるローカルのディレクトリを開いたとき、項目の名前の後ろに Git の状
 態の印（M・A・? など）を出す。
 
-印は `git status` を実行して作る。一覧はそれを少ししか待たない。間に合わな
-ければ、そのディレクトリに前に出した印を出しておき、新しい印は後から出る。
+印は `git status` を実行して作る。一覧は `git status` を少ししか待たない。間
+に合わなければ、そのディレクトリに前に出した印を出しておき、新しい印は後から
+出る。
 git が無いときと、作業ツリーの外では印は出ない。
 
 作業ツリーの変更を編集するには gitstatus（|goda-filer-gitstatus|）を使う。
@@ -38,8 +39,8 @@ godafiler.Options の中の Markers の行を足す。 >go
 ==============================================================================
 MARKS                                                   *goda-filer-git-marks*
 
-上の行から順に見て、最初に当てはまる印を出す。XY は `git status --short` の
-2 文字（X がインデックス、Y が作業ツリー）。
+次の表を上の行から順に見て、最初に当てはまる印を出す。XY は
+`git status --short` の 2 文字（X がインデックス、Y が作業ツリー）。
 
 	印	状態					ハイライト ~
 	?	未追跡（??）				GodaFilerGitUntracked
@@ -57,7 +58,8 @@ HIGHLIGHTS                                         *goda-filer-git-highlights*
 
 Git の組み込みのプラグイン（plugins/git、gitstatus、gitlog）が使うハイライト
 のグループ。|goda-filer-highlights| と同じく既定のリンクとして定義する。Vim
-には Diagnostic* のグループが無いので、色を付けるにはリンクを自分で定義する。
+には Diagnostic* のグループが無いので、Diagnostic* にリンクするグループに色
+を付けるには、リンクを自分で定義する。
 
 グループ			リンク先	使う場所 ~
 *hl-GodaFilerGitModified*	DiagnosticWarn	変更

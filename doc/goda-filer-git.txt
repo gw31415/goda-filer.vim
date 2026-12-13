@@ -18,8 +18,8 @@ plugins/git, a built-in plugin of goda-filer (|goda-filer.txt|), shows a Git
 status mark (M, A, ? and so on) after the name of each entry when you open a
 local directory in a Git work tree.
 
-The marks come from running `git status`. A listing waits for it only
-briefly. If it is late, the marks shown before for that directory are
+The marks come from running `git status`. A listing waits for `git status`
+only briefly. If it is late, the marks shown before for that directory are
 shown, and the new marks follow. Without git, or outside a work tree, there
 are no marks.
 
@@ -39,9 +39,9 @@ The default config/main.go does not include it.
 ==============================================================================
 MARKS                                                   *goda-filer-git-marks*
 
-The rows are checked from the top, and the first that matches gives the
-mark. XY are the two letters of `git status --short` (X the index, Y the
-work tree).
+The rows of this table are checked from the top, and the first that matches
+gives the mark. XY are the two letters of `git status --short` (X the index, Y
+the work tree).
 
 	Mark	State					Highlight ~
 	?	Untracked (??)				GodaFilerGitUntracked
@@ -59,8 +59,8 @@ HIGHLIGHTS                                         *goda-filer-git-highlights*
 
 The highlight groups that the built-in Git plugins (plugins/git, gitstatus,
 gitlog) use. Like those in |goda-filer-highlights|, they are defined as
-default links. Vim has no Diagnostic* groups, so to color them there,
-define the links yourself.
+default links. Vim has no Diagnostic* groups, so to color the groups that
+link to Diagnostic* there, define the links yourself.
 
 Group				Link		Used for ~
 *hl-GodaFilerGitModified*	DiagnosticWarn	Modified

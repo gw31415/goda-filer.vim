@@ -48,9 +48,9 @@ names above. These can also be set in gitlog.Domains.
 			on a remote-tracking branch). gitlog.PushedWarn (the
 			default) also warns with a diagnostic while you edit,
 			and gitlog.PushedAllow says nothing while you edit;
-			both warn in the confirmation of the save.
-			gitlog.PushedRefuse makes it an error that stops the
-			save
+			both warn in the confirmation of the save, whatever
+			|g:goda_filer_confirm| says. gitlog.PushedRefuse makes
+			it an error that stops the save
 
 ==============================================================================
 USAGE                                                *goda-filer-gitlog-usage*
@@ -58,7 +58,7 @@ USAGE                                                *goda-filer-gitlog-usage*
 {rev} is anything that names a commit (main, v1.0, HEAD~2). It is fixed to
 the commit at the time of opening, and the {rev} in the buffer name becomes
 its short hash. The path of the repository cannot contain ":". >vim
-	:call goda_filer#open('gitlog:~/src/proj')
+	:call goda_filer#open('gittree:~/src/proj:v1.0')
 <
 In the list, one line is one commit and its text is the subject. The date is
 shown before it, the short hash and the branches and tags after it. A commit
@@ -68,7 +68,7 @@ opens its tree (gittree:). gitdiff: is opened by its spec
 (|goda_filer#open()|). Going above the root of gittree: or gitdiff:
 (|<Plug>(goda-filer-parent)|) goes back to that commit in the list. Changed
 files show the letter of `git diff --name-status` (against the first parent;
-R and C also show "← old path"). Opening a file reads its contents in that
+R also shows "← old path"). Opening a file reads its contents in that
 commit (it cannot be written back). Files the commit deleted (D) are shown
 too, and read as they were in the parent commit. The hover
 (|goda-filer-lsp|) on a commit line of the list shows the hash, author, date
@@ -92,17 +92,16 @@ whether to confirm it follows |g:goda_filer_confirm|.
 	Delete a file line			Drop that change
 
 A directory line moves or drops the changes in it, as a file line does. If
-the commit it moves to has no directory line at that path, write a new
-directory line and put it in that.
+the commit it moves to has no directory line at that path, write a new one
+and put the lines in it.
 
 These are stopped before the save: an empty subject, a rewritten message of
 a commit put in another (fixup), a commit line put under a file or two levels
-deep, copied lines, new commit or file lines, a file line at the top, putting
-a line where its path changes, a commit left with no changes, dropping every
-commit, a merge in the range being rewritten, a rebase or the like in
-progress, and changes that do not apply. Rewriting pushed commits gives a
-warning in the confirm window whatever |g:goda_filer_confirm| says (unless
-it is PushedRefuse; Pushed in |goda-filer-gitlog-setup|).
+deep, copied lines, new commit or file lines, a file line not under a commit,
+putting a line where its path changes, a commit left with no changes,
+dropping every commit, a merge in the range being rewritten, a rebase or the
+like in progress, and changes that do not apply. Rewriting pushed commits
+follows Pushed in |goda-filer-gitlog-setup|.
 
 The save moves the branch of HEAD to the new commits and puts the old HEAD
 in ORIG_HEAD. To go back, run `git reset --keep ORIG_HEAD`. Rewrites that

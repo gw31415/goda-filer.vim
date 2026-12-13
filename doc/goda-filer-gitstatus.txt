@@ -54,24 +54,26 @@ Rewrite the letters and save to do the following.
 	First letter from "." to a letter	Stage (git add -A)
 	  (.M → M., .D → D.)
 	First letter from a letter to "."	Unstage (git restore
-	  (M. → .M, A. → ..)			--staged)
+	  (M. → .M)				--staged)
 	An untracked file to A. (?? → A.)	Stage (git add -A)
 	An added file to ?? (A. → ??)		Unstage (untracked again)
 	Second letter of a partly staged	Stage the rest too
 	  file to "." (MM → M., AM → A.)
 	Second letter to "." when the first	Discard the work tree change *
 	  is "." (.M → ..)
-	Both to "." (MM → ..)			Unstage, then discard *
+	A file with two letters to	Unstage, then discard *
+	  ".." (MM → ..)
 	First letter of a conflict to a		Mark it resolved (git add)
 	  letter (UU → M.)
 	Delete the line				Restore it to HEAD *
 	Delete a directory line			Restore everything in it to
 						HEAD *
 
-The rows marked * cannot be undone, and always ask whatever
-|g:goda_filer_confirm| says. Any other rewrite, and adding, copying or
-moving lines, is stopped by a diagnostic before the save. Completion shows
-the letters you can write and what they mean (|goda-filer-lsp|).
+The edits marked * cannot be undone, so the filer always asks before saving
+them, whatever |g:goda_filer_confirm| says. Any other rewrite, and adding,
+copying or moving lines, is stopped by a diagnostic before the save.
+Completion shows the letters you can write and what they mean
+(|goda-filer-lsp|).
 
 Restoring to HEAD deletes the files not in HEAD (A. and the like). An
 untracked file (??) is put in the trash when the trash plugin
