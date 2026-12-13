@@ -61,8 +61,9 @@ Rewrite the letters and save to do the following.
 	  file to "." (MM → M., AM → A.)
 	Second letter to "." when the first	Discard the work tree change *
 	  is "." (.M → ..)
-	A file with two letters to		Unstage, then discard *
-	  ".." (MM → ..)
+	Both letters to ".." when both are	Unstage, then discard *
+	  letters (MM → ..)			(refused for a file not in
+						HEAD, like AM)
 	First letter of a conflict to a		Mark it resolved (git add)
 	  letter (UU → M.)
 	Delete the line				Restore it to HEAD *

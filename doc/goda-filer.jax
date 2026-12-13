@@ -58,8 +58,8 @@ REQUIREMENTS                                         *goda-filer-requirements*
 - goda.vim（https://github.com/Shougo/goda.vim）: Go の側をビルドして動かす
 - Linux か macOS（Windows は試していない）
 
-要件を満たさないエディタでは、プラグインを読んだときにそのことを伝え、動かな
-い。
+Neovim・Vim の版か |+lua| が足りないときは、プラグインを読んだときにそう伝
+え、動かない。
 
 ==============================================================================
 INSTALL                                                   *goda-filer-install*
@@ -82,9 +82,8 @@ $XDG_CACHE_HOME/vim/goda-filer/、$XDG_CACHE_HOME が無ければ
 ~/.cache/vim/goda-filer/）。
 
 遅延読み込みでは、プラグインマネージャーがこのプラグインを読むまで
-`:edit goda-filer:///…` もセッションも開けない。autoload の関数を呼んだときに
-読み込むマネージャーでは、その名前やセッションを開く前に |goda_filer#open()|
-を呼ぶ。
+`:edit goda-filer:///…` もセッションも開けない。それらを使うなら、このプラグ
+インを遅延読み込みにしない。
 
 ==============================================================================
 USAGE                                                       *goda-filer-usage*
@@ -245,11 +244,12 @@ domain の無い spec や、設定に無い domain の spec はエラーにな�
 元の項目を先に消して（ゴミ箱があればゴミ箱へ）置き換える。
 
 保存できない編集（同じディレクトリに同じ名前の行が 2 つ、ファイルの下の行、空
-の部分のある名前（"a//b"）、"." や ".."、ディレクトリをその中へ移す など）は、
+の部分のある名前（"a//b"）、"." や ".."、ディレクトリをその中へ移すなど）は、
 編集している間から診断として出て、|:write| は断る（|goda-filer-lsp|）。ディレ
-クトリを移すか消す保存では、そのディレクトリ（とその中）のバッファの変更を一緒
-に保存できない。片方のバッファの変更を undo して先に保存し、そのあとでその編集
-をもう一度する（保存で undo の履歴が消えるので、redo では戻せない）。
+クトリを移すか消す保存では、そのディレクトリ（とその中）を見せているバッファの
+変更を一緒に保存できない。そのバッファの変更をいったん undo して、移動か削除を
+先に保存し、そのあとでその編集をもう一度する（保存で undo の履歴が消えるの
+で、redo では戻せない）。
 
                                                         *goda-filer-same-name*
 1 つのディレクトリに同じ名前の項目をいくつも置けるバックエンドがある（rclone
@@ -348,7 +348,8 @@ undo                                                         *goda-filer-undo*
 
 undo は編集だけのもので、保存は undo で戻らない。バッファがディレクトリを読む
 たび（開いたとき、|:edit|、|<Plug>(goda-filer-refresh)|、隠しファイルの切り替
-え、保存のあと）に undo の履歴を消す。
+え、保存のあと）に undo の履歴を消す。前に読んだ一覧を見せたあとの裏の読み直
+し（|goda-filer-loading|）では消さない。
 
 ディレクトリの開閉は編集ではない。|u| で戻らず、'modified' にもならない。開閉
 の前の編集も undo できる。中に編集のあるディレクトリは閉じられない。閉じたあと
@@ -370,7 +371,8 @@ undo は編集だけのもので、保存は undo で戻らない。バッファ
 ローカルのパスの無いバックエンドのファイル（リモートのファイル）も
 "goda-filer:///{spec}" という名前のバッファに開く
 （|goda_filer.open_file()|）。ローカルのパスのあるファイルは、
-"goda-filer:///{spec}" から開いてもそのパスで開く。名前を変えるには
+"goda-filer:///{spec}" から開いてもそのパスで開く。バッファの名前の形を変える
+には
 |g:goda_filer_bufname| を設定する。
 
 この名前は、ファイラのバッファでないバッファから書くコマンドのファイル名に使え
@@ -452,8 +454,8 @@ goda_filer#binary()
 goda_filer#open({spec} [, {opts}])
 open({spec} [, {opts}])
 	ディレクトリ {spec} を今のウィンドウに開く。バッファを返す。失敗したら
-	nil とエラーを返す。goda_filer#open() はエラーをコマンドと同じく表示
-	し、v:null を返す。
+	nil とエラーを返す。goda_filer#open() はエラーを表示して（例外は投げ
+	ない）v:null を返す。
 	{opts}:
 	  new		{spec} が開いていても新しいバッファに開く
 	  buf		{spec} をこのバッファに読み、ウィンドウには触れない。
@@ -474,14 +476,15 @@ open({spec} [, {opts}])
                                                       *goda_filer.open_file()*
 goda_filer#open_file({spec} [, {opts}])
 open_file({spec} [, {opts}])
-	ファイル {spec} を開く。ローカルのパスのあるファイルは、{opts}.buf が
-	無ければそのパスで開く。ほかは {opts}.buf（無ければ新しいバッファ）に
-	読み、|:edit| で読み直し、|:write| で書き戻せる。|BufReadPre|・
-	|BufReadPost|・|BufWritePre|・|BufWritePost| が起きる。{opts}.buf を渡
-	したときは、まだ無い名前でも空のバッファになり、|:write| で作る（新し
-	いファイルの |:edit| と同じ）。渡さなければ、まだ無い名前はエラー。バ
-	ッファを返す。失敗したら nil とエラー（goda_filer#open_file() は表示す
-	る）。
+	ファイル {spec} を開く。{opts}.buf があれば、そのバッファに読む。無け
+	れば今のウィンドウに開く。ローカルのパスのあるファイルはそのパスで開
+	き、ほかは新しいバッファに読む（その spec のバッファがもうあればそれを
+	見せる）。読んだバッファは |:edit| で読み直し、|:write| で書き戻せる。
+	|BufReadPre|・|BufReadPost|・|BufWritePre|・|BufWritePost| が起きる。
+	{opts}.buf を渡したときは、まだ無い名前でも空のバッファになり、
+	|:write| で作る（新しいファイルの |:edit| と同じ）。渡さなければ、まだ
+	無い名前はエラー。バッファを返す。失敗したら nil とエラー
+	（goda_filer#open_file() は表示する）。
 
                                                        *goda_filer#lsp_info()*
                                                        *goda_filer.lsp_info()*
@@ -492,8 +495,8 @@ lsp_info()
 	がまだなら起動する。cmd はクライアントの標準入出力をサーバーへ中継する
 	コマンド（リスト）、pipe はサーバーの Unix ソケット、scheme は文書の
 	URI の scheme（"goda-filer"）、filetypes はファイラのバッファの
-	filetype（["goda_filer"]）。起動できないときと |g:goda_filer_lsp| が偽
-	のときは nil（Vim script では v:null）。
+	filetype（["goda_filer"]）。起動できないとき（警告を出す）と
+	|g:goda_filer_lsp| が偽のときは nil（Vim script では v:null）。
 
                                                         *goda_filer.resolve()*
 resolve({spec})
@@ -563,7 +566,8 @@ set_label({buf}, {lnum}, {text})
 	{buf}（0 なら今のバッファ）の {lnum} 行目の項目のラベル全体を {text}
 	にする。行には {text} の 1 行目が出る（undo できる変更）。ほかの編集と
 	同じく |:write| で保存する。true、または nil とエラーを返す（失敗する
-	のは label() と同じとき）。
+	のは label() と同じとき）。保存の実行中と読み取り専用のバッファで行が
+	変わるときは、Lua のエラーを投げる。
 
                                                             *goda_filer.run()*
 run({action} [, {buf}])
@@ -803,8 +807,8 @@ g:goda_filer#config_dir
 
                                                          *g:goda_filer#binary*
 g:goda_filer#binary
-	自分でビルドした Go の側のバイナリ。goda.vim がビルドするものの代わり
-	に使い、goda.vim は自動ではビルドしない。
+	Go の側のバイナリのパス。設定すると goda.vim は自動ではビルドせずこれ
+	を使い、|goda_filer#build()| はここに書く。
 	Default: なし
 
 ------------------------------------------------------------------------------
@@ -816,10 +820,10 @@ User の autocmd。|nvim_create_autocmd()| に "pattern" で指定する。デ�
                                                                *GodaFilerRead*
 User GodaFilerRead
 	ファイラのバッファがディレクトリを読んだ。data は {buf, spec,
-	reason}。reason は "open"（開いた）・"reload"（|:edit|、読み直し）・
-	"hidden"（隠しファイルの切り替え）・"save"（保存のあと）。"open" では
-	ディレクトリは閉じて読まれるので、開いておきたいものはここで開
-	く。 >lua
+	reason}。reason は "open"（開いた）・"reload"（|:edit|、読み直し、裏の
+	読み直し（|goda-filer-loading|）で中身が変わったとき）・"hidden"（隠し
+	ファイルの切り替え）・"save"（保存のあと）。"open" ではディレクトリは
+	閉じて読まれるので、開いておきたいものはここで開く。 >lua
 	vim.api.nvim_create_autocmd('User', {
 	  pattern = 'GodaFilerRead',
 	  callback = function(a)
@@ -1019,10 +1023,9 @@ domain の名前と入れるプラグイン（|goda-filer-backends|）は、Go �
 go.mod の "replace" の行を消して、そこで次を実行する。 >sh
 	go get github.com/gw31415/goda-filer.vim@latest
 <
-goda.vim はこのプラグインのディレクトリを 'runtimepath'・'packpath' とその隣で
-探す。そこに無いと go.mod の版でビルドされ、入れたプラグインと版がずれる。その
-ときは |g:goda#workspace| に、このプラグインのディレクトリを含むリストを設定す
-る。
+goda.vim がこのプラグインのディレクトリを見つけられないと go.mod の版でビルド
+され、入れたプラグインと版がずれる。そのときは |g:goda#workspace| に、このプラ
+グインのディレクトリを含むリストを設定する。
 
 それから main.go を書き換える（ビルドは |goda-filer-install|）。ビルドの前に
 `go mod tidy` が走るので、import を足せば要るモジュールも取ってくる。Backends

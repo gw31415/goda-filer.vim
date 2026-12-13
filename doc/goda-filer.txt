@@ -58,8 +58,8 @@ REQUIREMENTS                                         *goda-filer-requirements*
 - goda.vim (https://github.com/Shougo/goda.vim): builds and runs the Go side
 - Linux or macOS (Windows is untested)
 
-In an editor that does not meet these requirements, the plugin says so when it
-is loaded, and does not run.
+When the version of Neovim or Vim, or |+lua|, is missing, the plugin says so
+when it is loaded, and does not run.
 
 ==============================================================================
 INSTALL                                                   *goda-filer-install*
@@ -82,9 +82,8 @@ $XDG_CACHE_HOME/vim/goda-filer/, or ~/.cache/vim/goda-filer/ when
 $XDG_CACHE_HOME is not set).
 
 With lazy loading, neither `:edit goda-filer:///…` nor a session opens the
-filer until the plugin manager loads this plugin. With a manager that loads it
-when an autoload function is called, call |goda_filer#open()| before opening
-such a name or a session.
+filer until the plugin manager loads this plugin. To use them, do not
+lazy-load this plugin.
 
 ==============================================================================
 USAGE                                                       *goda-filer-usage*
@@ -128,16 +127,16 @@ it is read:
   again goes back to the lines read last (as with |:edit!|, the edits and the
   undo history are dropped here) and says "reading again…". The line of a
   directory opened in place says "reading…" (|hl-GodaFilerLoading|).
-- The buffer can be edited while it is read (a buffer being opened can be once
-  it is known whether its root is read-only). The lines that come are put in
-  among the edits: a line deleted, renamed or moved is not brought back, a
+- The buffer can be edited while it is read (a buffer being opened can be
+  once it is known whether its root is read-only). The lines that come are put
+  in among the edits: a line deleted, renamed or moved is not brought back, a
   line written is not removed, and no entry gets two lines. A line put in goes
   where it would be in the listing; the lines you wrote stay in their order.
   Putting lines in is not an edit: |u| does not take them out, the undo
   history is not lost, and the buffer is not 'modified' by it. Once it is
   read, the line of an entry that is gone is removed when you did not touch
-  it, else kept, and you are told (the save fails on it). When it cannot be
-  read, the lines that came and that you did not touch are removed.
+  it; else it is kept and you are told (the save fails on it). When it cannot
+  be read, the lines that came and that you did not touch are removed.
 - While you are not in Normal mode (in Insert mode and the like), no lines are
   put in; they go in once you are back in Normal mode. The cursor stays on the
   line it is on, and the window keeps showing what it showed.
@@ -265,9 +264,10 @@ Edits that cannot be saved (two lines with the same name in one directory, a
 line under a file, a name with an empty part ("a//b"), "." or "..", moving a
 directory into itself, and so on) show as diagnostics while you edit, and
 |:write| refuses (|goda-filer-lsp|). A save that moves or deletes a directory
-cannot also save the changes in the buffers of that directory (and of what is
-in it). Undo the changes of one buffer and save first, then make those edits
-again (the save clears the undo history, so redo cannot bring them back).
+cannot also save the changes in the buffers that show that directory (and
+what is in it). Undo the changes of those buffers, save the move or the
+deletion first, then make those edits again (the save clears the undo history,
+so redo cannot bring them back).
 
                                                         *goda-filer-same-name*
 Some backends can hold several entries of one name in one directory (Google
@@ -369,7 +369,9 @@ Undo                                                         *goda-filer-undo*
 
 Undo is for edits only; a save is not undone. Each time a buffer reads its
 directory (opening, |:edit|, |<Plug>(goda-filer-refresh)|, toggling hidden
-files, after a save), its undo history is cleared.
+files, after a save), its undo history is cleared. Reading it again in the
+background after showing the listing read before (|goda-filer-loading|) does
+not clear it.
 
 Opening and closing a directory is not an edit: |u| does not undo it and
 'modified' is not set. Edits made before it can still be undone. A directory
@@ -392,7 +394,7 @@ its own name; |:saveas| and ":write {other name}" refuse.
 A file of a backend with no local path (a remote file) also opens in a buffer
 named "goda-filer:///{spec}" (|goda_filer.open_file()|). A file that has a
 local path opens under that path, even from "goda-filer:///{spec}". Set
-|g:goda_filer_bufname| to change the names.
+|g:goda_filer_bufname| to change the form of the names.
 
 Commands that write a file take these names from any buffer but a filer
 buffer: ":write goda-filer:///{spec}", ":{range}write goda-filer:///{spec}",
@@ -476,8 +478,8 @@ goda_filer#binary()
 goda_filer#open({spec} [, {opts}])
 open({spec} [, {opts}])
 	Open the directory {spec} in the current window. Returns the buffer,
-	or nil and an error. goda_filer#open() shows the error as a command
-	would and returns v:null.
+	or nil and an error. goda_filer#open() shows the error (it throws
+	none) and returns v:null.
 	{opts}:
 	  new		Open a new buffer even when {spec} is open
 	  buf		Read {spec} into this buffer and leave the windows
@@ -498,14 +500,16 @@ open({spec} [, {opts}])
                                                       *goda_filer.open_file()*
 goda_filer#open_file({spec} [, {opts}])
 open_file({spec} [, {opts}])
-	Open the file {spec}. A file with a local path opens under that path
-	when {opts}.buf is not given. Any other is read into {opts}.buf (a new
-	buffer without it), which |:edit| reads again and |:write| writes
-	back. |BufReadPre|, |BufReadPost|, |BufWritePre| and |BufWritePost|
-	fire. With {opts}.buf, a name that does not exist yet gives an empty
-	buffer, and |:write| creates it (as |:edit| of a new file does);
-	without it, such a name is an error. Returns the buffer, or nil and an
-	error (goda_filer#open_file() shows it).
+	Open the file {spec}. With {opts}.buf, it is read into that buffer.
+	Without it, the file opens in the current window: a file with a local
+	path opens under that path, any other is read into a new buffer (the
+	buffer of that spec is shown if there is one). |:edit| reads the
+	buffer again and |:write| writes it back. |BufReadPre|, |BufReadPost|,
+	|BufWritePre| and |BufWritePost| fire. With {opts}.buf, a name that
+	does not exist yet gives an empty buffer, and |:write| creates it (as
+	|:edit| of a new file does); without it, such a name is an error.
+	Returns the buffer, or nil and an error (goda_filer#open_file() shows
+	it).
 
                                                        *goda_filer#lsp_info()*
                                                        *goda_filer.lsp_info()*
@@ -518,7 +522,8 @@ lsp_info()
 	server, pipe is the server's Unix socket, scheme is the scheme of the
 	URIs of the documents ("goda-filer"), and filetypes is the filetype of
 	the filer buffers (["goda_filer"]). nil (v:null in Vim script) when
-	the server cannot be started, and when |g:goda_filer_lsp| is false.
+	the server cannot be started (after a warning), and when
+	|g:goda_filer_lsp| is false.
 
                                                         *goda_filer.resolve()*
 resolve({spec})
@@ -592,7 +597,9 @@ set_label({buf}, {lnum}, {text})
 	Set the whole label of the entry on line {lnum} of {buf} (0 for the
 	current buffer) to {text}. The line shows the first line of {text} (a
 	change that can be undone). It is saved by |:write| as any other edit.
-	Returns true, or nil and an error (it fails when label() does).
+	Returns true, or nil and an error (it fails when label() does). While
+	a save runs and in a read-only buffer, it throws a Lua error when the
+	line changes.
 
                                                             *goda_filer.run()*
 run({action} [, {buf}])
@@ -848,8 +855,9 @@ g:goda_filer#config_dir
 
                                                          *g:goda_filer#binary*
 g:goda_filer#binary
-	A binary of the Go side that you built yourself, used instead of the
-	one goda.vim builds; goda.vim then does not build it automatically.
+	The path of the binary of the Go side. When it is set, goda.vim does
+	not build automatically and uses it, and |goda_filer#build()| writes
+	to it.
 	Default: none
 
 ------------------------------------------------------------------------------
@@ -861,9 +869,10 @@ in "data" of the callback's argument.
                                                                *GodaFilerRead*
 User GodaFilerRead
 	A filer buffer read its directory. data is {buf, spec, reason}. reason
-	is "open" (opened), "reload" (|:edit|, read again), "hidden" (hidden
-	files toggled) or "save" (after a save). With "open" the directories
-	are read closed, so open the ones you want open here. >lua
+	is "open" (opened), "reload" (|:edit|, read again, or a read again in
+	the background (|goda-filer-loading|) that found changes), "hidden"
+	(hidden files toggled) or "save" (after a save). With "open" the
+	directories are read closed, so open the ones you want open here. >lua
 	vim.api.nvim_create_autocmd('User', {
 	  pattern = 'GodaFilerRead',
 	  callback = function(a)
@@ -1079,9 +1088,9 @@ To change it, copy config/ to stdpath('config')/goda-filer (in Vim,
 "replace" line from go.mod, and run this there. >sh
 	go get github.com/gw31415/goda-filer.vim@latest
 <
-goda.vim looks for the directory of this plugin in 'runtimepath' and
-'packpath' and next to them. When it is not there, the build uses the version
-in go.mod, which may not be the version of the plugin you installed. Then set
+When goda.vim cannot find the directory of this plugin, the build uses the
+version in go.mod, which may not be the version of the plugin you installed.
+Then set
 |g:goda#workspace| to a list that includes the directory of this plugin.
 
 Then edit main.go (to build, see |goda-filer-install|). The build runs

@@ -91,9 +91,9 @@ confirm it follows |g:goda_filer_confirm|.
 	Delete a commit line			Drop that commit
 	Delete a file line			Drop that change
 
-A directory line moves or drops the changes in it, as a file line does. If
-the commit it moves to has no directory line at that path, write a new one
-and put the lines in it.
+A directory line moves or drops the changes in it, as a file line does.
+When the commit a file or directory line moves to has no line for a
+directory on its path, write that directory line and put the line in it.
 
 These get a diagnostic while you edit, and cannot be saved: an empty
 subject, a rewritten message of a commit put in another (fixup), a commit

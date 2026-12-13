@@ -29,7 +29,8 @@ Entries that the filer cannot write (read-only backends and entries) cannot
 be written in a mount either. Label backends (gitstatus:, gitlog:) are
 mounted read-only. In a mount, unlike in the filer, nothing asks for
 confirmation, and existing files are overwritten too, so that applications
-can save.
+can save. What you delete goes to the trash or is deleted for good, as in
+the filer (|goda-filer-trash|).
 
 Where a folder holds several entries of one name (Google Drive,
 |goda-filer-rclonefs-same-name|), each of them appears in the mount under
