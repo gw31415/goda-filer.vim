@@ -62,9 +62,11 @@ type tnode struct {
 }
 
 type store struct {
-	mu    sync.Mutex
-	nodes map[string]*tnode
-	next  int
+	opens, updates, puts int
+	beforeList           func() error
+	mu                   sync.Mutex
+	nodes                map[string]*tnode
+	next                 int
 }
 
 var (
@@ -187,6 +189,11 @@ func (f *tfs) entry(n *tnode, remote string) fs.DirEntry {
 func (f *tfs) List(ctx context.Context, dir string) (fs.DirEntries, error) {
 	f.st.mu.Lock()
 	defer f.st.mu.Unlock()
+	if f.st.beforeList != nil {
+		if err := f.st.beforeList(); err != nil {
+			return nil, err
+		}
+	}
 	d := f.find(dir)
 	if d == nil || !d.dir {
 		return nil, fs.ErrorDirNotFound
@@ -233,6 +240,7 @@ func (f *tfs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options 
 	}
 	f.st.mu.Lock()
 	defer f.st.mu.Unlock()
+	f.st.puts++
 	if n := f.find(src.Remote()); n != nil && !n.dir {
 		n.data = data
 		return &tobj{f: f, n: n, remote: src.Remote()}, nil
@@ -397,6 +405,7 @@ func (o *tobj) ID() string                                      { return o.n.id 
 func (o *tobj) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
 	o.f.st.mu.Lock()
 	defer o.f.st.mu.Unlock()
+	o.f.st.opens++
 	return io.NopCloser(bytes.NewReader(bytes.Clone(o.n.data))), nil
 }
 
@@ -407,6 +416,7 @@ func (o *tobj) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, opti
 	}
 	o.f.st.mu.Lock()
 	defer o.f.st.mu.Unlock()
+	o.f.st.updates++
 	o.n.data = data
 	return nil
 }
@@ -959,4 +969,100 @@ func TestTwinsWriteFresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	eqs(t, st.dump(), []string{"b.txt:other", "d/", "d/in.txt:in", "g/"})
+}
+
+func TestTwinsSelectedEntry(t *testing.T) {
+	st, b, ids := twinStore(t, false)
+	root := fmt.Sprintf("rclone::gfvtwins,store=s%d:", runs)
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{"rclone": rclonefs.Opener()}})
+	// The spelling of the literal file also names a Ref of the singleton.
+	st.addID("A", "root", "note", false, "original A")
+	st.addID("B", "root", "note@A", false, "original B")
+	st.addID("C", "root", "literal@ok", false, "other")
+	if _, err := s.Open(ctx, 1, root); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := s.Render(ctx, 1, filer.State{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]filer.EntryInfo{}
+	for _, l := range lines {
+		e, err := s.Entry(l.ID)
+		if err != nil || e.EntryID != l.EntryID || e.Domain+":"+e.Key != l.Key {
+			t.Fatal(e, l, err)
+		}
+		entries[e.EntryID] = e
+	}
+	readRow := func(id string) (filer.File, error) {
+		e := entries[id]
+		return s.ReadEntry(ctx, e.Spec, e.Domain+":"+e.Key, e.EntryID)
+	}
+	for id, want := range map[string]string{ids["a1"]: "one", ids["a2"]: "two", "C": "other", "A": "original A"} {
+		if f, err := readRow(id); err != nil || string(f.Data) != want || f.ID != id {
+			t.Fatal(id, f, err)
+		}
+	}
+	literal := entries["B"]
+	if literal.Spec != root+"note@A" {
+		t.Fatal(literal)
+	}
+	if f, err := s.Read(ctx, literal.Spec); err != nil || f.ID != "A" || string(f.Data) != "original A" {
+		t.Fatal(f, err)
+	}
+	original := st.dump()
+	opens := st.opens
+	refuse := func(key, id, spec string) {
+		t.Helper()
+		if _, err := s.ReadEntry(ctx, spec, key, id); !errors.Is(err, filer.ErrChanged) {
+			t.Fatal(err)
+		}
+		if _, err := s.Write(ctx, spec, []byte("wrong"), filer.WriteOpts{ExpectedKey: key, ID: id, Name: "note", Anew: true}); !errors.Is(err, filer.ErrChanged) {
+			t.Fatal(err)
+		}
+		if st.opens != opens || st.updates != 0 || st.puts != 0 {
+			t.Fatal(st.opens, st.updates, st.puts)
+		}
+	}
+	refuse(root, "B", literal.Spec)
+	refuse("another:", "A", root+"note")
+	st.beforeList = func() error { return errors.New("metadata unavailable") }
+	refuse(root, "A", root+"note")
+	st.beforeList = nil
+	// The same named candidate no longer supplies an ID.
+	st.nodes["A"].id = ""
+	refuse(root, "A", root+"note")
+	st.nodes["A"].id = "A"
+	refuse(root, "A", root+"absent")
+	// Swap the candidate between Stat and the actual update.
+	calls := 0
+	st.beforeList = func() error {
+		calls++
+		if calls == 2 {
+			st.nodes["A"].id = "other"
+		}
+		return nil
+	}
+	if _, err := s.Write(ctx, root+"note", []byte("wrong"), filer.WriteOpts{ExpectedKey: root, ID: "A"}); !errors.Is(err, filer.ErrChanged) || calls != 2 {
+		t.Fatal(calls, err)
+	}
+	st.beforeList = nil
+	st.nodes["A"].id = "A"
+	if st.opens != opens || st.updates != 0 || st.puts != 0 {
+		t.Fatal(st.opens, st.updates, st.puts)
+	}
+	eqs(t, st.dump(), original)
+	// A read-only wrapper can read the selected object but cannot update it.
+	ro := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{"ro": backend.OpenerFunc(func(context.Context, string) (backend.Root, error) {
+		return backend.Root{B: backend.ReadOnly(b), Dir: "note"}, nil
+	})}})
+	if f, err := ro.ReadEntry(ctx, "ro:note", "ro:", "A"); err != nil || !f.ReadOnly {
+		t.Fatal(f, err)
+	}
+	if _, err := ro.Write(ctx, "ro:note", nil, filer.WriteOpts{ExpectedKey: "ro:", ID: "A"}); !errors.Is(err, backend.ErrReadOnly) {
+		t.Fatal(err)
+	}
+	if w, err := s.Write(ctx, root+"literal@ok", []byte("right"), filer.WriteOpts{ExpectedKey: root, ID: "C"}); err != nil || w.ID != "C" || st.updates != 1 || st.puts != 0 {
+		t.Fatal(w, err)
+	}
 }

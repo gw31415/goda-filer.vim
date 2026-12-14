@@ -295,6 +295,183 @@ func TestSameNamesShown(t *testing.T) {
 	}
 }
 
+// The first page cannot know that a later page repeats the name.
+type pagedTwins struct {
+	twinfs
+	reverse  bool
+	hiddenID string
+}
+
+func (*pagedTwins) Info() backend.Info { return backend.Info{Name: "twins", Ordered: true} }
+
+func (p *pagedTwins) List(ctx context.Context, dir string) ([]backend.Entry, error) {
+	es, err := p.twinfs.List(ctx, dir)
+	for i := range es {
+		es[i].Hidden = es[i].ID == p.hiddenID && p.hiddenID != ""
+	}
+	if p.reverse {
+		slices.Reverse(es)
+	}
+	return es, err
+}
+
+func (p *pagedTwins) ListPages(ctx context.Context, dir string, page func([]backend.Entry) error) error {
+	es, err := p.List(ctx, dir)
+	if err != nil {
+		return err
+	}
+	es[0].Ref = ""
+	if err := page(es[:1]); err != nil {
+		return err
+	}
+	return page(es[1:])
+}
+
+func TestSameNamesBadgePages(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a.txt#1", "a.txt#2")
+	p := &pagedTwins{twinfs: twinfs{refs: true}}
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"twins": backend.OpenerFunc(func(_ context.Context, path string) (backend.Root, error) {
+			return backend.Root{B: p, Key: "/", Dir: backend.Clean(path)}, nil
+		}),
+	}})
+	if _, err := s.Open(ctx, 1, "twins:"+dir); err != nil {
+		t.Fatal(err)
+	}
+	var parts []filer.Line
+	first, _, err := s.RenderWith(ctx, 1, filer.State{}, filer.ListOpts{
+		Part: func(lines []filer.Line, _ bool) { parts = append(parts, lines...) },
+	})
+	if err != nil || len(parts) != 2 || parts[0].Badge != "" || parts[1].Badge != "" || parts[0].EntryID != "" || parts[1].EntryID != "" {
+		t.Fatal(parts, err)
+	}
+	// The second page supplied a Ref first. Either entry may be A.
+	if len(first) != 2 || !((first[0].Badge == "A" && first[1].Badge == "B") ||
+		(first[0].Badge == "B" && first[1].Badge == "A")) {
+		t.Fatal(first)
+	}
+	p.reverse = true
+	next, err := s.Render(ctx, 1, filer.State{})
+	if err != nil || len(next) != 2 {
+		t.Fatal(next, err)
+	}
+	for i, l := range next {
+		if want := first[1-i]; l.ID != want.ID || l.Badge != want.Badge {
+			t.Fatalf("reordered row %+v, want %+v", l, want)
+		}
+	}
+}
+
+func TestSameNamesBadgeFiltered(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a.txt#1", "a.txt#2")
+	p := &pagedTwins{twinfs: twinfs{refs: true}, hiddenID: "1"}
+	s := filer.NewSession(filer.Options{Backends: map[string]backend.Opener{
+		"twins": backend.OpenerFunc(func(_ context.Context, path string) (backend.Root, error) {
+			return backend.Root{B: p, Key: "/", Dir: backend.Clean(path)}, nil
+		}),
+	}})
+	if _, err := s.Open(ctx, 1, "twins:"+dir); err != nil {
+		t.Fatal(err)
+	}
+	visible, err := s.Render(ctx, 1, filer.State{})
+	if err != nil || len(visible) != 1 || visible[0].EntryID != "2" || visible[0].Badge == "" {
+		t.Fatal(visible, err)
+	}
+	all, err := s.Render(ctx, 1, filer.State{Hidden: true})
+	if err != nil || len(all) != 2 || all[1].ID != visible[0].ID || all[1].Badge != visible[0].Badge || all[0].Badge == "" || all[0].Badge == all[1].Badge {
+		t.Fatal(all, visible, err)
+	}
+}
+
+func TestSameNamesBadges(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a.txt#1", "a.txt#2", "literal@3#3", "sub/a.txt#4")
+	s := twinsSession(true)
+	b := openSpec(t, s, 1, "twins:"+dir)
+	i, j := b.nth("a.txt", 1), b.nth("a.txt", 2)
+	a, other := b.idAt(i), b.idAt(j)
+	lines, err := s.Render(ctx, 1, filer.State{Expanded: []int{b.idAt(b.find("sub/"))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 5 {
+		t.Fatalf("lines: %+v", lines)
+	}
+	for _, l := range lines {
+		want := map[int]string{a: "A", other: "B"}[l.ID]
+		if l.Badge != want || l.Text != filer.LineText(l.Depth, l.ID, l.Name, l.Type == "dir") {
+			t.Fatalf("line: %+v, want badge %q", l, want)
+		}
+	}
+	es := s.Entries([]int{a, other, b.idAt(b.find("literal@3"))})
+	for k, elem := range []string{"a.txt@1", "a.txt@2", "literal@3"} {
+		if es[k].Path != backend.Clean(dir+"/"+elem) || es[k].Spec != "twins:"+dir+"/"+elem {
+			t.Fatalf("entry: %+v", es[k])
+		}
+	}
+	literal, err := s.Read(ctx, es[2].Spec)
+	if err != nil || literal.Badge != "" || backend.Base(literal.Path) != "literal@3" {
+		t.Fatal(literal, err)
+	}
+	f, err := s.Read(ctx, es[0].Spec)
+	if err != nil || f.ID != "1" || f.DisplayName != "a.txt" || f.Badge != "A" || string(f.Data) != "content of a.txt#1" {
+		t.Fatal(f, err)
+	}
+	b.lines[i], b.lines[j] = b.lines[j], b.lines[i]
+	if ops := plan(t, s, b); len(ops) != 0 {
+		t.Fatalf("swap: %q", ops)
+	}
+	after := s.Entries([]int{b.idAt(j), b.idAt(i)})
+	if after[0].ID != a || after[1].ID != other || after[0].Spec != es[0].Spec || after[1].Spec != es[1].Spec {
+		t.Fatalf("after swap: %+v", after)
+	}
+	second, err := s.Read(ctx, after[1].Spec)
+	if err != nil || second.Badge != "B" || second.ID != "2" || second.DisplayName != "a.txt" {
+		t.Fatal(second, err)
+	}
+	w, err := s.Write(ctx, after[0].Spec, []byte("edited"), filer.WriteOpts{ID: f.ID, Name: after[0].Name})
+	if err != nil || w.ID != "1" {
+		t.Fatal(w, err)
+	}
+	eq(t, []string{content(t, dir+"/a.txt#1"), content(t, dir+"/a.txt#2")}, []string{"edited", "content of a.txt#2"})
+	if got := content(t, dir+"/literal@3#3"); got != "content of literal@3#3" {
+		t.Fatal(got)
+	}
+}
+
+func TestSameNamesBadgeMembership(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, "a.txt#1", "a.txt#2", "a.txt#3")
+	s := twinsSession(true)
+	b := openSpec(t, s, 1, "twins:"+dir)
+	id := b.idAt(b.nth("a.txt", 2))
+	spec := s.Entries([]int{id})[0].Spec
+	f, err := s.Read(ctx, spec)
+	if err != nil || f.ID != "2" || f.Badge != "B" {
+		t.Fatal(f, err)
+	}
+	for _, step := range []struct{ remove, want string }{{"1", "A"}, {"3", ""}} {
+		if err := os.Remove(filepath.Join(dir, "a.txt#"+step.remove)); err != nil {
+			t.Fatal(err)
+		}
+		lines, err := s.Render(ctx, 1, filer.State{})
+		if err != nil || len(lines) == 0 {
+			t.Fatal(lines, err)
+		}
+		l := lines[0]
+		if l.EntryID != f.ID || l.Key != f.Key || l.Badge != step.want || l.Name != "a.txt" {
+			t.Fatal(l, f)
+		}
+		// The original Ref still reads the survivor when it has become unique.
+		got, err := s.Read(ctx, spec)
+		if err != nil || got.ID != f.ID || got.Badge != step.want {
+			t.Fatal(got, err)
+		}
+	}
+}
+
 // One of two entries of one name renamed, deleted, moved, copied: that
 // one, never the other. The one left is of a name of its own then, by
 // its name.

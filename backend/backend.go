@@ -270,6 +270,7 @@ func As[T any](b Backend) (T, bool) {
 // hides.
 var Changing = []reflect.Type{
 	reflect.TypeFor[Writer](),
+	reflect.TypeFor[IDUpdater](),
 	reflect.TypeFor[Mover](),
 	reflect.TypeFor[Copier](),
 	reflect.TypeFor[Purger](),
@@ -296,6 +297,23 @@ func (r readOnly) List(ctx context.Context, dir string) ([]Entry, error) {
 func (r readOnly) Open(ctx context.Context, p string) (io.ReadCloser, error) {
 	return r.b.Open(ctx, p)
 }
+
+// IDOpener and IDUpdater operate on the very object whose nonempty ID
+// they check. A wrapper must explicitly opt in at its own path boundary.
+type IDOpener interface {
+	OpenID(context.Context, string, string) (io.ReadCloser, Entry, error)
+}
+type IDUpdater interface {
+	UpdateID(context.Context, string, string, io.Reader, PutHint) (Entry, error)
+}
+
+func (r readOnly) OpenID(ctx context.Context, p, id string) (io.ReadCloser, Entry, error) {
+	if b, ok := r.b.(IDOpener); ok {
+		return b.OpenID(ctx, p, id)
+	}
+	return nil, Entry{}, ErrNotSupported
+}
+
 func (r readOnly) Unwrap() Backend { return r.b }
 func (r readOnly) Hides(c reflect.Type) bool {
 	return slices.Contains(Changing, c)

@@ -772,6 +772,38 @@ func (r *Remote) Open(ctx context.Context, p string) (io.ReadCloser, error) {
 	return rc, mapErr(err)
 }
 
+// OpenID returns metadata from the selected object itself. Never fall
+// back to NewObject by name when the listed object or its ID is gone.
+func (r *Remote) OpenID(ctx context.Context, p, id string) (io.ReadCloser, backend.Entry, error) {
+	s, err := r.at(backend.Fresh(ctx), p, false)
+	if err != nil {
+		return nil, backend.Entry{}, err
+	}
+	o, ok := s.e.(fs.Object)
+	if !ok || id == "" || r.entryID(o) != id {
+		return nil, backend.Entry{}, errChanged
+	}
+	e := r.objEntry(o)
+	if e.ID != id {
+		return nil, backend.Entry{}, errChanged
+	}
+	rc, err := o.Open(ctx)
+	return rc, e, mapErr(err)
+}
+
+// UpdateID never creates a replacement, even for :write!.
+func (r *Remote) UpdateID(ctx context.Context, p, id string, rd io.Reader, h backend.PutHint) (backend.Entry, error) {
+	s, err := r.target(backend.Fresh(ctx), p)
+	if err != nil {
+		return backend.Entry{}, err
+	}
+	if s.e == nil || id == "" || r.entryID(s.e) != id {
+		return backend.Entry{}, errChanged
+	}
+	defer r.changed(p)
+	return r.update(ctx, p, s, rd, h)
+}
+
 // fileFree fails with fs.ErrExist when there is an entry at p (at s): one
 // in the listing kept, or a file the remote has now (one call). The filer
 // has made sure that p is free before (Stat); this is so that rclone,
@@ -835,23 +867,7 @@ func (r *Remote) Put(ctx context.Context, p string, rd io.Reader, h backend.PutH
 		// The file listed there (by its Ref, or the one of its name):
 		// written over, itself, not the first of its name that the
 		// remote has now.
-		o, ok := s.e.(fs.Object)
-		if !ok {
-			return backend.Entry{}, mapErr(errNotFile(p))
-		}
-		mod := h.ModTime
-		if mod.IsZero() {
-			mod = time.Now()
-		}
-		info := object.NewStaticObjectInfo(o.Remote(), mod, h.Size, true, nil, o.Fs())
-		if err := o.Update(ctx, rd, info); err != nil {
-			return backend.Entry{}, mapErr(err)
-		}
-		e := r.objEntry(o)
-		if s.ref {
-			e.Ref = backend.Base(p)
-		}
-		return e, nil
+		return r.update(ctx, p, s, rd, h)
 	}
 	var o fs.Object
 	if h.Size >= 0 {
@@ -863,6 +879,26 @@ func (r *Remote) Put(ctx context.Context, p string, rd io.Reader, h backend.PutH
 		return backend.Entry{}, mapErr(err)
 	}
 	return r.objEntry(o), nil
+}
+
+func (r *Remote) update(ctx context.Context, p string, s spot, rd io.Reader, h backend.PutHint) (backend.Entry, error) {
+	o, ok := s.e.(fs.Object)
+	if !ok {
+		return backend.Entry{}, mapErr(errNotFile(p))
+	}
+	mod := h.ModTime
+	if mod.IsZero() {
+		mod = time.Now()
+	}
+	info := object.NewStaticObjectInfo(o.Remote(), mod, h.Size, true, nil, o.Fs())
+	if err := o.Update(ctx, rd, info); err != nil {
+		return backend.Entry{}, mapErr(err)
+	}
+	e := r.objEntry(o)
+	if s.ref {
+		e.Ref = backend.Base(p)
+	}
+	return e, nil
 }
 
 // Mkdir makes dir, which does not exist (backend.Writer: the filer and a

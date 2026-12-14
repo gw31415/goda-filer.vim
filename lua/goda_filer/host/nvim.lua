@@ -159,8 +159,86 @@ local vars = {
   NIL = vim.NIL
 }
 
+-- Neovim remembers local options for each buffer in each window.
+-- Release only the exact value we installed, even after switching back.
+local labels, installed, overrides = {}, {}, {}
+local badge_group, setting
+
+-- Neovim copies the option's setter together with its value, even when
+-- a hidden buffer reappears in a different split. Remember exact pairs.
+local function setter(win)
+  local info = api.nvim_get_option_info2('winbar', { win = win, scope = 'local' })
+  return info.last_set_sid .. ':' .. info.last_set_linenr .. ':' .. info.last_set_chan
+end
+
+local function refresh_bar(win)
+  local buf = api.nvim_win_get_buf(win)
+  local values = installed[buf]
+  if not labels[buf] and not values or overrides[win] and overrides[win][buf] then
+    return
+  end
+  local current = vim.wo[win][0].winbar
+  local source = setter(win)
+  if not (current == '' and source == '0:0:0') and not (values and values[current] == source) then
+    return
+  end
+  local wanted = vim.go.winbar == '' and labels[buf] or ''
+  if current ~= wanted then
+    setting = win
+    vim.wo[win][0].winbar = wanted
+    setting = nil
+    installed[buf] = values or {}
+    installed[buf][wanted] = setter(win)
+  end
+end
+
+local function file_badge(buf, name, badge)
+  if not badge and not labels[buf] then
+    return
+  end
+  if not badge_group then
+    badge_group = api.nvim_create_augroup('goda_filer_badges', {})
+    api.nvim_create_autocmd({ 'BufEnter', 'BufWinEnter', 'WinEnter' }, {
+      group = badge_group,
+      callback = function () refresh_bar(api.nvim_get_current_win()) end
+    })
+    api.nvim_create_autocmd('BufWipeout', {
+      group = badge_group,
+      callback = function (ev)
+        labels[ev.buf], installed[ev.buf] = nil, nil
+        for _, bars in pairs(overrides) do
+          bars[ev.buf] = nil
+        end
+      end
+    })
+    api.nvim_create_autocmd('WinClosed', {
+      group = badge_group,
+      callback = function (ev) overrides[tonumber(ev.match)] = nil end
+    })
+    api.nvim_create_autocmd('OptionSet', {
+      group = badge_group, pattern = 'winbar',
+      callback = function ()
+        if setting then return end
+        if vim.v.option_command ~= 'setglobal' then
+          local win = api.nvim_get_current_win()
+          overrides[win] = overrides[win] or {}
+          overrides[win][api.nvim_win_get_buf(win)] = true
+        end
+        if vim.v.option_type == 'global' then
+          for _, win in ipairs(api.nvim_list_wins()) do refresh_bar(win) end
+        end
+      end
+    })
+  end
+  labels[buf] = name and badge and (name:gsub('%%', '%%%%') .. ' %#GodaFilerBadge#[' .. badge .. ']%*') or nil
+  for _, win in ipairs(fn.win_findbuf(buf)) do
+    refresh_bar(win)
+  end
+end
+
 ---@type goda_filer.host.Features
 local features = {
+  file_badge = file_badge,
   hl_default_link = function (name, link)
     api.nvim_set_hl(0, name, { default = true, link = link })
   end,

@@ -297,7 +297,7 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			if _, err := p.s.Open(ctx, buf, spec); err != nil {
 				return nil, err
 			}
-			return p.page(ctx, buf, st)
+			return p.page(ctx, buf, st, false)
 		},
 		// adopt(buf, via): the entry via made the host of the root that buf
 		// shows, when it holds it (Session.Adopt), in the background: it
@@ -336,13 +336,14 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 		// shows it (the directories open, the dot files).
 		"render": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
-				buf int
-				st  filer.State
+				buf   int
+				st    filer.State
+				fresh bool
 			)
-			if err := sdk.DecodeArgs(params, &buf, sdk.Optional(&st)); err != nil {
+			if err := sdk.DecodeArgs(params, &buf, sdk.Optional(&st), sdk.Optional(&fresh)); err != nil {
 				return nil, err
 			}
-			return p.page(ctx, buf, st)
+			return p.page(ctx, buf, st, fresh)
 		},
 		// expand(buf, id, depth, state, deep) -> {lines, hidden, bad}: the
 		// lines to insert under the line of id (with every directory in it
@@ -357,12 +358,7 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 			if err := sdk.DecodeArgs(params, &buf, &id, &depth, sdk.Optional(&st), sdk.Optional(&deep)); err != nil {
 				return nil, err
 			}
-			lines, err := p.s.Expand(ctx, buf, id, depth, st, deep)
-			if err != nil {
-				return nil, err
-			}
-			hidden, bad := p.s.HiddenIn(buf, id)
-			return map[string]any{"lines": lines, "hidden": hidden, "bad": bad}, nil
+			return p.listNow(ctx, buf, "expand", listReq{ID: id, Depth: depth, State: st, Deep: deep}, nil)
 		},
 		// list(seq, buf, kind, req) -> {done, result, error} or {pending}:
 		// a listing in the background (see listAsync).
@@ -505,18 +501,18 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 		// element of path), and anew (:write!) makes the file again
 		// where it is gone, when spec ends with that name (WriteOpts).
 		"read": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
-			var spec string
-			if err := sdk.DecodeArgs(params, &spec); err != nil {
+			var spec, key, id string
+			if err := sdk.DecodeArgs(params, &spec, sdk.Optional(&key), sdk.Optional(&id)); err != nil {
 				return nil, err
 			}
-			return p.s.Read(ctx, spec)
+			return p.s.ReadEntry(ctx, spec, key, id)
 		},
 		"write": func(ctx context.Context, _ sdk.Host, params []any) (any, error) {
 			var (
 				spec, data string
 				o          filer.WriteOpts
 			)
-			if err := sdk.DecodeArgs(params, &spec, &data, sdk.Optional(&o.ID), sdk.Optional(&o.Name), sdk.Optional(&o.Anew)); err != nil {
+			if err := sdk.DecodeArgs(params, &spec, &data, sdk.Optional(&o.ID), sdk.Optional(&o.Name), sdk.Optional(&o.Anew), sdk.Optional(&o.ExpectedKey)); err != nil {
 				return nil, err
 			}
 			b, err := base64.StdEncoding.DecodeString(data)
@@ -528,16 +524,8 @@ func (p *plugin) handlers() map[string]sdk.Handler {
 	}
 }
 
-func (p *plugin) page(ctx context.Context, buf int, st filer.State) (any, error) {
-	lines, err := p.s.Render(ctx, buf, st)
-	if err != nil {
-		return nil, err
-	}
-	root, err := p.s.RootInfo(buf)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"root": root, "lines": lines}, nil
+func (p *plugin) page(ctx context.Context, buf int, st filer.State, fresh bool) (any, error) {
+	return p.listNow(ctx, buf, "render", listReq{State: st, Fresh: fresh}, nil)
 }
 
 // adoptTimeout: how long an adopt may open roots (a remote that hangs).
@@ -779,7 +767,11 @@ func errText(err error) string {
 // listNow does the listing r of kind for buf, its parts to ps (when not
 // nil).
 func (p *plugin) listNow(ctx context.Context, buf int, kind string, r listReq, ps *parts) (any, error) {
-	o := filer.ListOpts{Kept: r.Kept, Fresh: r.Fresh}
+	complete := []map[string]string{}
+	hiddenBadges := []filer.Line{}
+	o := filer.ListOpts{Kept: r.Kept, Fresh: r.Fresh, Complete: func(key, path string) {
+		complete = append(complete, map[string]string{"key": key, "path": path})
+	}, HiddenBadges: func(line filer.Line) { hiddenBadges = append(hiddenBadges, line) }}
 	if ps != nil {
 		o.Part = ps.add
 	}
@@ -806,14 +798,14 @@ func (p *plugin) listNow(ctx context.Context, buf int, kind string, r listReq, p
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"root": root, "lines": lines, "kept": kept}, nil
+		return map[string]any{"root": root, "lines": lines, "kept": kept, "complete": complete, "hidden_badges": hiddenBadges}, nil
 	case "expand":
 		lines, kept, err := p.s.ExpandWith(ctx, buf, r.ID, r.Depth, r.State, r.Deep, o)
 		if err != nil {
 			return nil, err
 		}
 		hidden, bad := p.s.HiddenIn(buf, r.ID)
-		return map[string]any{"lines": lines, "hidden": hidden, "bad": bad, "kept": kept}, nil
+		return map[string]any{"lines": lines, "hidden": hidden, "bad": bad, "kept": kept, "complete": complete, "hidden_badges": hiddenBadges}, nil
 	}
 	return nil, fmt.Errorf("list: no kind %q (open, render, expand)", kind)
 }

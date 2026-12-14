@@ -44,6 +44,8 @@ type Node struct {
 	// EntryID is the ID of the entry (backend.Entry.ID), as last read;
 	// "" for none.
 	EntryID string
+	// IdentityPending marks a handle moved away from the backend that identified it.
+	IdentityPending bool
 	// Fixed: the entry itself cannot be renamed, moved or deleted
 	// (backend.Entry.Fixed), as last read.
 	Fixed bool
@@ -163,7 +165,8 @@ type Session struct {
 	optsErr  error
 	backends map[string]backend.Backend
 	nodes    map[int]*Node
-	byPath   map[string]int // key + "\x00" + path
+	byPath   map[string]int      // key + "\x00" + path
+	badges   map[badgeKey]string // display only, from complete sibling listings
 	nextID   int
 	views    map[int]*View
 	plans    map[int]*Plan
@@ -221,6 +224,7 @@ func NewSession(opts Options) *Session {
 		backends: map[string]backend.Backend{},
 		nodes:    map[int]*Node{},
 		byPath:   map[string]int{},
+		badges:   map[badgeKey]string{},
 		// A random start: a line yanked in another Neovim (a register kept
 		// in ShaDa, the clipboard) and put here names no entry of this
 		// session, and is a new line, not a copy of whatever has its ID.
@@ -342,14 +346,22 @@ func (s *Session) moved(key, from, key2, to string) {
 		delete(s.byPath, pathKey(n.Key, n.Path))
 	}
 	for _, n := range ns {
+		oldBadge := n.badgeKey()
+		label := s.badges[oldBadge]
+		delete(s.badges, oldBadge)
+		migrateBadge := n.Path != from && key == key2 && label != ""
 		if n.Path == from {
 			n.Name = backend.Base(to) // to is of the name, not of a Ref
 		}
 		if key != key2 {
+			n.IdentityPending = n.IdentityPending || n.EntryID != ""
 			n.EntryID = ""
 		}
 		n.Key = key2
 		n.Path = to + n.Path[len(from):]
+		if migrateBadge {
+			s.badges[n.badgeKey()] = label
+		}
 		if old, ok := s.byPath[pathKey(n.Key, n.Path)]; ok && old != n.ID {
 			delete(s.nodes, old) // a stale node of a path that was replaced
 			s.forgetNests(old)
@@ -544,11 +556,15 @@ func (s *Session) view(buf int) (*View, error) {
 
 // Line is a rendered line.
 type Line struct {
+	Parent   string `json:"parent,omitempty"`
 	Text     string `json:"text"`
 	ID       int    `json:"id"`
 	Depth    int    `json:"depth"`
 	Name     string `json:"name"`
-	Type     string `json:"type"` // file, dir, symlink, other
+	Key      string `json:"key,omitempty"`
+	EntryID  string `json:"entry_id,omitempty"`
+	Badge    string `json:"badge,omitempty"` // display only, for siblings of one name
+	Type     string `json:"type"`            // file, dir, symlink, other
 	LinkDir  bool   `json:"linkdir,omitempty"`
 	Target   string `json:"target,omitempty"`
 	Expanded bool   `json:"expanded,omitempty"`
@@ -766,6 +782,10 @@ func sameMarks(a, b map[string]backend.Mark) bool {
 
 // ListOpts says how a rendering reads the directories it lists.
 type ListOpts struct {
+	// Complete receives fresh parents with no omitted entries, never parts.
+	Complete func(key, path string)
+	// HiddenBadges reports identity and display metadata, never editable rows.
+	HiddenBadges func(Line)
 	// Kept: a directory listed before shows what was read then, with no
 	// call of its backend (the rendering says whether one did: a listing
 	// to read again).
@@ -883,6 +903,10 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 	hidden, bad := 0, 0
 	defer func() { v.hiddenIn[dir.ID], v.badNames[dir.ID] = hidden, bad }()
 	out2 := pathless(es)
+	var updates []int
+	type sibling struct{ id, row int }
+	siblings := map[string][]sibling{}
+	var hiddenBadges []Line
 	for i, e := range es {
 		// An entry that a path cannot tell apart from another entry of the
 		// directory (two entries of one name, as Google Drive allows, that
@@ -897,17 +921,36 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 		if !ok {
 			if e.Hidden && !v.ShowHidden && goodName(e.Name) {
 				hidden++
+				if e.Ref != "" || e.ID != "" {
+					n := s.lineNode(key, p, e)
+					hiddenBadges = append(hiddenBadges, Line{ID: n.ID, Key: key, Parent: p, Name: e.Name, EntryID: e.ID})
+					if e.Ref != "" {
+						siblings[e.Name] = append(siblings[e.Name], sibling{n.ID, -len(hiddenBadges)})
+					}
+				}
 			} else {
 				bad++
 			}
 			continue
 		}
 		n := s.nodes[line.ID]
+		// Only a complete listing can establish or remove membership.
+		// A singleton may no longer have a Ref (and thus has a new line ID).
+		if e.ID != "" {
+			line.Key, line.EntryID = key, e.ID
+		}
 		nests := line.Nest
 		// A deep expand opens directories, not links to them (a link can
 		// lead back up: a cycle), nor the roots of other backends nested.
 		if l.deep && n.Type == backend.Dir && !nests {
 			v.Expanded[n.ID] = true
+		}
+		// Only entries with Refs can share a name after pathless.
+		if e.Ref != "" {
+			siblings[e.Name] = append(siblings[e.Name], sibling{n.ID, len(*out)})
+		}
+		if !kept && (e.Ref != "" || s.badges[n.badgeKey()] != "") {
+			updates = append(updates, len(*out))
 		}
 		line.Mark = marks[e.Name]
 		open := (n.isDir() || nests) && v.Expanded[n.ID]
@@ -946,7 +989,90 @@ func (s *Session) render(ctx context.Context, v *View, dir *Node, depth int, out
 			(*out)[at].Bad = v.badNames[n.ID]
 		}
 	}
+	// Wait for the whole directory, including entries from different
+	// pages. Order each group by hidden ID even if the listing changed
+	// order. The indices refer only to this directory, never its children.
+	lines := *out
+	for _, rows := range siblings {
+		if len(rows) < 2 {
+			continue
+		}
+		sort.Slice(rows, func(i, j int) bool { return rows[i].id < rows[j].id })
+		for i, member := range rows {
+			label := badge(i + 1)
+			if member.row >= 0 {
+				lines[member.row].Badge = label
+			} else {
+				hiddenBadges[-member.row-1].Badge = label
+			}
+		}
+	}
+	// A fresh listing that accounted for every entry proves which badges are gone, even
+	// for an empty directory. A kept listing or a page cannot do this.
+	if l.Fresh && !kept && hidden == len(hiddenBadges) && bad == 0 {
+		if l.Complete != nil {
+			l.Complete(key, p)
+		}
+		for k := range s.badges {
+			if k.key == key && k.parent == p {
+				delete(s.badges, k)
+			}
+		}
+	}
+	// Publish the directory together, after recursive listings have finished
+	// releasing the lock. Cached pages are revalidated separately.
+	if !kept {
+		for _, line := range hiddenBadges {
+			if n := s.nodes[line.ID]; n != nil {
+				if line.Badge == "" {
+					delete(s.badges, n.badgeKey())
+				} else {
+					s.badges[n.badgeKey()] = line.Badge
+				}
+				if l.HiddenBadges != nil {
+					l.HiddenBadges(line)
+				}
+			}
+		}
+	}
+	for _, row := range updates {
+		line := &lines[row]
+		if n := s.nodes[line.ID]; n != nil {
+			if line.Badge == "" {
+				delete(s.badges, n.badgeKey())
+			} else {
+				s.badges[n.badgeKey()] = line.Badge
+				line.Key, line.Parent = key, p
+			}
+		}
+	}
 	return nil
+}
+
+// A backend ID survives a change between a name and a Ref. Without one,
+// only the same session node can be matched.
+type badgeKey struct {
+	key, entry, name, parent string
+	node                     int
+}
+
+func (n *Node) badgeKey() badgeKey {
+	k := badgeKey{key: n.Key, entry: n.EntryID, name: n.Name, parent: backend.Parent(n.Path)}
+	if n.EntryID == "" {
+		k.node = n.ID
+	}
+	return k
+}
+
+// badge numbers entries A, B, ..., Z, AA, AB, ...
+func badge(n int) string {
+	var label string
+	for n > 0 {
+		n--
+		label = string(rune('A'+n%26)) + label
+		n /= 26
+	}
+	return label
 }
 
 // goodName: a name a line can hold (UTF-8, no newline).
@@ -963,17 +1089,7 @@ func (s *Session) line(v *View, key, p string, depth int, e backend.Entry) (Line
 	if !goodName(e.Name) || !v.ShowHidden && e.Hidden {
 		return Line{}, false
 	}
-	at := backend.Join(p, e.Elem())
-	if old := s.lookup(key, at); old != nil && old.EntryID != "" && old.EntryID != e.ID {
-		// Another entry at the path (the one read gone, another of its
-		// name come): a node of its own. The lines of the old one, in
-		// the buffers that still show them, stay of the entry they
-		// showed (its ID), and a save of them is refused (sameEntry)
-		// rather than done to this one.
-		delete(s.byPath, pathKey(key, at))
-	}
-	n := s.node(key, at, e.Type, e.LinkDir)
-	n.Label, n.Name, n.EntryID, n.Fixed = e.Label, e.Name, e.ID, e.Fixed
+	n := s.lineNode(key, p, e)
 	_, nests := s.nestSpec(n)
 	labeled := s.backends[key].Info().Labeled
 	text := LineText(depth, n.ID, e.Name, n.isDir() || nests)
@@ -989,6 +1105,23 @@ func (s *Session) line(v *View, key, p string, depth int, e backend.Entry) (Line
 		l.Type = "dir"
 	}
 	return l, true
+}
+
+// lineNode retains the identity of a distinguishable entry even when hidden.
+func (s *Session) lineNode(key, p string, e backend.Entry) *Node {
+	at := backend.Join(p, e.Elem())
+	if old := s.lookup(key, at); old != nil && (old.EntryID != "" && old.EntryID != e.ID || old.IdentityPending && e.ID == "") {
+		// Another entry at the path (the one read gone, another of its
+		// name come): a node of its own. The lines of the old one, in
+		// the buffers that still show them, stay of the entry they
+		// showed (its ID), and a save of them is refused (sameEntry)
+		// rather than done to this one.
+		delete(s.byPath, pathKey(key, at))
+	}
+	n := s.node(key, at, e.Type, e.LinkDir)
+	n.Label, n.Name, n.EntryID, n.Fixed = e.Label, e.Name, e.ID, e.Fixed
+	n.IdentityPending = false
+	return n
 }
 
 // lateDeadline: until when a listing that starts now waits for the late
@@ -1161,8 +1294,10 @@ func (s *Session) HiddenIn(buf, id int) (hidden, bad int) {
 
 // EntryInfo is what the editor needs to open an entry.
 type EntryInfo struct {
-	ID   int    `json:"id"`
-	Spec string `json:"spec"` // spec of the entry (for a sub root)
+	IdentityPending bool   `json:"identity_pending,omitempty"`
+	EntryID         string `json:"entry_id,omitempty"`
+	ID              int    `json:"id"`
+	Spec            string `json:"spec"` // spec of the entry (for a sub root)
 	// Domain, Key and Path are the parts of Spec: "domain:" + Key + Path.
 	Domain    string `json:"domain"`
 	Key       string `json:"key"`
@@ -1215,8 +1350,9 @@ func (s *Session) entry(id int) (EntryInfo, error) {
 	}
 	domain, key := splitKey(n.Key)
 	info := EntryInfo{
-		ID: id, Spec: s.display(n.Key, n.Path), Domain: domain, Key: key, Path: n.Path,
-		Dir: n.isDir(), Type: n.Type.String(), Name: n.Name,
+		ID: id, EntryID: n.EntryID, Spec: s.display(n.Key, n.Path), Domain: domain, Key: key, Path: n.Path,
+		IdentityPending: n.IdentityPending,
+		Dir:             n.isDir(), Type: n.Type.String(), Name: n.Name,
 	}
 	b := s.backends[n.Key]
 	if b.Info().Labeled {
@@ -1333,8 +1469,13 @@ var ErrChanged = errors.New("the entry is not the one read: it was renamed, move
 // base64: the editor decodes them as it decodes a file, by
 // 'fileencodings').
 type File struct {
-	Data     []byte `json:"data"`
-	ReadOnly bool   `json:"read_only"`
+	Parent string `json:"parent,omitempty"`
+	// Display only, when a completed listing distinguished this entry.
+	NodeID      int    `json:"node_id,omitempty"` // session identity when the backend has no ID
+	DisplayName string `json:"display_name,omitempty"`
+	Badge       string `json:"badge,omitempty"`
+	Data        []byte `json:"data"`
+	ReadOnly    bool   `json:"read_only"`
 	// Path is the path of the file in its backend ("sub/main.go"), for
 	// its filetype: ending with its name, not its Ref
 	// (backend.Entry.Ref).
@@ -1348,27 +1489,63 @@ type File struct {
 
 // Read reads the file of spec (an entry of a backend without a local path).
 func (s *Session) Read(ctx context.Context, spec string) (File, error) {
+	return s.ReadEntry(ctx, spec, "", "")
+}
+
+// ReadEntry is guarded only for a row with a stable identity. Do not
+// unwrap a backend to obtain an operation its wrapper didn't expose.
+func (s *Session) ReadEntry(ctx context.Context, spec, key, id string) (File, error) {
 	r, err := s.openRoot(ctx, spec)
 	if err != nil {
 		return File{}, err
 	}
-	rc, err := r.B.Open(ctx, r.Dir)
+	var rc io.ReadCloser
+	var e backend.Entry
+	guarded := key != "" || id != ""
+	if guarded {
+		b, ok := r.B.(backend.IDOpener)
+		if r.Key != key || id == "" || !ok {
+			return File{}, fmt.Errorf("%s: cannot verify entry: %w", spec, ErrChanged)
+		}
+		rc, e, err = b.OpenID(ctx, r.Dir, id)
+		if err != nil {
+			return File{}, fmt.Errorf("%s: %w: %w", spec, ErrChanged, err)
+		}
+	} else {
+		rc, err = r.B.Open(ctx, r.Dir)
+	}
 	if err != nil {
 		return File{}, err
 	}
 	defer rc.Close()
+	if guarded && e.ID != id {
+		return File{}, ErrChanged
+	}
 	data, err := io.ReadAll(rc)
 	if err != nil {
 		return File{}, err
 	}
 	f := File{Data: data, Path: r.Dir, Key: r.Key}
 	_, writable := backend.Writable(r.B)
-	if e, err := r.B.Stat(ctx, r.Dir); err == nil {
+	if !guarded {
+		e, err = r.B.Stat(ctx, r.Dir)
+	}
+	if err == nil {
 		f.ReadOnly = !writable || e.ReadOnly
 		f.ID = e.ID
 		if e.Name != "" {
 			// Of its name, not of its Ref (backend.Entry.Ref).
 			f.Path = backend.Join(backend.Parent(r.Dir), e.Name)
+			s.mu.Lock()
+			if e.ID == "" {
+				if n := s.lookup(r.Key, r.Dir); n != nil && n.EntryID == "" && n.Name == e.Name {
+					f.NodeID = n.ID
+				}
+			}
+			if b := s.badges[badgeKey{key: r.Key, entry: e.ID, name: e.Name, node: f.NodeID, parent: backend.Parent(r.Dir)}]; b != "" {
+				f.DisplayName, f.Badge, f.Parent = e.Name, b, backend.Parent(r.Dir)
+			}
+			s.mu.Unlock()
 		}
 	} else {
 		f.ReadOnly = !writable
@@ -1378,6 +1555,8 @@ func (s *Session) Read(ctx context.Context, spec string) (File, error) {
 
 // WriteOpts are what Write checks.
 type WriteOpts struct {
+	// ExpectedKey requires an exact update of ID, only for a selected row.
+	ExpectedKey string
 	// ID, when not "", is the ID of the entry the buffer read (File.ID):
 	// the file is written only over that entry.
 	ID string
@@ -1417,6 +1596,30 @@ func (s *Session) Write(ctx context.Context, spec string, data []byte, o WriteOp
 	w, ok := backend.Writable(r.B)
 	if !ok {
 		return Written{}, fmt.Errorf("%s: %w", spec, backend.ErrReadOnly)
+	}
+	if o.ExpectedKey != "" {
+		b, ok := r.B.(backend.IDUpdater)
+		if !ok || o.ExpectedKey != r.Key || o.ID == "" {
+			return Written{}, ErrChanged
+		}
+		e, err := r.B.Stat(backend.Fresh(ctx), r.Dir)
+		if err != nil || e.ID != o.ID {
+			return Written{}, ErrChanged
+		}
+		if e.ReadOnly {
+			return Written{}, backend.ErrReadOnly
+		}
+		e, err = b.UpdateID(ctx, r.Dir, o.ID, bytes.NewReader(data), backend.PutHint{Size: int64(len(data)), Overwrite: true})
+		s.mu.Lock()
+		s.listed = map[string][]backend.Entry{}
+		s.mu.Unlock()
+		if err != nil {
+			return Written{}, fmt.Errorf("%s: %w: %w", spec, ErrChanged, err)
+		}
+		if e.ID != o.ID {
+			return Written{}, ErrChanged
+		}
+		return Written{ID: e.ID, Key: r.Key, Name: e.Name}, nil
 	}
 	sctx := ctx
 	if o.ID != "" {

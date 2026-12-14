@@ -25,6 +25,12 @@ func (nb) Choices(context.Context, string) ([]Choice, error) {
 }
 func (nb) Describe(_ context.Context, p, _ string) (string, error) { return "about " + p, nil }
 
+type updatable struct{ nb }
+
+func (updatable) UpdateID(context.Context, string, string, io.Reader, PutHint) (Entry, error) {
+	return Entry{}, nil
+}
+
 func TestReadOnlyKeepsWhatDoesNotChange(t *testing.T) {
 	ro := ReadOnly(nb{})
 	if _, ok := Writable(ro); ok || !ro.Info().ReadOnly {
@@ -48,6 +54,9 @@ func TestReadOnlyKeepsWhatDoesNotChange(t *testing.T) {
 		if ok {
 			t.Fatal("a capability that changes it")
 		}
+	}
+	if !has[IDUpdater](updatable{}) || has[IDUpdater](ReadOnly(updatable{})) {
+		t.Fatal("read-only wrapper exposed the identity-bound updater")
 	}
 	// A capability of your own, through a wrapper of your own.
 	if _, ok := As[sizer](wrap{ReadOnly(sized{})}); !ok {

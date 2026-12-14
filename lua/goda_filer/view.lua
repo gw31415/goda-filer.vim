@@ -15,6 +15,7 @@ local function hl()
   local set = host.hl_default_link
   set('GodaFilerDirectory', 'Directory')
   set('GodaFilerIcon', 'Special')
+  set('GodaFilerBadge', 'Special')
   set('GodaFilerDirIcon', 'Directory')
   set('GodaFilerLink', 'Constant')
   set('GodaFilerLinkTarget', 'Comment')
@@ -205,6 +206,9 @@ function M.decorate(buf, st)
         for _, s in ipairs(meta.mark.spans) do
           pcall(host.mark_highlight, buf, ns, i, p.col + s.col, math.min(p.col + s['end'], #line), s.group, 90)
         end
+      end
+      if meta and meta.badge and meta.badge ~= '' then
+        table.insert(eol, { (#eol > 0 and ' ' or '') .. '[' .. meta.badge .. ']', 'GodaFilerBadge' })
       end
       if meta and meta.mark and meta.mark.text and meta.mark.text ~= '' then
         table.insert(eol, { (#eol > 0 and ' ' or '') .. meta.mark.text, meta.mark.group })
