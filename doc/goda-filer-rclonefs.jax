@@ -87,7 +87,8 @@ rclone はアーカイブを読むが書かないので、中を変える保存�
 Neovim で |:edit| した .zip・.sqfs をファイラで開くには、本体の zip のプラグ
 イン（|zip|）を止め、|BufReadCmd| でそのバッファを "replace"
 （|goda_filer.open()|）に渡す。ファイラが開いたリモートのファイルのバッファに
-も当たるので、ローカルにあるものだけを渡す。 >lua
+も当たるので、ローカルにあるものだけを渡す。この例では、裏で呼ぶときまで
+同じバッファを表示している必要がある。裏で開いたアーカイブは読まない。 >lua
 	vim.g.loaded_zipPlugin = 1
 	vim.api.nvim_create_autocmd('BufReadCmd', {
 	  pattern = { '*.zip', '*.sqfs' },
@@ -97,6 +98,9 @@ Neovim で |:edit| した .zip・.sqfs をファイラで開くには、本体�
 	      return
 	    end
 	    vim.schedule(function()
+	      if vim.api.nvim_get_current_buf() ~= a.buf then
+	        return
+	      end
 	      require('goda_filer').open('rclone::archive:' .. path,
 	        { replace = a.buf })
 	    end)
@@ -143,9 +147,9 @@ SPEED                                              *goda-filer-rclonefs-speed*
 る。覚えた一覧は次のときに使わない。
 - ファイラを通してその中を変えたとき（作る・移す・消す・書く）。
 - |:edit| と |<Plug>(goda-filer-refresh)| で読み直すとき。
-ほかから変えたものは、5 秒たつか読み直すと見える。書くときに行き先が空いて
-いるかは、覚えた一覧ではなくいつもリモートに聞くので、ほかから作られたファ
-イルを上書きしない。
+5 秒たっても表示は自動では変わらない。次に一覧を求めたときに取り直す。
+新しいファイルのバッファから書くときは、行き先が空いているとは限らない。
+開いたあとで同じ名前のファイルが作られると、上書きすることがある。
 
 読み終わるまで時間のかかるディレクトリ（|goda-filer-loading|）は、一覧をペ
 ージに分けて返すリモート（Google Drive・OneDrive・Dropbox・S3 など）では届

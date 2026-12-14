@@ -7,7 +7,9 @@ License: Apache-2.0
 INTRODUCTION                                                *goda-filer-trash*
 
 plugins/trash, a built-in plugin of goda-filer (|goda-filer.txt|), moves the
-files a save deletes to the user's trash instead of deleting them.
+files removed by ordinary filer deletions to the user's trash. Restoring
+entries to HEAD in gitstatus: can delete files without trashing them
+(|goda-filer-gitstatus-usage|).
 
 	macOS		~/.Trash
 	Others		The freedesktop.org trash ($XDG_DATA_HOME/Trash, or
@@ -15,9 +17,13 @@ files a save deletes to the user's trash instead of deleting them.
 
 Only entries with a local path (files of local: and the like) go to the
 trash. Other entries (files on an rclone remote and the like) are deleted
-even with this plugin. A file on a different file system from the trash is
-neither moved nor deleted, and an error says so (the save stops at that
-step). To delete such a file, delete it outside the filer.
+even with this plugin. Trying to trash an entry on a different file system
+from the trash stops the save at that step with an error and leaves the
+entry in place.
+
+Moves do not use this plugin. When a direct move is unsupported, as across
+local file systems or between backends, the filer copies the entry and
+then deletes the source without using the filer’s trash plugin.
 
 In the confirm window of a save (|goda-filer-confirm|), a step that puts a
 file in the trash shows as "Trash", and one that deletes it as "Delete for
@@ -29,7 +35,7 @@ SETUP                                                 *goda-filer-trash-setup*
 The default config/main.go of the configuration module
 (|goda-filer-config|) includes it, as these lines: the import, and the
 Trashes line in godafiler.Options. Without it in Trashes, deleted files are
-deleted for good. >go
+deleted without using this plugin. >go
 	import "github.com/gw31415/goda-filer.vim/plugins/trash"
 
 	Trashes: []plugins.Trash{trash.New()},

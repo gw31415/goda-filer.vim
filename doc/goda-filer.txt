@@ -134,8 +134,9 @@ it is read:
   Putting lines in is not an edit: |u| does not take them out, the undo
   history is not lost, and the buffer is not 'modified' by it. Once it is
   read, the line of an entry that is gone is removed when you did not touch
-  it; else it is kept and you are told (the save fails on it). When it cannot
-  be read, the lines that came and that you did not touch are removed.
+  it; else it is kept and you are told (the save fails on it). If a reload
+  fails, newly arrived lines you did not touch are removed. If the initial
+  read fails, edits made during that read are lost too.
 - While you are not in Normal mode (in Insert mode and the like), no lines are
   put in; they go in once you are back in Normal mode. The cursor stays on the
   line it is on, and the window keeps showing what it showed.
@@ -144,9 +145,12 @@ it is read:
   are taken as not there. The mappings that open or close directories, show or
   hide hidden files or read again give a warning and do nothing until it is
   read.
-- |:w| in a buffer being read saves once it is read (you are told;
-  |goda_filer.cancel()| cancels it). A save in another buffer meanwhile
-  leaves out the buffer being read.
+- In a modified buffer still being read, |:w| waits for the read to finish
+  before saving. You are notified and can cancel with |goda_filer.cancel()|.
+  A save in another buffer meanwhile leaves out the buffer being read.
+  After moving a line between buffers, wait for both to finish loading
+  before saving. Saving only the source can delete the entry. Saving only
+  the destination can copy it.
 
 To show it in a 'statusline', use |GodaFilerLoading| and
 |goda_filer.status()|.
@@ -209,9 +213,7 @@ the same name and type, it is still that entry.
 	Rename		Rewrite the name and |:write|
 	Create		Add a line. A name ending in "/" is a directory.
 			"a/b/c.txt" creates the directories on the way
-	Delete		Delete the line (an entry with a local path goes to
-			the trash with the trash plugin |goda-filer-trash|,
-			which the default includes)
+	Delete		Delete the line (see |goda-filer-trash|)
 	Move		|dd|, then |p| elsewhere or in another buffer
 	Copy		|yy|, then |p| (in the same directory, change the
 			name)
@@ -223,15 +225,18 @@ the line of an opened directory adds a line inside it, even when it is empty.
 |O|, and |o| on other lines, put the new line at the depth of the cursor line.
 One |u| undoes the indent fix together with the put.
 
-An opened empty directory, and an empty root, show "(empty)". When there are
-entries that are not shown, their numbers show instead, as in "(2 hidden, 1
+An opened empty directory, and an empty root, show "(empty)". With no visible
+entries, counts of omitted entries show instead, as in "(2 hidden, 1
 not shown)": hidden files, and entries whose names cannot be shown (for the
 root, hidden_count and bad_count of |goda_filer.info()|).
 
                                                              *goda-filer-save*
-|:write|, |:update|, |:wq|, |:x| or |ZZ| in any filer buffer puts the edits of
-every filer buffer that has some into one plan. By default the plan is shown
-in the confirm window (|g:goda_filer_confirm|, |goda-filer-confirm|) and then
+In a filer buffer, |:write| and |:wq| save. |:update|, |:x| and |ZZ| save
+only if the current buffer is modified. If that buffer has edits and is
+still loading, the save waits for it to finish. The plan combines edits
+from all filer buffers except those still loading when the save starts.
+By default the plan is shown in the confirm window
+(|g:goda_filer_confirm|, |goda-filer-confirm|) and then
 runs in the background. While it runs, filer buffers cannot be changed.
 |goda_filer.cancel()| stops it before the next step. For a save that takes
 longer than a second, you are told when it starts and when it ends.
@@ -251,52 +256,72 @@ but the window stays:
 When the window cannot close for any other reason, it says "saved; " followed
 by that error.
 
-Nothing that is not in a buffer (a file made outside the filer after the
-buffer was read, say) is overwritten or deleted. A name that already exists
-and is on no line is an error ("exists"). Deleting the line of an entry and
-giving its name to another line (by a rename, a move or a copy) removes the
-old entry first and replaces it (to the trash when there is one).
+If the destination of a create, rename, move or copy already exists and is
+on no line, the save fails ("exists"). Deleting the line of an entry and
+giving its name to another line removes the old entry first and then
+replaces it. The old entry is trashed only if eligible (|goda-filer-trash|).
+Deleting a directory also removes contents missing from the buffer, including
+hidden files and files created after the directory was read.
+When a direct move is unsupported, as across local file systems or between
+backends, the filer copies the entry and then deletes the source without
+using its trash plugin. Leave the source unchanged until the move
+finishes. Changes made after copying can be deleted without being copied.
+When a symbolic link to a file cannot be copied as a link, the contents of
+its target may be copied. This also applies to moves made by copying and
+then deleting the source.
 
 Edits that cannot be saved (two lines with the same name in one directory, a
 line under a file, a name with an empty part ("a//b"), "." or "..", moving a
 directory into itself, and so on) show as diagnostics while you edit, and
 |:write| refuses (|goda-filer-lsp|). A save that moves or deletes a directory
 cannot also save the changes in the buffers that show that directory (and
-what is in it). Undo the changes of those buffers, save the move or the
-deletion first, then make those edits again (the save clears the undo history,
-so redo cannot bring them back).
+what is in it). For a move, undo those changes, save the move, then redo
+the edits manually at the destination. Before deleting a directory, save
+anything you need to keep elsewhere. A save clears the undo history.
 
                                                         *goda-filer-same-name*
 Some backends can hold several entries of one name in one directory (Google
 Drive in rclone, say; |goda-filer-rclonefs-same-name|). Each of them has its
-own line, a different entry that is edited as any other. Specs and buffer
+own line. Available operations depend on the backend
+(|goda-filer-rclonefs-same-name|). Specs and buffer
 names point to one of them by another name the backend gives it ("name@ID" in
 rclone). An edit whose save would leave two entries of one name in one
 directory is refused like the other edits that cannot be saved ("duplicate",
 "exists"). Two that are there already can stay.
 
-Where the backend gives its entries IDs of its own (not the hidden IDs of the
-lines), a line points to the entry it read by
-its ID. When that entry is no longer at the line's path by the time it is
-saved (renamed or deleted outside the filer, another entry of its name there
-now), renaming, moving or deleting the line is refused ("changed"). Then read
-the buffer again with |:edit!|.
+If the backend supplies entry IDs (distinct from the hidden line IDs), a
+different ID at the same path blocks a rename, move or deletion ("changed").
+An entry replaced after this check can still be moved or deleted.
+A missing entry can cause a different error when the step runs. The local:
+backend supplies no such IDs, so a move or deletion can affect a replacement
+at the same path.
 
-The buffer of a file also keeps the entry it read by its ID. A save that
+A file buffer also remembers the ID if available. A save that
 renames or moves that entry (or moves a folder that holds it) renames the
-buffer to match, whether its name is "a.txt" or "a.txt@ID". When the file at
-the buffer's name is no longer that entry (as above), |:write| is refused, and
-the error message gives these ways out:
-- To read the entry that is there now, open it from the filer by its line
-  (|:edit!| works too while the buffer's name points to one entry).
-- |:saveas| writes the buffer under another name.
-- Where the file was deleted and the buffer's name is its name (not
-  "name@ID"), |:w!| writes it anew. Over another entry, or under a name that
-  two entries have, |:w!| does not write either.
+buffer to match, whether its name is "a.txt" or "a.txt@ID". If the buffer
+has a saved ID and the entry at that name reports a different ID, |:write|
+is refused. Consider these options:
+- To keep your edits, first use |:saveas| under another name.
+- Opening the line in the filer can show an existing buffer of the same
+  name. After confirming that the name identifies one entry, |:edit!|
+  discards unsaved changes and reads the current entry.
+- If the file is gone and the final component of the destination spec
+  matches the recorded name, |:w!| can recreate it. This does not make
+  an ambiguous name safe to write.
+
+A buffer for a new remote file has no ID to check yet. A failed reload
+also clears the saved ID, and a successful read can return no ID. A write
+can overwrite another entry if either ID is unavailable. The path checks
+are separate from the read and write, so a concurrent replacement can
+also defeat them. An ID does not detect changes to the same file since
+you read it. Check the destination before writing.
 
 When a step fails, the save stops there and says what was done and what was
-left. After a save every filer buffer reads its directory again, and User
-|GodaFilerSaved| fires.
+left. A failed move can leave a copy at the destination or part of the
+source already deleted. Check both before retrying. After a save, each
+filer buffer except those still loading tries to
+read its directory again, and User |GodaFilerSaved| fires. A buffer that
+reloads loses edits for any unfinished steps too.
 
 Removing a buffer with edits needs "!", and drops the edits. Lines cut from it
 and put in another buffer become copies.
@@ -324,7 +349,8 @@ The lines in a nest are lines of the other backend: they are created, renamed,
 moved and deleted as any line, and saved in one plan with the rest. A line
 moved between a nest and what is around it, two nests, or another buffer, is a
 move by the same rules as any line (a copy and a delete between two backends).
-A nest of a read-only backend is read-only. A nest of a backend whose lines
+A nested line cannot go straight into a surrounding label list such as
+"mounts:". A nest of a read-only backend is read-only. A nest whose lines
 are labels (gitstatus: and the like) is only shown: edit it in the buffer of
 its root (opened with |<Plug>(goda-filer-open)|). The entry itself belongs to
 its backend: when it is deleted, that backend decides how (what is nested is
@@ -391,6 +417,13 @@ buffer: ":write goda-filer:///{spec}", ":{range}write goda-filer:///{spec}",
 ":write >>", |:saveas| (the buffer becomes an edit of that file). |++opt|
 (++enc, ++ff) works as for a file. |:saveas| or |:file| of a backend file to a
 path makes it an ordinary buffer of that path.
+Appending to a backend file reads it and writes the entire file back
+without checking the buffer's saved ID. This can overwrite intervening
+changes.
+
+When a local file moves to a destination with no local path, a modified
+buffer keeps its old name. A warning tells you how to save the changes
+at the destination.
 
 A backend file that a save moved stays the same buffer under the new name. So
 does the filer buffer of a directory: it is renamed, then |GodaFilerRead|
@@ -467,9 +500,11 @@ goda_filer#binary()
                                                            *goda_filer.open()*
 goda_filer#open({spec} [, {opts}])
 open({spec} [, {opts}])
-	Open the directory {spec} in the current window. Returns the buffer,
-	or nil and an error. goda_filer#open() shows the error (it throws
-	none) and returns v:null.
+	Open the directory {spec} in the current window. Returns the buffer.
+	A background read can fail after the buffer is returned. On failure
+	before returning, the function returns nil and an error.
+	goda_filer#open() shows the error without throwing it and returns
+	v:null.
 	{opts}:
 	  new		Open a new buffer even when {spec} is open
 	  buf		Read {spec} into this buffer and leave the windows
@@ -477,7 +512,8 @@ open({spec} [, {opts}])
 			holds a root (|goda-filer-nest|), the buffer is named
 			by that root, as the filer's own buffers are. Another
 			spec is not read into a filer buffer with edits (nil
-			and an error)
+			and an error). Other buffers can lose their contents.
+			Do not pass one with unsaved changes.
 	  replace	The buffer of the current window that stands for the
 			directory (|goda-filer-netrw|). A buffer with edits,
 			a buffer shown in another window too, or a filer
@@ -490,14 +526,20 @@ open({spec} [, {opts}])
                                                       *goda_filer.open_file()*
 goda_filer#open_file({spec} [, {opts}])
 open_file({spec} [, {opts}])
-	Open the file {spec}. With {opts}.buf, it is read into that buffer.
+	Open the file {spec}. Use {opts}.buf for a buffer dedicated to that
+	file in BufReadCmd. Reading replaces its contents and clears undo
+	history. Do not pass a buffer with unsaved changes. If the buffer
+	is already attached to a backend file, it is returned without
+	reading {spec}.
 	Without it, the file opens in the current window: a file with a local
 	path opens under that path, any other is read into a new buffer (the
 	buffer of that spec is shown if there is one). |:edit| reads the
 	buffer again and |:write| writes it back. |BufReadPre|, |BufReadPost|,
 	|BufWritePre| and |BufWritePost| fire. With {opts}.buf, a name that
-	does not exist yet gives an empty buffer, and |:write| creates it (as
-	|:edit| of a new file does); without it, such a name is an error.
+	does not exist yet gives an empty buffer, and |:write| can create it.
+	A failed read can also give an empty "[New]" buffer. Check that the
+	file really is absent before writing.
+        Without {opts}.buf, a missing file is an error.
 	Returns the buffer, or nil and an error (goda_filer#open_file() shows
 	it).
 
@@ -586,8 +628,9 @@ label([{buf} [, {lnum}]])
                                                       *goda_filer.set_label()*
 set_label({buf}, {lnum}, {text})
 	Set the whole label of the entry on line {lnum} of {buf} (0 for the
-	current buffer) to {text}. The line shows the first line of {text} (a
-	change that can be undone). It is saved by |:write| as any other edit.
+	current buffer) to {text}. Only the first line of {text} is shown.
+	Undoing the line edit does not restore the rest of the label.
+	Save with |:write|.
 	Returns true, or nil and an error (it fails when label() does). While
 	a save runs and in a read-only buffer, it throws a Lua error when the
 	line changes.
@@ -757,17 +800,19 @@ g:goda_filer_show_hidden
 
                                                         *g:goda_filer_confirm*
 g:goda_filer_confirm
-	Ask before saving. When false, do not ask, except for an "edit" that
-	the backend cannot undo (such as discarding changes in gitstatus:) and
+	Ask before saving. When false, do not ask, except for an "edit" with
+	undoable set to false (such as discarding changes in gitstatus:) and
 	warnings from a backend (such as rewriting pushed commits in gitlog:),
-	which always ask. A Lua function gets the plan and returns whether to
-	ask. When it returns false or nil, it does not ask. >lua
-	-- Do not ask when simple, with up to 5 creates, up to 1 move and no
-	-- copy
+	which always ask. A Lua callback runs only when confirmation is
+	optional. It receives the plan. Returning nil (including no return
+	value), false or 0 skips confirmation. >lua
+	-- Skip confirmation for simple plans with up to 5 creates,
+	-- up to 1 move, no copies and no edit steps
 	vim.g.goda_filer_confirm = function(plan)
 	  local c = plan.counts
 	  return not (plan.simple and (c.create or 0) <= 5
-	    and (c.move or 0) <= 1 and (c.copy or 0) == 0)
+	    and (c.move or 0) <= 1 and (c.copy or 0) == 0
+	    and (c.edit or 0) == 0)
 	end
 <	The plan is {ops, counts, simple}.
 	  ops		The list of steps. A step has {kind, src, dst, dir,
@@ -775,14 +820,17 @@ g:goda_filer_confirm
 			"copy", "trash", "delete", "edit" or "warning". src
 			and dst are specs, dir whether the step's entry is a
 			directory, note what an "edit" does or the text of a
-			"warning", and undoable true when the backend can undo
-			the "edit"
+			"warning". The backend sets undoable to true for an
+			"edit" it classifies as reversible. In gitstatus:
+			this includes staging and unstaging, even when you
+			can lose partial staging (e.g. MM → M.)
 	  counts	The number of steps of each kind
-	  simple	True when nothing is deleted (nor put in the trash),
-			only backends whose changes are quick and stay on
-			this machine (local, gitstatus and the like) are
-			touched, every "edit" can be undone, and there is at
-			least one step
+	  simple	True for plans with no "delete", "trash" or "warning"
+			steps, when all backends involved are quick and local
+			to this machine (local, gitstatus and the like),
+			every "edit" has undoable set to true, and
+			there is at least one step. Even then a "move" can
+			delete its source after copying it.
 	Default: v:true
 
                                                             *g:goda_filer_lsp*
@@ -802,6 +850,8 @@ g:goda_filer_bufname
 	(|goda-filer-buffer-name|). When it returns a name for a file with a
 	local path (dir false), |:edit| opens the name it returned, not that
 	path.
+	Give different directory specs different names. Reusing a name can
+	show the buffer of a different directory opened earlier.
 	A name that does not start with "goda-filer://" is read neither by the
 	plugin's |BufReadCmd| nor by sessions. Read it in your own
 	|BufReadCmd| by passing "buf" to |goda_filer.open()| for a directory
@@ -817,8 +867,11 @@ g:goda_filer_bufname
 	  end
 	end
 	local function read(buf)
+	  if vim.bo[buf].modified then
+	    return
+	  end
 	  local name = vim.api.nvim_buf_get_name(buf)
-	  local dir = vim.fn.expand(name:sub(#'filer://' + 1))
+	  local dir = name:sub(#'filer://' + 1)
 	  require('goda_filer').open('local:' .. dir, { buf = buf })
 	end
 	vim.api.nvim_create_autocmd('BufReadCmd', {
@@ -837,7 +890,10 @@ g:goda_filer_bufname
 	    end
 	  end,
 	})
-<	Default: none
+<
+        In this example, open() does not reload a buffer attached to the
+        same spec. Use |<Plug>(goda-filer-refresh)| to reload it.
+        Default: none
 
                                                      *g:goda_filer#config_dir*
 g:goda_filer#config_dir
@@ -880,8 +936,9 @@ User GodaFilerSaved
 	done. ops is the list of steps (as in |g:goda_filer_confirm|, with
 	"status" ("done", "failed" or "not_run") and "error" added). left is
 	the list of the specs of the hidden ".goda-filer-..." entries that
-	failed steps left. Buffers are read again after a save, so the edits
-	of the steps that were not done are gone from the buffers.
+	failed steps left. Edits for unfinished steps disappear from buffers
+	that reload successfully. Buffers still loading or unable to reload
+	may retain edits.
 
                                                             *GodaFilerLoading*
 User GodaFilerLoading
@@ -953,12 +1010,12 @@ Group				Link		Used for ~
 The groups of the steps in the confirm window:
 
 *hl-GodaFilerOpCreate*		DiagnosticOk	Create
-*hl-GodaFilerOpMove*		DiagnosticWarn	Move; an "edit" that can be
-						undone
+*hl-GodaFilerOpMove*               DiagnosticWarn  Move; "edit" classed as
+                                                undoable
 *hl-GodaFilerOpCopy*		DiagnosticInfo	Copy
 *hl-GodaFilerOpTrash*		DiagnosticWarn	Put in the trash
-*hl-GodaFilerOpDelete*		DiagnosticError	Delete; an "edit" that cannot
-						be undone
+*hl-GodaFilerOpDelete*             DiagnosticError Delete; "edit" not classed
+                                                as undoable
 *hl-GodaFilerOpWarning*		DiagnosticWarn	A warning of a backend
 *hl-GodaFilerOpFailed*		DiagnosticError	A step that failed
 *hl-GodaFilerOpNotRun*		Comment		A step that did not run

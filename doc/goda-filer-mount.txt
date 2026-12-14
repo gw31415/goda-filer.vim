@@ -25,19 +25,28 @@ uses an NFS server on localhost. Neither needs root privileges. Windows
 cannot mount. What to mount as the root and when to unmount it are given
 at each mount (|goda_filer.mount.open()|).
 
-Entries that the filer cannot write (read-only backends and entries) cannot
-be written in a mount either. Label backends (gitstatus:, gitlog:) are
-mounted read-only. In a mount, unlike in the filer, nothing asks for
+The NFS server on macOS does not authenticate clients. Avoid mounting on
+a shared Mac.
+
+Write permissions follow the configuration that started the mount. A
+reused mount may have different permissions from the current configuration.
+Label backends (gitstatus:, gitlog:) are mounted read-only. In a mount, unlike in the filer, nothing asks for
 confirmation, and existing files are overwritten too, so that applications
 can save. What you delete goes to the trash or is deleted for good, as in
 the filer (|goda-filer-trash|).
+When a file is moved over another (as when an application saves via a
+temporary file), the mount first deletes the destination without using
+the trash if it has neither an ID nor a Ref. If the move fails, the old
+file is not restored.
+If a file is replaced elsewhere while open in a mount, writing it back
+from the application can overwrite the replacement at the same path.
 
 Where a folder holds several entries of one name (Google Drive,
 |goda-filer-rclonefs-same-name|), each of them appears in the mount under
-the same "{name}@{ID}" as in specs, and is opened and saved as any file. An
-entry with an ID (a Google Drive file, say) keeps its ID and its Drive
-revisions even when an application saves by writing a temporary file and
-renaming it over the file.
+the same "{name}@{ID}" as in specs, and is opened and saved as any file. When
+the destination has an ID or Ref, a temporary-file replacement overwrites it
+without deleting it first. If removal of the temporary file then fails,
+the destination has already changed even though the save reports failure.
 
 ==============================================================================
 SETUP                                                 *goda-filer-mount-setup*
@@ -55,8 +64,12 @@ Backends. >go
 	mount.Run(opts.Backends, opts.Trashes...)
 <
 The default config/main.go does not include it. This help assumes it is
-added under the name "mounts". In a binary without mount.Run,
-|goda_filer.mount.open()| and the others report this with an error.
+added under the name "mounts". Starting a new mount needs a binary with
+mount.Run; an existing mount can still be reused.
+After changing the configuration, rebuild with ":call goda_filer#build()"
+before starting a new mount. If "goda-filer-{uid}" in $TMPDIR (default
+/tmp) exists, it must be a directory you own with no group or other
+permissions.
 
 ==============================================================================
 LUA API                                                 *goda-filer-mount-api*
@@ -74,23 +87,31 @@ mount.path({target}, {opts}, {cb})
 	{target}: an entry (|goda_filer.entry()|) or a spec. An entry with a
 	local path is not mounted; its own path is used.
 	{opts}.root: the spec to mount: {target} or a spec above it. A file
-	as the root gives a directory with only that file in it.
+	as the root gives a directory that initially shows only that file.
+	On a writable mount, files created beside it are visible too and
+	are saved in the original directory.
 	{opts}.keep: when to unmount. "nvim" (when this Neovim exits), a time
-	("10m", "30s", "2h"; a number is seconds; unmount that long after the
+	(a positive integer in seconds, or a positive integer and an s/m/h
+	suffix, like "10m"; unmount that long after the
 	later of the last use of the files inside and the last open() or
 	path()), or "unmount" (until unmount()). Mounting the same root
 	several times keeps it until every keep given has ended.
+	For the same user and temporary directory, the same root spec can
+	reuse an existing mount even with a different configuration or
+	account. Use different remote names for different accounts.
 
                                                      *goda_filer.mount.list()*
 mount.list()
-	A list of the mounts of every Neovim and Vim. Each item has these.
+	Mounts shared by editors using the same user and temporary
+	directory. Each item has these.
 	  root		The spec mounted
-	  dir		The mounted directory (when the root is a file, the
-			directory with only that file in it)
+	  dir		The mounted directory
 	  pid		The process ID of the mount
-	  busy		Whether a file in it is in use (open, or not written
-			back yet)
-	  last_used	When it was last used (Unix time in seconds)
+	  busy		Whether a file is in use (open or awaiting writeback).
+			Sampled about once a second; also false if status
+	                is unavailable. False does not confirm writeback.
+	  last_used	Time of last use (Unix seconds). Absent when status
+			is unavailable
 	  holds		A list of when to unmount: {keep = 'nvim', pid},
 			{keep = 'idle', seconds}, {keep = 'unmount'}
 
@@ -98,9 +119,9 @@ mount.list()
                                               *goda_filer.mount.unmount_all()*
 mount.unmount({root})
 mount.unmount_all()
-	Unmount. {root} is the spec mounted. unmount_all() unmounts every
-	mount, those of other Neovims and Vims included. Open files do not
-	stop it.
+	Unmount. {root} is the spec mounted. unmount_all() unmounts all mounts
+	for the current user and temporary directory, including those of
+	other editors. Open files do not stop it.
 
                                                          *goda-filer-mount-gx*
 An example |gx| that also mounts and opens entries with no local path (the
@@ -119,13 +140,23 @@ write it in after/ftplugin/goda_filer.lua. >lua
 ==============================================================================
 MOUNTS                                                     *goda-filer-mounts*
 
-"mounts:" opens the list of mounts, those of every Neovim and Vim included.
+"mounts:" opens the mount list for editors using the same user and
+temporary directory.
 The text of a line is the spec of the mounted root, followed by
 "{N} not saved (see {file})", "in use" and when it will be unmounted
-("nvim <pid>", "10m0s", "unmount"), in this order. "{N} not saved" is
-shown when some files saved by applications could not be written back
-({file} lists them, with the errors), and "in use" when a file in it is
-open or not written back yet.
+("nvim <pid>", "10m0s", "unmount"), in this order. "{N} not saved" counts
+paths with a recorded write failure. Each path counts once and stays in
+the count even if a retry succeeds. {file} lists the paths and errors.
+On refresh, "in use" reports the latest available sample of open files or
+pending writeback. Samples are taken about once a second. A failed
+writeback can also go unrecorded. Even with neither
+warning, check that data reached the backend.
+
+After saving in an application, close the file and check that the changes
+reached the backend before unmounting or quitting an editor set to unmount
+on exit. At shutdown the mount waits up to 10 seconds for writes. Cleanup
+removes the cache and error log, so changes that have not reached the
+backend can be lost.
 
 A line nests the root spec that was mounted (|goda-filer-nest|). The line
 of a mount whose root is a file cannot be opened.

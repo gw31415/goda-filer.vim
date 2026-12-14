@@ -92,7 +92,9 @@ condition.
 To open in the filer a .zip or .sqfs file that you |:edit| in Neovim, stop
 the zip plugin that comes with Neovim (|zip|), and pass the buffer to
 "replace" (|goda_filer.open()|) in a |BufReadCmd|. The autocmd also fires
-for buffers of remote files the filer opened, so pass only local files. >lua
+for buffers of remote files the filer opened, so pass only local files.
+This example needs the archive to stay current until the scheduled call;
+it does not read archives opened in the background. >lua
 	vim.g.loaded_zipPlugin = 1
 	vim.api.nvim_create_autocmd('BufReadCmd', {
 	  pattern = { '*.zip', '*.sqfs' },
@@ -102,6 +104,9 @@ for buffers of remote files the filer opened, so pass only local files. >lua
 	      return
 	    end
 	    vim.schedule(function()
+	      if vim.api.nvim_get_current_buf() ~= a.buf then
+	        return
+	      end
 	      require('goda_filer').open('rclone::archive:' .. path,
 	        { replace = a.buf })
 	    end)
@@ -152,9 +157,11 @@ A listing kept is not used:
 - after a change through the filer inside it (made, moved, removed,
   written);
 - when reading again with |:edit| or |<Plug>(goda-filer-refresh)|.
-A change made elsewhere shows after 5 seconds, or when read again. Whether
-the destination of a write is free is always asked of the remote, not of a
-listing kept, so a file made elsewhere is never written over.
+After 5 seconds the next request fetches the listing again. The display
+does not refresh automatically when the listing expires.
+When writing from a new file buffer, do not assume the destination is
+still free. A file created under the same name since you opened the buffer
+may be overwritten.
 
 For a directory that takes a while to read (|goda-filer-loading|), a
 remote that answers a listing in pages (Google Drive, OneDrive, Dropbox, S3

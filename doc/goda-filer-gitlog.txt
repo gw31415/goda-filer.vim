@@ -69,8 +69,9 @@ the list shows the hash, author, date and message of the commit.
 
 No key leads to gitdiff:; open it by writing its spec (|goda_filer#open()|).
 Going above the root of gittree: or gitdiff: (|<Plug>(goda-filer-parent)|)
-goes back to that commit in the list. Changed files show the letter of `git
-diff --name-status` (against the first parent; R also shows "← old path").
+returns to the list. The cursor moves to the commit if it is listed.
+Changed files show the letter of `git diff --name-status`
+(against the first parent; R also shows "← old path").
 Opening a file reads its contents in that commit (it cannot be written
 back). Files the commit deleted (D) are shown too, and read as they were in
 the parent commit. The colors are in |goda-filer-git-highlights|.
@@ -78,8 +79,8 @@ the parent commit. The colors are in |goda-filer-git-highlights|.
 ==============================================================================
 REWRITE                                            *goda-filer-gitlog-rewrite*
 
-Rewriting needs Git 2.40 or later. A rewrite can be undone, so whether to
-confirm it follows |g:goda_filer_confirm|.
+Rewriting needs Git 2.40 or later. Confirmation follows
+|g:goda_filer_confirm|.
 
 	Edit					Meaning ~
 	Reorder commit lines			Reorder
@@ -91,6 +92,9 @@ confirm it follows |g:goda_filer_confirm|.
 	  at the same path			commit
 	Delete a commit line			Drop that commit
 	Delete a file line			Drop that change
+
+Saving strips trailing spaces and tabs from subjects. This can rewrite a
+subject even if you left its line untouched.
 
 A directory line moves or drops the changes in it, as a file line does.
 When the commit a file or directory line moves to has no line for a
@@ -106,13 +110,28 @@ progress, and a rewrite that conflicts when the commits are made again (the
 commit and the files are named). Rewriting pushed commits follows Pushed in
 |goda-filer-gitlog-setup|.
 
-The save moves the branch of HEAD to the new commits and puts the old HEAD
-in ORIG_HEAD. To go back, run `git reset --keep ORIG_HEAD`. Rewrites that
-leave the tree as it was (reorder, reword, fixup, moving a change) do not
-touch the work tree or the index. A rewrite that drops changes updates the
-work tree (`git reset --keep`) and leaves the staged changes staged. When a
-file of a dropped change has changes in the work tree, or a staged change
-does not apply over the new history, the save fails and nothing changes.
+Undoing the subject does not restore a body changed with set_label().
+Check the full message with |goda_filer.label()| before saving.
+
+Do not switch branches between reading the list and finishing the save.
+If both branches point to the same commit, the save can rewrite the branch
+you switched to. During the save, avoid changes to the index or work tree and operations
+that move HEAD, such as committing in the same work tree.
+Before editing, record the result of `git rev-parse HEAD`. An unchanged
+history leaves ORIG_HEAD untouched. Updating ORIG_HEAD can also fail after
+HEAD has moved. Check both refs before recovery; resetting can lose
+partial staging or content held only in the index.
+
+For rewrites that leave the tree unchanged (reorder, reword, fixup, moving
+a change), the filer leaves the work tree and index untouched.
+If the resulting tree differs, the filer updates the work tree
+(`git reset --keep`)
+and restores staged changes to the index in a separate step. If that step
+fails, the history and work tree remain changed. The index has already
+been reset, so partial staging and index-only content can be lost.
+For a different resulting tree, the filer checks that staged changes
+can apply. Git can also refuse the reset to protect work-tree edits.
+An unchanged resulting tree does not take these checks.
 The author and author date are kept; signatures are dropped.
 
  vim:tw=78:ts=8:noet:ft=help:norl:
