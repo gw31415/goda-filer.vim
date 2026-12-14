@@ -14,92 +14,124 @@ REWRITE			|goda-filer-gitlog-rewrite|
 ==============================================================================
 INTRODUCTION                                               *goda-filer-gitlog*
 
-plugins/gitlog, a built-in plugin of goda-filer (|goda-filer.txt|), is three
-backends that open Git history.
+plugins/gitlog, a built-in plugin of goda-filer (|goda-filer.txt|), provides
+three backends that open Git history.
 
-	gitlog:{dir}		The commits of HEAD (the newest 1000)
-	gittree:{dir}:{rev}	The whole tree of a commit
+	gitlog:{dir}		The commits of HEAD (newest 1000 by default)
+	gittree:{dir}:{rev}	The whole tree of a commit (deleted files too)
 	gitdiff:{dir}:{rev}	Only the files a commit changed
 
-Editing and saving the list (gitlog:) rewrites history (what git rebase -i
-does). gittree: and gitdiff: are read-only.
+{dir} can be anywhere in the work tree. Editing and saving the list
+(gitlog:) rewrites history. gittree: and gitdiff: are read-only.
 
 ==============================================================================
 SETUP                                                *goda-filer-gitlog-setup*
 
-In main.go of the configuration module (|goda-filer-config|), name the
-three domains and add them to Backends. A domain set to "" is left out. >go
-	import "github.com/gw31415/goda-filer.vim/plugins/gitlog"
+In main.go of the configuration module (|goda-filer-config|), add the
+imports, and after opts is made (before host.Main) add these lines, which
+put the three domains in Backends. A domain set to "" is left out. >go
+	import (
+		"maps"
+
+		"github.com/gw31415/goda-filer.vim/plugins/gitlog"
+	)
 
 	maps.Copy(opts.Backends, gitlog.Domains{Log: "gitlog",
 		Tree: "gittree", Changes: "gitdiff"}.Openers())
 <
 The default config/main.go does not include it. This help assumes the
-names above. gitlog.Domains also sets these.
+names above. These can also be set in gitlog.Domains.
 
 	Max		The number of commits in the list. 0 means 1000, and a
 			negative number means all
-	Pushed		How to treat rewriting pushed commits (those on a
-			remote-tracking branch). gitlog.PushedWarn (the
-			default) warns with a diagnostic while you edit,
-			gitlog.PushedAllow says nothing, and
-			gitlog.PushedRefuse makes it an error that stops the
-			save
+	Pushed		How to treat edits that rewrite pushed commits (those
+			on a remote-tracking branch). gitlog.PushedWarn (the
+			default) warns with a diagnostic while you edit too,
+			and gitlog.PushedAllow says nothing while you edit;
+			both warn in the confirmation of the save, whatever
+			|g:goda_filer_confirm| says. gitlog.PushedRefuse makes
+			it an error that stops the save
 
 ==============================================================================
 USAGE                                                *goda-filer-gitlog-usage*
 
 {rev} is anything that names a commit (main, v1.0, HEAD~2). It is fixed to
-the commit at the time of opening, and the buffer is named by the short
-hash. The path of the repository cannot contain ":". >vim
-	:call goda_filer#open('gitlog:~/src/proj')
+the commit at the time of opening, and the {rev} in the buffer name becomes
+its short hash. The path of the repository cannot contain ":". >vim
+	:call goda_filer#open('gittree:~/src/proj:v1.0')
 <
-In the list, one line is one commit and its text is the subject. The date
-is shown before it, the short hash and the branches and tags after it. A
-commit is a directory; opening it shows the files that commit changed.
-Entering the line of a commit (|<Plug>(goda-filer-open)|) opens its tree
-(gittree:). Going above the root of gittree: or gitdiff:
-(|<Plug>(goda-filer-parent)|) goes back to that commit in the list. Changed
-files show the letter of `git diff --name-status` (against the first
-parent). Opening a file reads its contents in that commit (it cannot be
-written back). The hover shows git show of the commit (|goda-filer-lsp|).
-The colors are in |goda-filer-git-highlights|.
+In the list, one line is one commit and its text is the subject. The date is
+shown before it, the short hash and the branches and tags after it. A commit
+is a directory; expanding it in place (|<Plug>(goda-filer-expand)|) shows the
+files that commit changed. |<Plug>(goda-filer-open)| on the line of a commit
+opens its tree (gittree:). The hover (|goda-filer-lsp|) on a commit line of
+the list shows the hash, author, date and message of the commit.
 
-Lua plugins (|goda-filer-plugins|) get the entry of a commit in icon with
-kind "commit".
+No key leads to gitdiff:; open it by writing its spec (|goda_filer#open()|).
+Going above the root of gittree: or gitdiff: (|<Plug>(goda-filer-parent)|)
+returns to the list. The cursor moves to the commit if it is listed.
+Changed files show the letter of `git diff --name-status`
+(against the first parent; R also shows "← old path").
+Opening a file reads its contents in that commit (it cannot be written
+back). Files the commit deleted (D) are shown too, and read as they were in
+the parent commit. The colors are in |goda-filer-git-highlights|.
 
 ==============================================================================
 REWRITE                                            *goda-filer-gitlog-rewrite*
 
-Editing and saving the list (gitlog:) rewrites history. The confirm window
-always opens.
+Rewriting needs Git 2.40 or later. Confirmation follows
+|g:goda_filer_confirm|.
 
 	Edit					Meaning ~
 	Reorder commit lines			Reorder
 	Rewrite a line (the subject)		reword (the first line only)
-	Write the whole with			reword (the body too)
+	Write the whole message with		reword (the body too)
 	  |goda_filer.set_label()|
-	Put a commit line right under		fixup
-	  another, opened commit
-	Put a file line under another		Move that change into that
-	  commit, at the same path		commit
+	Put a commit line in another commit	fixup
+	Put a file line in another commit,	Move that change into that
+	  at the same path			commit
 	Delete a commit line			Drop that commit
 	Delete a file line			Drop that change
 
-These are stopped before the save: an empty subject, new commit or file
-lines, a put that changes the path, a commit left with no changes, a merge
-in the range being rewritten, a rebase or the like in progress, and changes
-that do not apply (checked beforehand by building them with git merge-tree,
-Git 2.40 or later). Rewriting pushed commits gives a warning in the confirm
-window (Pushed in |goda-filer-gitlog-setup|).
+Saving strips trailing spaces and tabs from subjects. This can rewrite a
+subject even if you left its line untouched.
 
-The save moves the branch of HEAD to the new commits and puts the old HEAD
-in ORIG_HEAD. To go back, run `git reset --keep ORIG_HEAD`. Rewrites that
-leave the tree as it was (reorder, reword, fixup, moving a change) do not
-touch the work tree or the index. A rewrite that drops changes updates the
-work tree (`git reset --keep`) and keeps what was staged staged; it is
-refused when a staged change does not apply over the new history. The
-author and author date are kept;
-signatures are dropped.
+A directory line moves or drops the changes in it, as a file line does.
+When the commit a file or directory line moves to has no line for a
+directory on its path, write that directory line and put the line in it.
+
+These get a diagnostic while you edit, and cannot be saved: an empty subject,
+a rewritten message of a commit put in another (fixup), a commit line put
+under a file or two levels deep, copied lines, new commit or file lines, a
+file line not under a commit, putting a line where its path changes, a commit
+left with no changes, and a merge in the range being rewritten. These are
+refused when you save: dropping every commit, a rebase or the like in
+progress, and a rewrite that conflicts when the commits are made again (the
+commit and the files are named). Rewriting pushed commits follows Pushed in
+|goda-filer-gitlog-setup|.
+
+Undoing the subject does not restore a body changed with set_label().
+Check the full message with |goda_filer.label()| before saving.
+
+Do not switch branches between reading the list and finishing the save.
+If both branches point to the same commit, the save can rewrite the branch
+you switched to. During the save, avoid changes to the index or work tree and operations
+that move HEAD, such as committing in the same work tree.
+Before editing, record the result of `git rev-parse HEAD`. An unchanged
+history leaves ORIG_HEAD untouched. Updating ORIG_HEAD can also fail after
+HEAD has moved. Check both refs before recovery; resetting can lose
+partial staging or content held only in the index.
+
+For rewrites that leave the tree unchanged (reorder, reword, fixup, moving
+a change), the filer leaves the work tree and index untouched.
+If the resulting tree differs, the filer updates the work tree
+(`git reset --keep`)
+and restores staged changes to the index in a separate step. If that step
+fails, the history and work tree remain changed. The index has already
+been reset, so partial staging and index-only content can be lost.
+For a different resulting tree, the filer checks that staged changes
+can apply. Git can also refuse the reset to protect work-tree edits.
+An unchanged resulting tree does not take these checks.
+The author and author date are kept; signatures are dropped.
 
  vim:tw=78:ts=8:noet:ft=help:norl:

@@ -21,74 +21,107 @@ goda-filer（|goda-filer.txt|）の組み込みのプラグイン plugins/mount 
 コミットのファイル）も、マウントすれば OS のアプリで開ける。
 
 Linux は FUSE（fusermount3 か fusermount と /dev/fuse が要る）、macOS は
-localhost の NFS サーバーを使い、どちらも root の権限は要らない。どこを root
-にマウントし、いつ外すかは、呼ぶ側がいつも指定する。
+localhost の NFS サーバーを使い、どちらも root の権限は要らない。Windows では
+マウントできない。どこを root にマウントし、いつ外すかは、マウントするたびに
+指定する（|goda_filer.mount.open()|）。
+macOS の NFS サーバーはクライアントを認証しない。共用の Mac ではマウントを
+避ける。
 
-マウントの中でも、ファイラで止まる変更は止まる。読み取り専用のバックエンド
-とラベルのバックエンド（gitstatus:・gitlog:）は読み取り専用でマウントする。
-消したものはファイラと同じゴミ箱（|goda-filer-trash|）へ行く。ファイラと違
-い、確認は出ず、アプリの保存のために既にあるファイルを上書きする。
+書き込み権限は、マウントを始めたときの設定に従う。既存のマウントを再利用
+すると、今の設定とは異なることがある。ラベルのバックエンド（gitstatus:・
+gitlog:）は読み取り専用でマウントする。マウントの中では、ファイラと違って確認は出ず、アプリが保存できるように既
+にあるファイルも上書きする。消したものは、ファイラで消したときと同じくゴミ箱に
+入るか、そのまま消える（|goda-filer-trash|）。
+ファイルの移動で別のファイルを置き換えるとき（アプリの一時ファイルの保存
+など）、置き換え先に ID も Ref も無いと、
+先に古いファイルをゴミ箱に入れずに消す。移動が失敗しても元には戻らない。
+マウントでファイルを開いている間に、ほかで同じパスのファイルを置き換えると、
+アプリからの書き戻しで置き換え後のファイルを上書きすることがある。
 
 1 つのフォルダに同じ名前の項目がいくつもあるとき（Google Drive、
-|goda-filer-rclonefs-same-name|）、そのどれもマウントの中では spec のパスの名
-前と同じ "{名前}@{ID}" で出て、ふつうのファイルと同じように開いて保存できる。
-ID のあるファイルをアプリが上書きで保存する（一時ファイルを書いてファイルの名
-前に変える）と、そのファイルに書き込むので、項目の ID と Drive の版はそのまま
-残る。
+|goda-filer-rclonefs-same-name|）、マウントの中ではどれも spec と同じ
+"{名前}@{ID}" の名前で出て、ふつうのファイルと同じように開いて保存できる。
+一時ファイルでの置き換えでは、置き換え先に ID か Ref があれば、先に消さずに
+上書きする。その後で一時ファイルを消せなければ、保存は失敗と報告されても、
+置き換え先はすでに変わっている。
 
 ==============================================================================
 SETUP                                                 *goda-filer-mount-setup*
 
-設定のモジュール（|goda-filer-config|）の main で mount.Run を呼ぶと、その
-バイナリがマウントを受け持つ。マウントの一覧（|goda-filer-mounts|）を開くに
-は、ListOpener に domain の名前を付けて Backends に入れる。 >go
+設定のモジュール（|goda-filer-config|）の main.go に import を足し、host.Main
+の前で mount.Run を呼ぶと、そのバイナリがマウントを受け持つ。mount.Run は
+Backends を全部入れた後で呼ぶ（Backends に無い domain の spec はマウントでき
+ない）。マウントの一覧（|goda-filer-mounts|）を開くには、Backends の map の中
+に ListOpener の行も足す。 >go
 	import "github.com/gw31415/goda-filer.vim/plugins/mount"
 
-	Backends: map[string]backend.Opener{
-		"mounts": mount.ListOpener(),
-	},
+	"mounts": mount.ListOpener(),
 
 	mount.Run(opts.Backends, opts.Trashes...)
 <
-既定の config/main.go には入っていない。mount.Run の無いバイナリでは、
-|goda_filer.mount.open()| などはそのことをエラーで知らせる。Lua の側
-（lua/goda_filer/mount.lua）は goda-filer.vim にいつも入っているので、Lua で
-足すものは無い。
+既定の config/main.go には入っていない。このヘルプは "mounts" の名前で入れ
+たものとして書く。新しいマウントには mount.Run を含むバイナリが要る。
+既存のマウントは再利用できる。設定を変えたら、新しいマウントを始める前に
+":call goda_filer#build()" でビルドし直す。既存の "goda-filer-{uid}"
+（$TMPDIR、未設定なら /tmp 内）は、自分が所有し、グループや他人に権限の
+ないディレクトリでなければならない。
 
 ==============================================================================
 LUA API                                                 *goda-filer-mount-api*
->lua
+
+関数は次のモジュールにある。 >lua
 	local mount = require('goda_filer.mount')
 <
                                                      *goda_filer.mount.open()*
                                                      *goda_filer.mount.path()*
 mount.open({target}, {opts})
 mount.path({target}, {opts}, {cb})
-	マウントして、{target} のパスを |vim.ui.open()| で開く。path() は開か
-	ずに cb(path) か cb(nil, err) を呼ぶ。
+	マウントして、{target} のパスを OS のアプリで開く（Neovim では
+	|vim.ui.open()|、Vim では open か xdg-open）。path() は開かずに
+	cb(path) か cb(nil, err) を呼ぶ。
 	{target}: 項目（|goda_filer.entry()|）か spec。ローカルのパスのある項
 	目はマウントせずにそのパス。
 	{opts}.root: マウントする spec。{target} かその上の spec。ファイルを
-	root にすると、そのファイルだけが見えるディレクトリになる。
+	root にすると、初めはそのファイルだけが見える。書き込めるマウント
+	では、その隣に作ったファイルも見え、元のディレクトリに保存される。
 	{opts}.keep: いつ外すか。"nvim"（この Neovim が終わるまで）、時間
-	（"10m"・"30s"・"2h"、数なら秒。中のファイルが使われなくなってその時
-	間で外す）、"unmount"（unmount() まで）。同じ root を何度もマウントす
-	ると、いちばん長いものまで残る。
+	（正の整数の秒数か、"10m" のように正の整数に s・m・h を付けた文字列。
+	中のファイルが最後に使われた時刻と、最後の open()・path() のうち、
+	遅い時刻からその時間が経つと外す）、
+	"unmount"（unmount() まで）。同じ root を何度もマウントすると、渡した
+	keep がどれも終わるまで残る。
+	同じユーザーが同じ一時ディレクトリを使うと、root の spec が同じなら
+	設定やアカウントが違っても、先のマウントを使うことがある。別の
+	アカウントには別のリモート名を使う。
 
                                                      *goda_filer.mount.list()*
 mount.list()
-	全部の Neovim のマウント: {root, dir, pid, busy, last_used, holds}。
+	同じユーザー・一時ディレクトリを使うエディタ間のマウントの一覧。
+	各要素は次のもの。
+	  root		マウントした spec
+	  dir		マウントしたディレクトリ
+	  pid		マウントのプロセスの ID
+	  busy		中のファイルが使われているか（開いている、まだ書き
+			戻していない）。約 1 秒ごとに更新。状態が読めなければ
+	                偽になる。偽でも書き戻しが済んだとは限らない。
+	  last_used	最後に使われた時刻（Unix 時間の秒）。状態を読めな
+			いときは無い
+	  holds		いつ外すかのリスト。{keep = 'nvim', pid}・
+			{keep = 'idle', seconds}・{keep = 'unmount'}
 
                                                   *goda_filer.mount.unmount()*
                                               *goda_filer.mount.unmount_all()*
 mount.unmount({root})
 mount.unmount_all()
-	マウントを外す。開いているファイルがあっても外す。
+	マウントを外す。{root} はマウントした spec。unmount_all() は同じ
+	ユーザー・一時ディレクトリの全マウントを外す。ほかのエディタのものも
+	対象。開いているファイルがあっても外す。
 
                                                          *goda-filer-mount-gx*
 ローカルのパスの無い項目もマウントして開く |gx| の例（既定の |gx| は
-|<Plug>(goda-filer-system-open)| で、ローカルのパスのある項目だけを開く）:
->lua
+|<Plug>(goda-filer-system-open)| で、ローカルのパスのある項目だけを開く）。
+ftplugin の既定のキーより後に割り当てるため、after/ftplugin/goda_filer.lua に
+書く。 >lua
 	vim.keymap.set('n', 'gx', function()
 	  local e = require('goda_filer').entry()
 	  if e then
@@ -101,15 +134,29 @@ mount.unmount_all()
 ==============================================================================
 MOUNTS                                                     *goda-filer-mounts*
 
-"mounts:" は、どの Neovim のものも含めたマウントの一覧を開く。行の文字はマ
-ウントした root の spec で、後ろにいつ外すか（"nvim <pid>"・"10m0s"・
-"unmount"）と、使われていれば "in use" が出る。行は、マウントした元の spec
-の root を入れ子に持つ（|goda-filer-nest|）。開くとその場に元の spec の中身
-（マウントしたディレクトリではない）が出て、ほかのバッファと同じく編集して保
-存できる。行に入るとその root を開き、その親はこの一覧に戻る。行を消して保存
-するとそのマウントを外す（開いているファイルがあっても。入れ子の中身は消さ
-ない）。行を足す・書き換える・移すことはできない。一覧は自分では読み直さない
-ので、|<Plug>(goda-filer-refresh)| か |:edit| で読み直す。
+"mounts:" は、同じユーザー・一時ディレクトリを使うエディタ間のマウント一覧を
+開く。行の文字は
+マウントした root の spec で、後ろに "{N} not saved (see {ファイル})"、
+"in use"、いつ外すか（"nvim <pid>"・"10m0s"・"unmount"）が、この順に出る。
+"{N} not saved" は書き戻しの失敗を記録したパスの数。同じパスは 1 回だけ
+数え、再試行で書き戻せても数に残る。{ファイル} にパスとエラーがある。
+一覧を読み直すと、"in use" に開いているファイルや書き戻し待ちの最新の
+記録が反映される。状態は約 1 秒ごとに記録する。失敗の記録が残らないことも
+ある。どちらの警告がなくても、
+書き戻しが済んだことを確かめる。
+
+アプリで保存したらファイルを閉じ、マウントを外す前（終了時に外す設定なら
+エディタを終える前）に書き戻しを確かめる。マウントの終了時は書き戻しを
+最長 10 秒待つ。後始末でキャッシュとエラーの記録も消すので、書き戻せなかった
+変更は失われることがある。
+
+行は、マウントした元の spec の root を入れ子に持つ（|goda-filer-nest|）。root
+がファイルのマウントの行は開けない。
+
+行を消して保存するとそのマウントを外す（開いているファイルがあっても。入れ
+子の中身は消さない）。外すことは取り消せないので、|g:goda_filer_confirm| に
+よらずいつも確認する。行を足す・書き換える・移すことはできない。一覧は自分
+では読み直さないので、|<Plug>(goda-filer-refresh)| か |:edit| で読み直す。
 
 ==============================================================================
 AUTOCMDS                                             *goda-filer-mount-events*
@@ -120,13 +167,14 @@ User の autocmd（|goda-filer-events|）。
                                                             *GodaFilerUnmount*
 User GodaFilerMount
 User GodaFilerUnmount
-	マウントが使えるようになった（使い回したときも。data は {root,
-	dir}）・この Neovim が使ったマウントが外れた（data は {root}）。
+	GodaFilerMount はマウントが使えるようになったとき（使い回したとき
+	も）、GodaFilerUnmount はこの Neovim が使ったマウントが外れたときに
+	起きる。data はそれぞれ {root, dir} と {root}。
 
 ==============================================================================
 VIM                                                     *goda-filer-mount-vim*
 
-Vim（|goda-filer-vim|）でも使える。LuaJIT（の ffi）が無いと、マウントが生き
-ているかをロックではなくプロセス ID で見る。
+Vim（|goda-filer-vim|）でも使える。keep の "nvim" は、Vim ではその Vim が終わ
+るまで。|goda-filer-mount-gx| の例は Neovim 用。
 
  vim:tw=78:ts=8:noet:ft=help:norl:
