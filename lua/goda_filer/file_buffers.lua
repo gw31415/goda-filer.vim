@@ -1,0 +1,1073 @@
+-- Read and write backend files in their own buffers.
+local host = require('goda_filer.host')
+local util = require('goda_filer.util')
+local view = require('goda_filer.view')
+
+return function (out, M, file_badges, buffer_setup, buffer_state, directory, rpc)
+  local renamed, renamed_ids = {}, {}
+  local unreadable_selection = {}
+
+  -- Open the file spec of a backend: as :edit of its local path when it has
+  -- one, else in a buffer of its own that the filer reads and writes.
+  -- Read a file of a backend into a buffer (set below).
+  local open_file, prepare_selection
+
+  local pending_selection = {}
+
+  local function open_file_buffer(spec, local_path, expected)
+    local target = { spec = spec, dir = false, local_path = local_path, n = 1 }
+    local name = directory.bufname(target)
+    if local_path and not M._spec_of_name(name) then
+      if expected then return rpc.warn('cannot verify the selected entry through a local path') end
+      host.cmd('edit ' .. host.fn.fnameescape(name))
+      return host.current_buf()
+    end
+    local buf = directory.buf_named(name)
+    if expected and buf and not prepare_selection(buf, spec, expected) then
+      return rpc.warn('cannot verify the entry in ' .. name)
+    end
+    local prev, alt = host.current_buf(), host.fn.bufnr('#')
+    local made = not buf
+    if made then
+      buf = host.new_buf(false)
+      if expected then pending_selection[buf] = { expected = expected, spec = spec, name = name } end
+    end
+    local pending = pending_selection[buf]
+    local ok, opened = pcall(function ()
+      if made then host.set_buf_name(buf, name) end
+      -- Naming and entering the buffer may themselves dispatch a read.
+      if not pending or not pending.attempted or pending.opened then directory.show(buf) end
+      if pending and pending.name and host.buf_name(buf) ~= pending.name then
+        return nil
+      end
+      if pending and pending.attempted then return pending.opened end
+      return open_file(spec, { buf = buf }, expected)
+    end)
+    pending_selection[buf] = nil
+    if not ok or not opened then
+      if not ok then rpc.warn(rpc.errmsg(opened)) end
+      if host.buf_valid(prev) and prev ~= buf then
+        host.cmd('keepalt buffer ' .. prev)
+        if alt > 0 and host.buf_valid(alt) then
+          host.fn.setreg('#', alt)
+        end
+      end
+      if made and #host.fn.win_findbuf(buf) == 0 then
+        pcall(host.wipe_buf, buf)
+      end
+      return nil
+    end
+    return buf
+  end
+
+  -- Files of a backend without a local path, in buffers of their own: buf ->
+  -- spec.
+  local files = {}
+
+  -- The entry the buffer of each holds, where the backend gives IDs (read:
+  -- file.id, and what a write answers): buf -> { id = ID, key = the key of
+  -- its backend, name = its name }. A write is refused when the file at the
+  -- spec is another entry (a twin of its name, or the entry read moved away
+  -- from the spec), :write! writes it anew where it is gone and the spec
+  -- ends with its name, and a save that moves the entry is followed by it
+  -- (M._rename_files), whatever path it was read by (a name or a Ref,
+  -- "name@ID"): by its ID in its backend (an ID is of one backend).
+  local file_ids = {}
+
+  local opening_selection, installing_selection = {}, {}
+
+  -- The last element of a spec or a path.
+  local function base_of(p)
+    return (p or ''):match('[^/:]*$')
+  end
+
+  -- The entry a read or a write answered ({ id, key, name }; nil for an
+  -- entry with no ID).
+  local function id_of(res, previous)
+    local id = type(res) == 'table' and res.id
+    if type(id) ~= 'string' or id == '' then
+      return nil
+    end
+    local name = res.name
+    if type(name) ~= 'string' or name == '' then
+      name = base_of(res.path)
+    end
+    return { id = id, key = type(res.key) == 'string' and res.key or nil, name = name,
+      selected = previous and previous.selected }
+  end
+
+  -- The arguments of the write request of buf's own file: the ID, the
+  -- name and :write! (anew), as strings and a boolean (no hole).
+  function out.selected_origin(buf, spec)
+    local origin = host.b[buf].goda_filer_selected_origin
+    if type(origin) == 'table' and origin.spec == spec then return origin end
+  end
+
+  function out.require_origin_binding(buf, spec)
+    local origin, fid = M._selected_origin(buf, spec), file_ids[buf]
+    if origin and (not fid or not fid.selected or files[buf] ~= spec or fid.id ~= origin.id or fid.key ~= origin.key) then
+      error('open the selected destination from its filer line before writing', 0)
+    end
+  end
+
+  local function write_args(buf, anew)
+    M._require_origin_binding(buf, files[buf])
+    local fid = file_ids[buf]
+    if unreadable_selection[buf] or pending_selection[buf] or opening_selection[buf] or installing_selection[buf] then
+      error('cannot write the selected entry until it has been reread', 0)
+    end
+    if fid and fid.selected then
+      return fid.id, fid.name, false, assert(fid.key)
+    end
+    return fid and fid.id or '', fid and fid.name or '', (anew and fid ~= nil) or false
+  end
+
+  -- Split text into lines, and the 'fileformat' and 'endofline' of it.
+  -- The bytes of a file of a backend, through a temporary file, so that Vim
+  -- reads and writes them as it does a file: 'fileencodings',
+  -- 'fileformats', 'bomb', 'eol' and the rest.
+  local function with_temp(bytes, f)
+    local tmp = host.fn.tempname()
+    local ok, res = pcall(function ()
+      if bytes then
+        local fd = assert(io.open(tmp, 'wb'))
+        local written, write_err = fd:write(bytes)
+        local closed, close_err = fd:close()
+        assert(written, write_err)
+        assert(closed, close_err)
+      end
+      local result = f(tmp)
+      if not bytes then
+        local fd = assert(io.open(tmp, 'rb'))
+        local out, read_err = fd:read('*a')
+        local closed, close_err = fd:close()
+        assert(out, read_err)
+        assert(closed, close_err)
+        return out
+      end
+      return result
+    end)
+    -- :read and :write of a name make a buffer of it: not left behind.
+    local tb = host.fn.bufnr(tmp)
+    if tb > 0 and not host.buf_loaded(tb) then
+      pcall(host.wipe_buf, tb)
+    end
+    os.remove(tmp)
+    if not ok then error(res, 0) end
+    return res
+  end
+  -- Read bytes into the current buffer below line at (0: above the first),
+  -- as :read does; ++edit sets the options of the file as :edit would.
+  -- cmdarg: the ++opt of the command (v:cmdarg: ++enc, ++ff, ++bad, ++bin).
+  local function read_bytes(bytes, at, edit, cmdarg)
+    with_temp(bytes, function (tmp)
+      host.cmd(
+        ('silent noautocmd keepalt keepjumps %dread %s %s %s'):format(
+          at, edit and '++edit' or '', cmdarg or '', host.fn.fnameescape(tmp)
+        )
+      )
+    end)
+  end
+  -- The bytes of lines l1 to l2 of buf as :write would write them to a file
+  -- (no autocommands: this is the write that a *WriteCmd stands for).
+  local function bytes_of(buf, l1, l2, cmdarg)
+    return with_temp(nil, function (tmp)
+      host.buf_call(buf, function ()
+        host.cmd(
+          ('silent noautocmd keepalt lockmarks %d,%dwrite! %s %s'):format(l1, l2, cmdarg or '', host.fn.fnameescape(tmp))
+        )
+      end)
+    end) or ''
+  end
+  -- Files not written yet (:edit of a name that is not there): buf -> true.
+  local fresh = {}
+  local function read_own(buf, expected)
+    local fid = file_ids[buf]
+    expected = expected or fid and fid.selected and fid
+    if not expected then
+      if unreadable_selection[buf] then error('open the destination by its filer line first', 0) end
+      return rpc.req_wait('read', files[buf])
+    end
+    local file = rpc.req_wait('read', files[buf], expected.key, expected.id)
+    if file.id ~= expected.id or file.key ~= expected.key then
+      error('cannot verify the selected entry', 0)
+    end
+    return file
+  end
+
+  local function set_file_badge(buf, file)
+    if not host.file_badge then return end
+    file_badges.badge_nodes[buf] = file.node_id
+    if file.badge then view.highlights() end
+    file_badges.set_badge(buf, { name = file.display_name, badge = file.badge, key = file.key, parent = file.parent })
+  end
+
+  local function read_file(buf, cmdarg, expected, installing)
+    local saved = file_badges.renamed_badges[buf]
+    if saved and (saved.protected or saved.blocked) then saved.replaced = true end
+    local spec = files[buf]
+    local ok, file = pcall(read_own, buf, expected)
+    if not ok and fresh[buf] and not expected and not unreadable_selection[buf] then
+      -- Not there yet: an empty buffer, as :edit of a new file.
+      file = { data = '', read_only = false, path = spec:match('[^/:]*$') }
+      host.echo(('"%s" [New]'):format(host.buf_name(buf)))
+    elseif not ok then
+      rpc.notify(rpc.errmsg(file), host.levels.ERROR)
+      return false
+    end
+    if installing then installing() end
+    host.bo[buf].modifiable = true
+    local name = host.buf_name(buf)
+    host.buf_call(buf, function ()
+      host.cmd('silent doautocmd <nomodeline> BufReadPre ' .. host.fn.fnameescape(name))
+    end)
+    host.bo[buf].buftype = 'acwrite'
+    host.bo[buf].swapfile = false
+    host.bo[buf].readonly = false
+    -- What was read is no change: out of the undo history.
+    view.unrecorded(buf, function ()
+      host.buf_call(buf, function ()
+        host.set_lines(buf, 1, nil, {})
+        read_bytes(host.base64_decode(file.data or ''), 0, true, cmdarg)
+        -- :0read leaves the empty line the buffer had below what it read.
+        if host.line_count(buf) > 1 then
+          host.set_lines(buf, host.line_count(buf), host.line_count(buf), {})
+        end
+      end)
+    end)
+    file_ids[buf] = id_of(file, file_ids[buf])
+    if expected then file_ids[buf].selected = true end
+    fresh[buf] = not ok or nil
+    host.bo[buf].modified = false
+    -- A file of a backend that cannot be changed reads as read-only.
+    host.bo[buf].readonly = file.read_only
+    host.bo[buf].modifiable = not file.read_only
+    -- The filetype of its path in the backend: the spec is "domain:key"
+    -- before it ("rclone:drive:Makefile" has no name of its own).
+    local ft = host.filetype_match(file.path ~= '' and file.path or spec, buf)
+    if ft then
+      host.bo[buf].filetype = ft
+    end
+    host.buf_call(buf, function ()
+      host.cmd('doautocmd BufReadPost ' .. host.fn.fnameescape(name))
+    end)
+    if not installing then set_file_badge(buf, file) end
+    return true, file
+  end
+
+  local function current_file_text(buf)
+    local bo = host.bo[buf]
+    return { lines = host.get_lines(buf, 1), modified = bo.modified,
+      modifiable = bo.modifiable, readonly = bo.readonly, filetype = bo.filetype, fileformat = bo.fileformat,
+      fileencoding = bo.fileencoding, bomb = bo.bomb, endofline = bo.endofline }
+  end
+
+  local function read_selected(buf, cmdarg, expected, before, unloaded)
+    local in_progress = installing_selection[buf]
+    if in_progress then
+      in_progress.reentered = true
+      return false
+    end
+    local identity, was_fresh, was_blocked = file_ids[buf], fresh[buf], unreadable_selection[buf]
+    local spec, name = files[buf], host.buf_name(buf)
+    local binding = expected or identity and identity.selected and identity
+    unreadable_selection[buf] = true
+    local attempt = {}
+    installing_selection[buf] = attempt
+    local installed
+    local ok, done, file = pcall(read_file, buf, cmdarg, expected, function () installed = true end)
+    local current = file_ids[buf]
+    if host.buf_name(buf) ~= name or files[buf] ~= spec then
+      if host.buf_name(buf) ~= name then directory.set_name(buf, name, true) end
+      ok, done = false, 'selected file changed during the read callback'
+    elseif binding and ok and done and (not current or current.id ~= binding.id or current.key ~= binding.key) then
+      ok, done = false, 'selected file changed during the read callback'
+    end
+    if attempt.reentered then ok, done = false, 'selected read was interrupted by a nested read' end
+    installing_selection[buf] = nil
+    if ok and done then
+      unreadable_selection[buf] = nil
+      -- The verified bytes now belong to this selection, not a previous name.
+      renamed[buf], renamed_ids[buf], file_badges.renamed_badges[buf] = nil, nil, nil
+      if M._selected_origin(buf, spec) and binding then host.b[buf].goda_filer_selected_origin = nil end
+      set_file_badge(buf, file)
+      return true
+    end
+    file_ids[buf], fresh[buf] = identity, was_fresh
+    -- An attempted promotion must not change the manually opened file.
+    unreadable_selection[buf] = identity and identity.selected and true or was_blocked
+    if expected and not before then
+      -- An unloaded promotion had no bytes to restore and cannot become an
+      -- ordinary writer with contents only partly read.
+      file_ids[buf] = { id = expected.id, key = expected.key, selected = true }
+      unreadable_selection[buf] = true
+      file_badges.clear_badge(buf)
+    end
+    if installed and not before then
+      local bo = host.bo[buf]
+      bo.modifiable = true
+      view.unrecorded(buf, function () host.set_lines(buf, 1, nil, { '' }) end)
+      bo.modified = false
+      bo.modifiable = false
+      file_badges.clear_badge(buf)
+    elseif before and (installed or unloaded) then
+      local bo = host.bo[buf]
+      bo.modifiable = true
+      view.unrecorded(buf, function () host.set_lines(buf, 1, nil, before.lines) end)
+      bo.fileformat, bo.fileencoding, bo.bomb, bo.endofline =
+        before.fileformat, before.fileencoding, before.bomb, before.endofline
+      -- Do not dispatch another FileType hook while rolling back a rejected read.
+      if bo.filetype ~= before.filetype then
+        host.buf_call(buf, function ()
+          host.cmd('noautocmd setlocal filetype=' .. host.fn.fnameescape(before.filetype))
+        end)
+      end
+      bo.readonly, bo.modifiable, bo.modified = before.readonly, before.modifiable, before.modified
+    end
+    if not ok then rpc.notify(rpc.errmsg(done), host.levels.ERROR) end
+    return false
+  end
+
+  -- A manually read file's bytes and metadata may be from separate lookups.
+  -- A matching cached ID alone cannot promote it to a selected file.
+  prepare_selection = function (buf, spec, expected)
+    local fid = file_ids[buf]
+    if not files[buf] and not host.buf_loaded(buf) and not host.bo[buf].modified then
+      pending_selection[buf] = { expected = expected, spec = spec }
+      return true
+    end
+    if opening_selection[buf] or files[buf] ~= spec
+      or fid and (fid.id ~= expected.id or fid.key ~= expected.key) then
+      return false
+    end
+    -- For an unloaded selected file BufReadCmd will take the guarded path.
+    if fid and fid.selected and (not host.buf_loaded(buf) or not unreadable_selection[buf]) then
+      return true
+    end
+    if host.bo[buf].modified then return false end
+    if not host.buf_loaded(buf) then
+      pending_selection[buf] = { expected = expected, spec = spec }
+      return true
+    end
+    return read_selected(buf, '', expected, current_file_text(buf))
+  end
+  -- A user callback can rename or reload the buffer while preparing a save.
+  local function write_binding(buf)
+    local fid = file_ids[buf]
+    if unreadable_selection[buf] or opening_selection[buf] or fid and fid.selected then
+      return { spec = files[buf], name = host.buf_name(buf), id = fid and fid.id, key = fid and fid.key }
+    end
+  end
+  local function check_write_binding(buf, was)
+    if not was then return end
+    local now = write_binding(buf)
+    if not now or now.spec ~= was.spec or now.name ~= was.name or now.id ~= was.id or now.key ~= was.key then
+      error('selected file changed during the write callback', 0)
+    end
+  end
+
+  -- anew: :write! (made anew where it is gone, see file_ids).
+  local function write_file(buf, cmdarg, anew)
+    local name, binding = host.buf_name(buf), write_binding(buf)
+    host.buf_call(buf, function ()
+      host.cmd('silent doautocmd <nomodeline> BufWritePre ' .. host.fn.fnameescape(name))
+    end)
+    local bytes = bytes_of(buf, 1, host.line_count(buf), cmdarg)
+    check_write_binding(buf, binding)
+    local ok, res = pcall(rpc.req_wait, 'write', files[buf], host.base64_encode(bytes), write_args(buf, anew))
+    if not ok then
+      error('goda-filer: ' .. rpc.errmsg(res), 0)
+    end
+    file_ids[buf] = id_of(res, file_ids[buf]) or file_ids[buf]
+    fresh[buf] = nil
+    host.bo[buf].modified = false
+    -- A callback can start a new rename; only retire the save just completed.
+    renamed[buf], renamed_ids[buf], file_badges.renamed_badges[buf] = nil, nil, nil
+    host.buf_call(buf, function ()
+      host.cmd('silent doautocmd <nomodeline> BufWritePost ' .. host.fn.fnameescape(name))
+    end)
+  end
+
+  -- Renamed by the plugin itself (not :file or :saveas): buf -> true.
+  local renaming = {}
+
+  -- buf stops being the buffer of a file of a backend: an ordinary buffer of
+  -- the name it has now (:saveas path, :file path).
+  local function detach(buf)
+    local fid, saved = file_ids[buf], file_badges.renamed_badges[buf]
+    local origin
+    if fid and fid.selected or unreadable_selection[buf] then
+      origin = { spec = files[buf], id = fid and fid.id, key = fid and fid.key }
+    elseif saved and (saved.protected or saved.blocked) then
+      fid = renamed_ids[buf]
+      origin = { spec = renamed[buf], id = fid and fid.id, key = fid and fid.key }
+    end
+    -- A name-only local detach does not make the known backend path an
+    -- ordinary write destination. Buffer-local lifetime includes :file.
+    if origin and origin.spec then host.b[buf].goda_filer_selected_origin = origin end
+    unreadable_selection[buf] = nil
+    file_badges.clear_badge(buf)
+    renamed[buf], renamed_ids[buf], file_badges.renamed_badges[buf] = nil, nil, nil
+    files[buf], fresh[buf], file_ids[buf] = nil, nil, nil
+    pcall(host.del_augroup, 'goda_filer_file_' .. buf)
+    host.bo[buf].buftype = ''
+    host.bo[buf].swapfile = host.go.swapfile
+    -- Set by the plugin for a file of a read-only backend: not for a copy.
+    host.bo[buf].readonly = false
+    host.bo[buf].modifiable = true
+  end
+
+  -- Renamed by :file or :saveas to a file of a backend, not written yet:
+  -- buf -> the spec it was (as Vim's "not edited": E13 for a file there,
+  -- without !), and the ID of its entry (file_ids).
+
+  -- A write refused under the name buf just took in this command (:saveas,
+  -- or 'cpoptions' F for a buffer with no name): as Vim does for a path, the
+  -- buffer keeps the name it had, and :saveas leaves the name tried as the
+  -- alternate file. A name taken earlier with :file stays (:write! writes
+  -- it). Returns '' when the name was given back, nil when it stays.
+  local function name_back(buf, tried)
+    local was = host.g['goda_filer#internal#renamed']
+    local old = type(was) == 'table' and was[tostring(buf)]
+    if not old then
+      if host.b[buf].goda_filer_renamed then
+        return nil -- :file, before this command
+      end
+      old = '' -- 'cpoptions' F
+    end
+    local alt = host.fn.bufnr('#')
+    local full = old ~= '' and host.fn.fnamemodify(old, ':p')
+    local saveas = full and alt > 0
+      and alt ~= buf and not host.buf_loaded(alt)
+      and host.fn.fnamemodify(host.buf_name(alt), ':p') == full
+    if saveas then
+      host.wipe_buf(alt)
+    end
+    renaming[buf] = true
+    host.buf_call(buf, function ()
+      if old == '' then
+        pcall(host.cmd, 'silent keepalt 0file')
+      else
+        pcall(host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(old))
+      end
+    end)
+    renaming[buf] = nil
+    -- :file leaves the name it took to an unread buffer.
+    for _, o in ipairs(host.list_bufs()) do
+      if o ~= buf and host.buf_name(o) == tried and not host.buf_loaded(o) then
+        if saveas then
+          host.fn.setreg('#', o)
+        else
+          host.wipe_buf(o)
+        end
+        saveas = false
+      end
+    end
+    if saveas then
+      host.fn.setreg('#', host.fn.bufadd(tried))
+    end
+    return ''
+  end
+
+  -- Another plugin's *Cmd autocommand of event for name (netrw's scp://):
+  -- not one of the filer.
+  local function handled_elsewhere(event, name)
+    for _, au in ipairs(host.autocmd_patterns(event)) do
+      if not au.buflocal and au.pattern and not util.startswith(au.pattern, directory.scheme_prefix)
+        and host.fn.match(name, host.fn.glob2regpat(au.pattern)) >= 0 then
+        return true
+      end
+    end
+    return false
+  end
+
+  local attach, write_to
+
+  -- Read the file spec ("rclone:drive:notes.txt") of a backend without a
+  -- local path. With opts.buf, into that buffer (for a BufReadCmd of your
+  -- own: a buffer that already holds a file is left as it is, as it reads
+  -- itself), which :edit reads again and :write writes back; without, in a
+  -- buffer of its own in the current window (goda-filer://{spec}, or the
+  -- name g:goda_filer_bufname gives). Returns the buffer, or nil (and the
+  -- error, from M.open_file()).
+  open_file = function (spec, opts, expected)
+    opts = opts or {}
+    local buf = opts.buf
+    if buf and files[buf] then
+      local fid = file_ids[buf]
+      if expected and (opening_selection[buf] or unreadable_selection[buf] or not fid or not fid.selected
+        or fid.id ~= expected.id or fid.key ~= expected.key) then
+        return nil
+      end
+      return buf
+    end
+    local r, err = M.resolve(spec)
+    if not r then
+      rpc.notify(err, host.levels.ERROR)
+      return nil
+    end
+    if not r.exists and not buf then
+      rpc.notify(r.spec .. ': no such file', host.levels.ERROR)
+      return nil
+    end
+    if r.dir then
+      rpc.notify(r.spec .. ' is a directory: open() it', host.levels.ERROR)
+      return nil
+    end
+    if not buf then
+      for b, s in pairs(files) do
+        if s == r.spec and host.buf_valid(b) then
+          directory.show(b)
+          return b
+        end
+      end
+      return open_file_buffer(r.spec, r.local_path)
+    end
+    files[buf] = r.spec
+    -- Not there yet (:edit of a new name): empty, made by :write.
+    fresh[buf] = not r.exists or nil
+    if expected then
+      opening_selection[buf] = true
+      local ok, attached = pcall(function ()
+        if not read_selected(buf, opts.cmdarg, expected) then return false end
+        attach(buf)
+        return true
+      end)
+      opening_selection[buf] = nil
+      if not ok or not attached then
+        pcall(host.del_augroup, 'goda_filer_file_' .. buf)
+        file_badges.clear_badge(buf)
+        files[buf], fresh[buf], file_ids[buf], unreadable_selection[buf] = nil, nil, nil, nil
+        if not ok then rpc.notify(rpc.errmsg(attached), host.levels.ERROR) end
+        return nil
+      end
+    else
+      if not read_file(buf, opts.cmdarg) then
+        files[buf], fresh[buf], file_ids[buf] = nil, nil, nil
+        return nil
+      end
+      attach(buf)
+    end
+    return buf
+  end
+
+  -- The autocommands of the buffer of the file files[buf].
+  attach = function (buf)
+    local group = host.augroup('goda_filer_file_' .. buf)
+    local function own(name)
+      return name == host.buf_name(buf)
+    end
+    -- :edit! unloads the text before BufReadCmd. Keep the previous lines
+    -- until that command verifies a selected entry, but not for hidden files.
+    local unloaded
+    host.autocmd('BufUnload', {
+      group = group,
+      buffer = buf,
+      callback = function ()
+        local fid = file_ids[buf]
+        if not (fid and fid.selected or unreadable_selection[buf]) then return end
+        local before = current_file_text(buf)
+        unloaded = before
+        host.schedule(function ()
+          if unloaded == before then unloaded = nil end
+        end)
+      end
+    })
+    host.autocmd('BufReadCmd', {
+      group = group,
+      buffer = buf,
+      callback = function ()
+        local before = unloaded
+        unloaded = nil
+        local fid, pending = file_ids[buf], pending_selection[buf]
+        pending_selection[buf] = nil
+        local origin = M._selected_origin(buf, files[buf])
+        local expected = pending and pending.expected
+          or not (fid and fid.selected) and origin and origin.id and origin.key and origin
+        if origin and not expected and not (fid and fid.selected) then
+          unreadable_selection[buf] = true
+        end
+        if expected or fid and fid.selected or unreadable_selection[buf] then
+          local loaded = read_selected(buf, host.v.cmdarg, expected, before, true)
+          if pending then pending.attempted, pending.opened = true, loaded and buf end
+        else
+          read_file(buf, host.v.cmdarg)
+        end
+      end
+    })
+    -- A write to another name: a goda-filer:// name is written by the
+    -- autocommands of plugin/goda_filer.vim (M._write), a path as Vim
+    -- writes one.
+    local function elsewhere(event, name, l1, l2, append)
+      if M._spec_of_name(name) or handled_elsewhere(event, name) then
+        return
+      end
+      -- A path, as Vim writes one (BufWritePre and BufWritePost of it too).
+      local ei = host.o.eventignore
+      host.o.eventignore = 'BufWriteCmd,FileWriteCmd,FileAppendCmd' .. (ei ~= '' and ',' .. ei or '')
+      local ok, e = pcall(
+        host.cmd,
+        ('silent keepalt %d,%dwrite%s %s %s%s'):format(
+          l1, l2, host.v.cmdbang == 1 and '!' or '', host.v.cmdarg, append and '>> ' or '', host.fn.fnameescape(name)
+        )
+      )
+      host.o.eventignore = ei
+      if not ok then
+        error(e, 0)
+      end
+    end
+    local function guarded(f)
+      return function (ev)
+        local ok, e = pcall(f, ev)
+        if not ok then
+          buffer_setup.write_error(rpc.errmsg(e))
+        end
+      end
+    end
+    host.autocmd('BufWriteCmd', {
+      group = group,
+      buffer = buf,
+      nested = true,
+      callback = guarded(function (ev)
+        if own(ev.match) then
+          if renamed[buf] and not fresh[buf] and host.v.cmdbang ~= 1 then
+            local note = name_back(buf, ev.match)
+            if note then
+              -- Back to the file it was (the name only: nothing was read).
+              files[buf], fresh[buf], file_ids[buf] = renamed[buf], nil, renamed_ids[buf]
+              local saved = file_badges.renamed_badges[buf]
+              if saved then
+                unreadable_selection[buf] = saved.blocked or saved.replaced
+                if unreadable_selection[buf] then
+                  file_badges.clear_badge(buf)
+                  rpc.notify('reread the selected file before editing its contents', host.levels.WARN)
+                else
+                  file_badges.badge_nodes[buf] = saved.node
+                  file_badges.set_badge(buf, saved.item)
+                end
+              end
+              renamed[buf], renamed_ids[buf], file_badges.renamed_badges[buf] = nil, nil, nil
+            end
+            error('E13: File exists (add ! to override)' .. (note or ''), 0)
+          end
+          write_file(buf, host.v.cmdarg, host.v.cmdbang == 1)
+          return
+        end
+        elsewhere(ev.event, ev.match, 1, host.line_count(buf))
+      end)
+    })
+    host.autocmd({ 'FileWriteCmd', 'FileAppendCmd' }, {
+      group = group,
+      buffer = buf,
+      nested = true,
+      callback = guarded(function (ev)
+        local l1, l2 = host.fn.line("'["), host.fn.line("']")
+        if own(ev.match) and ev.event == 'FileWriteCmd' then
+          -- Part of the buffer over the whole file, as :1,2write! does.
+          if host.v.cmdbang ~= 1 then
+            error('E140: Use ! to write partial buffer', 0)
+          end
+          local ok, res = pcall(rpc.req_wait, 'write', files[buf], host.base64_encode(bytes_of(buf, l1, l2, host.v.cmdarg)), write_args(buf, false))
+          if not ok then
+            error(rpc.errmsg(res), 0)
+          end
+          file_ids[buf] = id_of(res, file_ids[buf]) or file_ids[buf]
+          return
+        end
+        if own(ev.match) then
+          return write_to(buf, files[buf], l1, l2, true)
+        end
+        elsewhere(ev.event, ev.match, l1, l2, ev.event == 'FileAppendCmd')
+      end)
+    })
+    -- :file and :saveas: a goda-filer:// name is that file of a backend;
+    -- another name makes it an ordinary buffer of that name.
+    local previous_name
+    host.autocmd('BufFilePre', {
+      group = group, buffer = buf, callback = function () previous_name = host.buf_name(buf) end,
+    })
+    host.autocmd('BufFilePost', {
+      group = group,
+      buffer = buf,
+      callback = function ()
+        if renaming[buf] or installing_selection[buf] then
+          return
+        end
+        local spec = M._spec_of_name(host.buf_name(buf))
+        local r = spec and M.resolve(spec)
+        local fid = file_ids[buf]
+        local saved = file_badges.renamed_badges[buf]
+        if spec and not r and (unreadable_selection[buf] or fid and fid.selected or saved and (saved.protected or saved.blocked)) then
+          if not previous_name or not directory.set_name(buf, previous_name, true) then unreadable_selection[buf] = true end
+          rpc.notify('cannot resolve that backend name; the selected write remains guarded', host.levels.WARN)
+          return
+        end
+        if r and not r.dir and not r.local_path then
+          local fid, saved, old_id = file_ids[buf], file_badges.renamed_badges[buf], renamed_ids[buf]
+          if r.spec == files[buf] and (unreadable_selection[buf] or fid and fid.selected) then
+            return
+          end
+          -- Coming back to the protected name is not a new write destination.
+          if r.spec == renamed[buf] and (old_id and old_id.selected or saved and saved.blocked) then
+            if saved and saved.replaced and previous_name then
+              local tried = host.buf_name(buf)
+              if directory.set_name(buf, previous_name, true) then
+                local placeholder = directory.buf_named(tried)
+                if placeholder and placeholder ~= buf and not files[placeholder] and not host.buf_loaded(placeholder) then
+                  pcall(host.wipe_buf, placeholder)
+                end
+                rpc.notify('the buffer contains another file; open the selected file from its filer line', host.levels.WARN)
+                return
+              end
+            end
+            files[buf], fresh[buf], file_ids[buf] = r.spec, nil, old_id
+            unreadable_selection[buf] = saved and (saved.blocked or saved.replaced)
+            if unreadable_selection[buf] then
+              file_badges.clear_badge(buf)
+              rpc.notify('reread the selected file before editing its contents', host.levels.WARN)
+            else
+              file_badges.badge_nodes[buf] = saved and saved.node
+              file_badges.set_badge(buf, saved and saved.item)
+            end
+            renamed[buf], renamed_ids[buf], file_badges.renamed_badges[buf] = nil, nil, nil
+            return
+          end
+          -- The file it was, for a write refused under the new name.
+          if not renamed[buf] then
+            renamed[buf], renamed_ids[buf] = files[buf], file_ids[buf]
+            file_badges.renamed_badges[buf] = { node = file_badges.badge_nodes[buf], item = file_badges.badges[buf],
+              blocked = unreadable_selection[buf], protected = fid and fid.selected }
+          end
+          file_badges.clear_badge(buf)
+          unreadable_selection[buf] = nil
+          -- Another file: the ID of its entry is known once it is written.
+          files[buf], fresh[buf], file_ids[buf] = r.spec, not r.exists or nil, nil
+          host.bo[buf].readonly = false
+          host.bo[buf].modifiable = true
+        else
+          detach(buf)
+        end
+      end
+    })
+    host.autocmd('BufWipeout', {
+      group = group,
+      buffer = buf,
+      callback = function ()
+        unreadable_selection[buf] = nil
+        file_badges.clear_badge(buf)
+        file_badges.renamed_badges[buf] = nil
+        files[buf], fresh[buf], renamed[buf], file_ids[buf], renamed_ids[buf] = nil, nil, nil, nil, nil
+      end
+    })
+  end
+
+  -- The lines l1 to l2 of buf to the file spec (appended with append).
+  write_to = function (buf, spec, l1, l2, append)
+    if pending_selection[buf] or installing_selection[buf] then error('cannot write during a selected read', 0) end
+    local r, err = M.resolve(spec or '')
+    if not r then
+      error(err, 0)
+    end
+    if r.dir then
+      error(r.spec .. ' is a directory', 0)
+    end
+    M._require_origin_binding(buf, r.spec)
+    local bytes = bytes_of(buf, l1, l2, host.v.cmdarg)
+    local fid, old = file_ids[buf], file_badges.renamed_badges[buf]
+    if r.spec == files[buf] and (unreadable_selection[buf] or fid and fid.selected) then
+      local id, name, anew, key = write_args(buf, false)
+      if append then bytes = host.base64_decode(read_own(buf).data or '') .. bytes end
+      local res = rpc.req_wait('write', r.spec, host.base64_encode(bytes), id, name, anew, key)
+      return r, id_of(res, fid)
+    elseif r.spec == renamed[buf] and old and (old.protected or old.blocked) then
+      error('return to the selected file and reread it before writing to it', 0)
+    end
+    if append and r.exists then
+      bytes = host.base64_decode(rpc.req_wait('read', r.spec).data or '') .. bytes
+    end
+    local ok, res = pcall(rpc.req_wait, 'write', r.spec, host.base64_encode(bytes))
+    if not ok then
+      error(rpc.errmsg(res), 0)
+    end
+    return r, id_of(res)
+  end
+
+  -- :write, :saveas, :{range}write and :write >> of a goda-filer://{spec}
+  -- name that is not the buffer's own file (plugin/goda_filer.vim): the
+  -- lines l1 to l2 of buf to the file spec. A whole buffer written under its
+  -- own name (:saveas) becomes the buffer of that file.
+  function out.write(buf, name, l1, l2, append)
+    if buffer_state.is_filer(buf) then
+      return -- refused by the filer buffer itself
+    end
+    local mine = name == host.buf_name(buf)
+    if files[buf] and mine then
+      return -- its own file: the buffer's autocommands
+    end
+    local ok, e = pcall(function ()
+      local spec = M._spec_of_name(name)
+      -- Also under the buffer's own name, just taken (:saveas, :file,
+      -- 'cpoptions' F): it is not that file yet.
+      if not append and host.v.cmdbang ~= 1 then
+        local r = M.resolve(spec or '')
+        if r and r.exists then
+          local note = mine and name_back(buf, name)
+          error('E13: File exists (add ! to override)' .. (note or ''), 0)
+        end
+      end
+      -- The autocommands of the write it stands for, as for a path.
+      local whole = l1 == 1 and l2 == host.line_count(buf)
+      local kind = append and 'FileAppend' or whole and 'BufWrite' or 'FileWrite'
+      local function event(when)
+        host.buf_call(buf, function ()
+          host.cmd(('silent doautocmd <nomodeline> %s%s %s'):format(kind, when, host.fn.fnameescape(name)))
+        end)
+      end
+      local binding = write_binding(buf)
+      event('Pre')
+      check_write_binding(buf, binding)
+      local r, id = write_to(buf, spec, l1, l2, append)
+      event('Post')
+      if mine and not append and l1 == 1 and l2 == host.line_count(buf) then
+        files[buf], file_ids[buf] = r.spec, id
+        host.bo[buf].buftype = 'acwrite'
+        host.bo[buf].swapfile = false
+        host.bo[buf].modified = false
+        attach(buf)
+      end
+    end)
+    if not ok then
+      buffer_setup.write_error(rpc.errmsg(e))
+    end
+  end
+
+  -- The buffers of files of backends moved by a save follow them: the new
+  -- spec and its name (a move to a local path makes it a buffer of that
+  -- path). A buffer of an entry with an ID (file_ids) follows the move of
+  -- that ID in its backend (op.src_id, op.src_key), whatever path it was
+  -- read by (the entry's name, or its Ref "name@ID" where two entries have
+  -- the name), and not the move of another entry of the spec it has; it
+  -- then holds the ID of the entry where it went (op.dst_id: another, into
+  -- another backend). A buffer of a file in a directory moved follows it
+  -- by the directory's spec, or another spec of it (op.src_also: its Ref,
+  -- or its name), and holds no ID that it cannot know after a move into
+  -- another backend.
+  function out.rename_files(ops)
+    for _, op in ipairs(ops or {}) do
+      if op.kind == 'move' and op.status == 'done' and op.src and op.dst then
+        local froms = { op.src }
+        for _, a in ipairs(op.src_also or {}) do
+          table.insert(froms, a)
+        end
+        local other = op.src_key ~= op.dst_key
+        for b, sp in pairs(files) do
+          local fid, src_id = file_ids[b], op.src_id ~= '' and op.src_id or nil
+          local rel
+          if fid and src_id then
+            rel = fid.id == src_id and (not fid.key or not op.src_key or fid.key == op.src_key) and ''
+          else
+            rel = sp == op.src and ''
+          end
+          if not rel then
+            for _, from in ipairs(froms) do
+              if util.startswith(sp, from .. '/') then
+                rel = sp:sub(#from + 1)
+                break
+              end
+            end
+          end
+          if rel and fid then
+            if rel == '' and op.dst_id and op.dst_id ~= '' then
+              file_ids[b] = { id = op.dst_id, key = op.dst_key, name = base_of(op.dst), selected = fid.selected }
+            elseif other then
+              if fid.selected then unreadable_selection[b] = true end
+              file_ids[b] = nil
+            elseif rel == '' then
+              fid.name = base_of(op.dst)
+            end
+          end
+          if rel and host.buf_valid(b) then
+            if other or rel == '' then
+              file_badges.clear_badge(b)
+            elseif file_badges.badges[b] and op.dst_key and util.startswith(op.dst, op.dst_key) then
+              local path = op.dst:sub(#op.dst_key + 1) .. rel
+              file_badges.badges[b].parent = path:match('^(.*)/[^/]*$') or ''
+            end
+            local old = host.buf_name(b)
+            local name
+            if op.dst_local then
+              detach(b)
+              name = host.fn.fnamemodify(op.dst_local .. rel, ':~:.')
+            else
+              files[b] = op.dst .. rel
+              name = directory.bufname({ spec = files[b], dir = false, n = 1 })
+            end
+            renaming[b] = true
+            host.buf_call(b, function ()
+              pcall(host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(name))
+            end)
+            renaming[b] = nil
+            for _, o in ipairs(host.list_bufs()) do
+              if o ~= b and host.buf_name(o) == old and not host.buf_loaded(o) then
+                host.wipe_buf(o)
+              end
+            end
+            if op.dst_local and not host.bo[b].modified then
+              host.buf_call(b, function () host.cmd('silent! keepalt keepjumps edit!') end)
+            end
+          end
+        end
+      end
+    end
+  end
+
+  -- A local file moved by a save to a backend with no local path: its
+  -- buffer becomes the buffer of the file there (one with changes is told).
+  -- The paths are compared with their links resolved (/tmp on macOS is
+  -- /private/tmp).
+  function out.local_to_backend(ops)
+    for _, op in ipairs(ops or {}) do
+      if op.kind == 'move' and op.status == 'done' and op.src_local and not op.dst_local and op.dst then
+        local from = directory.real_path(op.src_local)
+        for _, b in ipairs(host.list_bufs()) do
+          local name = host.buf_name(b)
+          if host.bo[b].buftype == '' and name ~= '' then
+            local real = directory.real_path(host.fn.fnamemodify(name, ':p'))
+            name = host.normalize(name)
+            local rel = real == from and '' or (util.startswith(real, from .. '/') and real:sub(#from + 1))
+            if rel and host.bo[b].modified then
+              rpc.notify(
+                ('%s moved to %s with changes: :saveas! %s%s saves them there'):format(
+                  op.src_local .. rel, op.dst .. rel, M._scheme, op.dst .. rel
+                ), host.levels.WARN
+              )
+            elseif rel then
+              local spec = op.dst .. rel
+              renaming[b] = true
+              host.buf_call(b, function ()
+                pcall(
+                  host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(directory.bufname({ spec = spec, dir = false, n = 1 }))
+                )
+              end)
+              renaming[b] = nil
+              for _, o in ipairs(host.list_bufs()) do
+                if o ~= b and host.normalize(host.buf_name(o)) == name and not host.buf_loaded(o) then
+                  host.wipe_buf(o)
+                end
+              end
+              host.buf_call(b, function () open_file(spec, { buf = b }) end)
+            end
+          end
+        end
+      end
+    end
+  end
+
+  function out.open_file(spec, opts)
+    return rpc.quietly(open_file, spec, opts)
+  end
+
+  -- Read the buffer buf named goda-filer://{spec} (BufReadCmd of
+  -- plugin/goda_filer.vim, and a session restored): the directory or the
+  -- file spec names. false when buf has another name.
+  function out.read(buf)
+    local spec = M._spec_of_name(host.buf_name(buf))
+    local pending = pending_selection[buf]
+    if pending and pending.attempted then return true end
+    if pending and spec and not files[buf] then
+      local expected = pending.expected
+      pending.attempted = true
+      if pending.name and host.buf_name(buf) ~= pending.name then return true end
+      pending.opened = open_file(pending.spec, { buf = buf, cmdarg = host.v.cmdarg }, expected)
+      if not pending.opened then
+        files[buf] = pending.spec
+        file_ids[buf] = { id = expected.id, key = expected.key, selected = true }
+        unreadable_selection[buf] = true
+        host.bo[buf].buftype = 'acwrite'
+        attach(buf)
+      end
+      return true
+    end
+    if not spec then
+      return false
+    end
+    local r, err = M.resolve(spec)
+    if not r then
+      rpc.notify(err, host.levels.ERROR)
+      return true
+    end
+    local origin = M._selected_origin(buf, r.spec)
+    if origin then
+      if origin.id and origin.key and not r.dir and not r.local_path then
+        open_file(r.spec, { buf = buf, cmdarg = host.v.cmdarg }, { id = origin.id, key = origin.key })
+      else
+        rpc.notify('open the selected destination from its filer line', host.levels.ERROR)
+      end
+      return true
+    end
+    local path = not r.dir and r.local_path
+    if path then
+      -- A file with a local path is that file, as :edit of the path opens it.
+      host.schedule(function ()
+        for _, win in ipairs(host.fn.win_findbuf(buf)) do
+          host.win_call(win, function ()
+            host.cmd('keepalt edit ' .. host.fn.fnameescape(host.fn.fnamemodify(path, ':~:.')))
+          end)
+        end
+        if host.buf_valid(buf) and #host.fn.win_findbuf(buf) == 0 then
+          host.wipe_buf(buf)
+        end
+      end)
+    elseif r.dir then
+      local name = host.buf_name(buf)
+      local renamed = r.spec ~= spec or r.nest or not util.startswith(name, M._scheme)
+        and directory.bufname({ spec = r.spec, dir = true, n = 1 }) ~= name
+      if renamed and buf == host.current_buf() then
+        -- A spec written another way (local:~/src, a / at the end), a name
+        -- of the old form (goda-filer://{spec}, whose spec may make no
+        -- URI), or an entry that holds a root (the buffer of that root): the
+        -- buffer of the spec as written once, shown again if there is one.
+        directory.open_dir(r.spec, { replace = buf })
+      else
+        local new = not util.startswith(name, M._scheme) and directory.bufname({ spec = r.spec, dir = true, n = 1 })
+        if new and new ~= name and not directory.buf_named(new) and directory.set_name(buf, new, true) then
+          -- An old name, in a window that is not the current one (a session
+          -- restored): named the new way before it is read. (:file left a
+          -- buffer of the old name, unread.)
+          local old = directory.buf_named(name)
+          if old and old ~= buf and not host.buf_loaded(old) then
+            pcall(host.wipe_buf, old)
+          end
+        end
+        directory.open_dir(r.spec, { buf = buf })
+      end
+    else
+      -- With the ++opt of :edit (++enc, ++ff).
+      open_file(spec, { buf = buf, cmdarg = host.v.cmdarg })
+    end
+    return true
+  end
+  -- :read goda-filer://{spec} (FileReadCmd): the text of the file spec below
+  -- the line '[, as :read puts it.
+  function out.file_read(name, cmdarg)
+    local spec = M._spec_of_name(name)
+    local r, err = M.resolve(spec or '')
+    if not r then
+      return rpc.notify(err, host.levels.ERROR)
+    end
+    if r.dir then
+      return rpc.notify(r.spec .. ' is a directory', host.levels.ERROR)
+    end
+    local ok, file = pcall(rpc.req_wait, 'read', r.spec)
+    if not ok then
+      return rpc.notify(rpc.errmsg(file), host.levels.ERROR)
+    end
+    read_bytes(host.base64_decode(file.data or ''), host.fn.line("'["), false, cmdarg)
+  end
+
+  out.file_ids = file_ids
+  out.files = files
+  out.open_file_buffer = open_file_buffer
+  out.renamed_ids = renamed_ids
+  out.unreadable_selection = unreadable_selection
+end
