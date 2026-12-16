@@ -14,16 +14,21 @@ return function (out, M, file_badges, buffer_state, listing, lsp_attach, rpc, sa
       return false
     end
     state.rehosting = true
-    -- Goda can still be stopping from inside a timer or callback. It won't
-    -- start a replacement in that interval. Probe without touching buffers
-    -- so a transient routing error cannot discard their old bindings.
-    local ready = pcall(host.fn['goda_filer#internal#goda#request'], 'status', {}, false)
-    if not ready then
-      state.rehosting = false
-      return true
+    -- Goda won't start a replacement inside a callback during a stop.
+    -- Start it before touching any live buffers, but do not start one just
+    -- to clear stale state when there is no buffer to read.
+    for buf, st in pairs(buffer_state.bufs) do
+      if st.spec and buffer_state.live(buf) then
+        local ready = pcall(host.fn['goda_filer#internal#goda#request'], 'status', {}, false)
+        if not ready then
+          state.rehosting = false
+          return true
+        end
+        state.hosted = true
+        break
+      end
     end
     state.stale = false
-    state.hosted = true
     local ok, err = pcall(M._rehost)
     state.rehosting = false
     if not ok then
