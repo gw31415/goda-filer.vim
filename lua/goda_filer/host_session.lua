@@ -13,8 +13,17 @@ return function (out, M, file_badges, buffer_state, listing, lsp_attach, rpc, sa
     if not state.stale or state.rehosting then
       return false
     end
-    state.stale = false
     state.rehosting = true
+    -- Goda can still be stopping from inside a timer or callback. It won't
+    -- start a replacement in that interval. Probe without touching buffers
+    -- so a transient routing error cannot discard their old bindings.
+    local ready = pcall(host.fn['goda_filer#internal#goda#request'], 'status', {}, false)
+    if not ready then
+      state.rehosting = false
+      return true
+    end
+    state.stale = false
+    state.hosted = true
     local ok, err = pcall(M._rehost)
     state.rehosting = false
     if not ok then
@@ -51,8 +60,8 @@ return function (out, M, file_badges, buffer_state, listing, lsp_attach, rpc, sa
   -- The Go side stopped: read the filer buffers again now (from a request,
   -- a command or a key; not where the text cannot change). true when it had.
   local function host_gone()
-    seen_gone()
-    return rehost_now()
+    -- Reject old ids even in a callback that ran during the readiness probe.
+    return seen_gone() and (state.rehosting or rehost_now())
   end
 
   local restarted = 'goda-filer: the Go side stopped (goda_filer#build(), or it ended): the filer buffers are read again on a new one; do it again'
