@@ -1018,6 +1018,17 @@ local function root_moved(st, root)
   end
 end
 
+-- A render can have taken its root snapshot before the Go host adopted a
+-- new parent, then arrive after the adoption notification. Do not let that
+-- older snapshot replace the parent. A new root or a render begun later
+-- must still be able to update it normally.
+local function apply_page_root(st, root, adoption)
+  if st.adoption_revision ~= adoption and st.root and st.root.spec == root.spec then
+    root.parent, root.parent_name, root.parent_id = st.root.parent, st.root.parent_name, st.root.parent_id
+  end
+  st.root = root
+end
+
 -- A session line ID is useful only for entries without a backend ID.
 -- Keep it separate from the identity used for writes.
 local badge_nodes, badges, renamed_badges = {}, {}, {}
@@ -1095,9 +1106,9 @@ local function update_badges(page)
   end
 end
 -- Show page (of the Go side's render) in buf, read with state.
-local function show_page(buf, page, state)
+local function show_page(buf, page, state, adoption)
   local st = bufs[buf]
-  st.root = page.root
+  apply_page_root(st, page.root, adoption)
   root_moved(st, page.root)
   st.labels = {}
   local texts = view.texts(page.lines, st)
@@ -1110,9 +1121,9 @@ end
 
 -- Put page (of the Go side's render), read in the background with state,
 -- into buf among the edits made meanwhile (reconcile).
-local function merge_page(buf, page, state)
+local function merge_page(buf, page, state, adoption)
   local st = bufs[buf]
-  st.root = page.root
+  apply_page_root(st, page.root, adoption)
   root_moved(st, page.root)
   reconcile(buf, {
     lines = page.lines,
@@ -1156,7 +1167,7 @@ local function revalidate(buf)
   if parts.host_session.state.saving or not (st and st.base) or loading[buf] or not live(buf) then
     return
   end
-  local gen, state = st.gen, state_of(st.base)
+  local gen, state, adoption = st.gen, state_of(st.base), st.adoption_revision
   list(buf, 'render', { state = state, fresh = true }, function (page, err)
     if err or bufs[buf] ~= st or not live(buf) or st.gen ~= gen or loading[buf] then
       return
@@ -1171,11 +1182,11 @@ local function revalidate(buf)
       for _, l in ipairs(page.lines) do
         st.meta[l.id] = l
       end
-      st.root = page.root
+      apply_page_root(st, page.root, adoption)
       view.decorate(buf, st)
       return
     end
-    merge_page(buf, page, state)
+    merge_page(buf, page, state, adoption)
     rename_moved({ buf })
     read_event(buf, 'reload')
   end)
@@ -1188,6 +1199,7 @@ end
 -- comes.
 local function reload(buf, reason, flip_hidden, quiet, sync)
   local st = bufs[buf]
+  local adoption = st.adoption_revision
   local state = state_of(st.base)
   if flip_hidden then
     state.hidden = not state.hidden
@@ -1206,9 +1218,9 @@ local function reload(buf, reason, flip_hidden, quiet, sync)
     end
     update_badges(page)
     if l then
-      merge_page(buf, page, state)
+      merge_page(buf, page, state, adoption)
     else
-      show_page(buf, page, state)
+      show_page(buf, page, state, adoption)
     end
     if reason ~= 'save' then
       warn_bad(page.root.bad_names)
@@ -1682,7 +1694,7 @@ end
 -- the background).
 show_opened = function (buf, st, page, was, restored, hidden, reason, merged)
   host.bo[buf].modifiable = true
-  st.root = page.root
+  apply_page_root(st, page.root, nil)
   st.opened = true
   setup_buffer(buf, not was and not restored)
   if merged then
@@ -4789,6 +4801,7 @@ end
 function M._adopted(buf, root)
   local st = bufs[buf]
   if st and st.root and type(root) == 'table' and root.spec == st.root.spec then
+    st.adoption_revision = (st.adoption_revision or 0) + 1
     st.root.parent, st.root.parent_name, st.root.parent_id = root.parent, root.parent_name, root.parent_id
   end
 end
