@@ -530,247 +530,11 @@ local unreadable_selection = {}
 -- below).
 local reopen
 
--- Set the filetype of buf in a window that shows it, as :edit does: a
--- buffer read while hidden (open() reads before it shows) gets it when it
--- is first shown, so that the setlocal of an ftplugin is of that window
--- and not of the window that Neovim makes for an autocommand.
-local function set_filetype(buf, ft, again)
-  if host.bo[buf].filetype == ft then
-    -- (:edit keeps 'filetype' and clears the syntax items, which hide the
-    -- IDs in Vim)
-    local syn = host.bo[buf].syntax
-    if again and syn ~= '' then
-      host.bo[buf].syntax = syn
-    end
-    return
-  end
-  if #host.fn.win_findbuf(buf) > 0 then
-    host.bo[buf].filetype = ft
-    return
-  end
-  host.autocmd('BufWinEnter', {
-    group = host.augroup('goda_filer_filetype_' .. buf),
-    buffer = buf,
-    once = true,
-    callback = function ()
-      if host.bo[buf].filetype ~= ft then
-        host.bo[buf].filetype = ft
-      end
-    end
-  })
-end
-
--- The options of a filer buffer. :bdelete clears those that are not
--- set when it is read again (filetype, so the syntax that hides the IDs).
-local function buffer_options(buf, again)
-  host.bo[buf].buftype = 'acwrite'
-  host.bo[buf].bufhidden = 'hide'
-  host.bo[buf].swapfile = false
-  -- The IDs mean nothing in another session.
-  host.bo[buf].undofile = false
-  set_filetype(buf, 'goda_filer', again)
-end
 -- Save every filer buffer (set below).
 local save
 -- Save once buf is read (set below).
 local wait_save
 
--- The name the buffer was written to (:write name), when it is not the
--- buffer's own: a write of the text elsewhere, which the filer does not
--- save. nil for the buffer's own name.
--- An error of a write command, told as Vim tells one (no Lua traceback):
--- the buffer stays modified, so :wq does not quit.
-local function write_error(e)
-  local msg = tostring(e):gsub('^goda%-filer: ', '')
-  host.echo('goda-filer: ' .. msg, { history = true, error = true })
-end
-
-local function written_elsewhere(buf)
-  local afile = host.fn.expand('<afile>')
-  if afile == '' then
-    return nil
-  end
-  local name = host.buf_name(buf)
-  if afile == name or host.fn.fnamemodify(afile, ':p') == host.fn.fnamemodify(name, ':p') then
-    return nil
-  end
-  return afile
-end
-
--- Filer buffers with on_bytes attached: buf -> true.
--- again: read in a buffer that was not a filer buffer (a file of the same
--- name): its syntax is set again (buffer_options).
-local function setup_buffer(buf, again)
-  buffer_options(buf, again)
-  watch(buf)
-  local group = host.augroup('goda_filer_buf_' .. buf)
-  -- :edit reads the disk again, unless there are edits; :edit! drops them.
-  host.autocmd('BufReadCmd', {
-    group = group,
-    buffer = buf,
-    callback = function ()
-      if not bufs[buf] then
-        return
-      end
-      -- Not read yet (it was being opened): read it from the start.
-      if not bufs[buf].opened then
-        local st = bufs[buf]
-        st.unloaded = nil
-        -- (The entry it was entered by kept: load keeps one that a session
-        -- gave and that waits for the listing.)
-        parts.listing.load(buf, st.spec, 'reload', nil, not st.adopt and st.via or nil)
-        return
-      end
-      -- Read again after :bdelete: the text and its edits are gone.
-      if bufs[buf].unloaded then
-        bufs[buf].unloaded = nil
-        buffer_options(buf, true)
-        parts.listing.reload(buf, 'reload')
-        parts.lsp_attach.attach_lsp(buf)
-        return recolor_later()
-      end
-      update_modified(buf)
-      if host.v.cmdbang == 1 or not host.bo[buf].modified then
-        parts.listing.reload(buf, 'reload')
-        recolor_later()
-      end
-    end
-  })
-  host.autocmd({ 'FileWriteCmd', 'FileAppendCmd' }, {
-    group = group,
-    buffer = buf,
-    callback = function (ev)
-      write_error(('a filer buffer is saved with :write, not written to %s'):format(ev.match))
-    end
-  })
-  host.autocmd('BufWriteCmd', {
-    group = group,
-    buffer = buf,
-    callback = function ()
-      local other = written_elsewhere(buf)
-      if other then
-        return write_error(('a filer buffer is saved with :write, not written to %s'):format(other))
-      end
-      local st = bufs[buf]
-      local now = host.buf_name(buf)
-      if st and st.name and st.name ~= now then
-        -- :saveas, or :file then :write: the name is not what the filer
-        -- read. The buffer gets its name back (:saveas left the old name
-        -- to an unread buffer: wiped).
-        host.buf_call(buf, function ()
-          host.cmd('keepalt file ' .. host.fn.fnameescape(st.name))
-        end)
-        for _, b in ipairs(host.list_bufs()) do
-          if b ~= buf and host.buf_name(b) == st.name and not host.buf_loaded(b) then
-            host.wipe_buf(b)
-          end
-        end
-        return write_error(('a filer buffer is saved under its own name, not as %s (named back)'):format(now))
-      end
-      if st and parts.listing.loading[buf] then
-        -- Saved once it is read (what is not read yet is not in it).
-        update_modified(buf)
-        if host.bo[buf].modified then
-          return wait_save(buf)
-        end
-      end
-      local ok, e = pcall(save)
-      if not ok then
-        write_error(e)
-      end
-    end
-  })
-  host.autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
-    group = group,
-    buffer = buf,
-    callback = function () view.decorate_later(buf, bufs[buf]) end
-  })
-  host.autocmd({ 'TextChanged', 'InsertLeave' }, {
-    group = group,
-    buffer = buf,
-    callback = function (ev)
-      if ev.event == 'TextChanged' then
-        reindent_put(buf)
-      end
-      keep_ids(buf, ev.event == 'InsertLeave')
-      reopen(buf)
-      settle(buf)
-      update_modified(buf)
-      recolor_later()
-    end
-  })
-  -- Keep the cursor off the hidden ID, so that an edit starts at the name.
-  host.autocmd({ 'CursorMoved', 'CursorMovedI', 'InsertEnter' }, {
-    group = group,
-    buffer = buf,
-    callback = function (ev)
-      local lnum, col = host.cursor(0)
-      -- The cursor line before a change (as long as no line came or went).
-      local st = bufs[buf]
-      if st and st.prev and #st.prev == host.line_count(buf) then
-        st.cur = lnum
-      end
-      local line = host.current_line()
-      local p = view.parse(line)
-      if p.id and col < p.col then
-        host.set_cursor(0, lnum, p.col)
-        if ev.event == 'InsertEnter' then
-          -- I, gI, 0i: insert at the name (and not back where it was).
-          host.v.char = 'k'
-        end
-      end
-    end
-  })
-  host.autocmd('BufHidden', {
-    group = group,
-    buffer = buf,
-    callback = function ()
-      update_modified(buf)
-    end
-  })
-  host.autocmd('BufUnload', {
-    group = group,
-    buffer = buf,
-    callback = function ()
-      if bufs[buf] then
-        bufs[buf].unloaded = true
-      end
-      host.schedule(recolor)
-    end
-  })
-  host.autocmd('BufWipeout', {
-    group = group,
-    buffer = buf,
-    callback = function ()
-      bufs[buf] = nil
-      parts.listing.drop_lists(buf)
-      parts.listing.loading[buf] = nil
-      waiting[buf] = nil
-      -- (A client stopped later would touch it: vim.lsp of Neovim 0.11
-      -- resets the options of every buffer it had, gone or not.)
-      parts.lsp_attach.detach_lsp(buf)
-      if not parts.host_session.state.saving then
-        pcall(parts.rpc.req, 'close', buf)
-      end
-      host.schedule(recolor)
-    end
-  })
-  host.autocmd('BufWinEnter', {
-    group = group,
-    buffer = buf,
-    callback = function () view.window_options(host.current_win()) end
-  })
-end
-
--- A filer buffer that cannot be read (any more) is not one: nothing in it
--- is written anywhere, and :edit (the BufReadCmd of goda-filer://) tries
--- again.
-local function unreadable(buf)
-  bufs[buf] = nil
-  pcall(host.del_augroup, 'goda_filer_buf_' .. buf)
-  host.bo[buf].buftype = 'nofile'
-  host.bo[buf].modifiable = false
-end
 -- Set while a session is restored: the session file set the filetype, and
 -- so the syntax, of the buffer just before.
 local restoring = false
@@ -2245,7 +2009,7 @@ local function after_save(done)
         local r = (done or not host.bo[buf].modified) and M.resolve(st.spec)
         if r and r.exists == false then
           -- Gone (deleted by the save, or from outside).
-          unreadable(buf)
+          parts.buffer_setup.unreadable(buf)
         else
           -- Out of reach for now: the edits left stay, to save again or
           -- undo, and :edit reads it again.
@@ -3230,7 +2994,7 @@ attach = function (buf)
     return function (ev)
       local ok, e = pcall(f, ev)
       if not ok then
-        write_error(parts.rpc.errmsg(e))
+        parts.buffer_setup.write_error(parts.rpc.errmsg(e))
       end
     end
   end
@@ -3447,7 +3211,7 @@ function M._write(buf, name, l1, l2, append)
     end
   end)
   if not ok then
-    write_error(parts.rpc.errmsg(e))
+    parts.buffer_setup.write_error(parts.rpc.errmsg(e))
   end
 end
 
@@ -3995,8 +3759,6 @@ function M._states(buf)
   return out
 end
 
-parts.buffer_setup.setup_buffer = setup_buffer
-parts.buffer_setup.unreadable = unreadable
 parts.session.forget_view = function (buf)
   for win, p in pairs(session_views) do
     if p.buf == buf then
@@ -4008,14 +3770,22 @@ parts.session.is_restoring = function () return restoring end
 parts.session.session_view_back = session_view_back
 parts.session.take_session_via = take_session_via
 parts.buffer_state.bufs = bufs
+parts.buffer_state.keep_ids = keep_ids
 parts.buffer_state.live = live
+parts.buffer_state.recolor = recolor
+parts.buffer_state.recolor_later = recolor_later
+parts.buffer_state.reindent_put = reindent_put
 parts.buffer_state.set_base = set_base
 parts.buffer_state.settle = settle
 parts.buffer_state.state_of = state_of
 parts.buffer_state.update_modified = update_modified
+parts.buffer_state.watch = watch
 parts.directory.rename_moved = rename_moved
 parts.tree.reconcile = reconcile
+parts.tree.reopen = reopen
+parts.save_plan.save = save
 parts.save_plan.save_waited = save_waited
+parts.save_plan.wait_save = wait_save
 parts.save_plan.waiting = waiting
 parts.file_buffers.renamed_ids = renamed_ids
 parts.file_buffers.unreadable_selection = unreadable_selection
@@ -4047,6 +3817,16 @@ require('goda_filer.listing')(
 )
 require('goda_filer.lsp_attach')(parts.lsp_attach, M, parts.rpc)
 require('goda_filer.badges')(parts.file_badges, M, parts.file_buffers)
+require('goda_filer.buffer_setup')(
+  parts.buffer_setup,
+  parts.buffer_state,
+  parts.host_session,
+  parts.listing,
+  parts.lsp_attach,
+  parts.rpc,
+  parts.save_plan,
+  parts.tree
+)
 
 M._action_names = parts.tree.action_names
 M._bufs = bufs
