@@ -1,98 +1,38 @@
 -- goda-filer.vim: edit directories as buffers, on goda.vim.
--- (:help goda-filer. The public functions are those of M without a
--- leading "_"; the rest is internal and may change.)
---
--- A buffer shows a root (a directory of the local file system or of an
--- rclone remote). Its lines are "/ID label", the ID hidden: edit them as
--- text and :write. The label of an entry is its name, unless its backend
--- has labels of its own (the Git status of gitstatus:, the message of a
--- commit; the name is then shown beside it). A label may be of more than
--- one line: the line shows the first, and the whole is read and set with
--- label() and set_label(). Every modified filer buffer is saved together,
--- so a line cut in one buffer and put in another is a move. The problems
--- that keep the edits from being saved are the diagnostics of the
--- language server of the filer, which every filer buffer is attached to.
---
--- The Go side (the plugin "filer" of goda.vim) lists, plans and applies;
--- this side shows and edits.
-local view = require('goda_filer.view')
-local confirm = require('goda_filer.confirm')
+-- See :help goda-filer. Names beginning with '_' are internal; some
+-- are called by the plugin's Vim script or come from the Go host.
+
 local config = require('goda_filer.config')
+local confirm = require('goda_filer.confirm')
 local history = require('goda_filer.history')
+local host = require('goda_filer.host')
 local merge = require('goda_filer.merge')
 local paste = require('goda_filer.paste')
-local host = require('goda_filer.host')
 local util = require('goda_filer.util')
+local view = require('goda_filer.view')
 
 local M = {}
 
--- The plan being saved in the background ({id, bufs}), or nil. While it
--- is, the Go side is busy with it: no other request is sent, and the filer
--- buffers cannot be changed.
-local saving
+-- The tables are allocated before binding any module. The callbacks for
+-- an open, a save or a host restart can then call back into another role
+-- without a cyclic require or relying on the loading order of modules.
+local parts = {
+  host_session = {},
+  rpc = {},
+  listing = {},
+  lsp_attach = {},
+  file_badges = {},
+  buffer_setup = {},
+  session = {},
+  buffer_state = {},
+  directory = {},
+  tree = {},
+  save_plan = {},
+  file_buffers = {},
+}
 
--- A Go side has answered since the filer buffers were last read: when it
--- is no longer running (goda_filer#build() stops it, or it ended), the
--- next one knows none of them.
-local hosted = false
-local rehosting = false
--- The Go side stopped, and the filer buffers are not read again yet.
-local stale = false
+M._scheme = 'goda-filer:///'
 
--- Read the filer buffers again on a new Go side, and end the save the old
--- one was doing. true when it was to be done.
-local function rehost_now()
-  if not stale or rehosting then
-    return false
-  end
-  stale = false
-  rehosting = true
-  local ok, err = pcall(M._rehost)
-  rehosting = false
-  if not ok then
-    host.notify('goda-filer: ' .. tostring(err), host.levels.ERROR)
-  end
-  return true
-end
-
--- Whether the Go side stopped and the buffers are to be read again. It
--- changes no buffer (a 'statusline' may ask): host_gone() reads them, at
--- the next request or key. (Not in a callback of vim.schedule: one may run
--- while goda.vim waits for the new Go side to start.)
-local function seen_gone()
-  if not stale and hosted and not rehosting and host.fn['goda#is_running']('filer') == 0 then
-    stale = true
-    hosted = false
-  end
-  return stale
-end
-
--- Whether no buffer can be changed now (E565: a 'statusline', an
--- <expr> map): tried on a scratch buffer of the plugin's.
-local probe
-local function text_locked()
-  if not (probe and host.buf_valid(probe)) then
-    local ok, b = pcall(host.new_buf, true)
-    if not ok then
-      return true
-    end
-    probe = b
-  end
-  local ok, err = pcall(host.set_lines, probe, 1, nil, {})
-  return not ok and tostring(err):find('E565', 1, true) ~= nil
-end
-
--- The Go side stopped: read the filer buffers again now (from a request,
--- a command or a key; not where the text cannot change). true when it had.
-local function host_gone()
-  seen_gone()
-  return rehost_now()
-end
-M._host_gone = host_gone
-
--- A request to the Go side. wait: with no time limit (it reads or writes a
--- backend, which may be a slow remote); else g:goda#request_timeout.
-local restarted = 'goda-filer: the Go side stopped (goda_filer#build(), or it ended): the filer buffers are read again on a new one; do it again'
 -- The requests that name a buffer or an entry of the Go side that was
 -- stopped (the others do not need what it knew).
 local of_old = {
@@ -109,21 +49,22 @@ local of_old = {
   render = true,
   root = true
 }
+
+-- A backend read or write can wait without g:goda#request_timeout.
 local function call(wait, method, args)
-  if host_gone() and of_old[method] then
-    error(restarted, 0)
+  if parts.host_session.host_gone() and of_old[method] then
+    error(parts.host_session.restarted, 0)
   end
-  if saving and method ~= 'cancel' then
+  if parts.host_session.state.saving and method ~= 'cancel' then
     error('goda-filer: saving, wait for it or cancel it (require("goda_filer").cancel())', 0)
   end
   local ok, res = pcall(host.fn['goda_filer#internal#goda#request'], method, args, wait)
   if ok then
-    hosted = true
+    parts.host_session.state.hosted = true
     return res
   end
   error(res, 0)
 end
-
 local function req(method, ...)
   return call(false, method, { ... })
 end
@@ -166,7 +107,6 @@ local function quietly(f, ...)
   end
   return res
 end
-M._quietly = quietly
 
 -- The message of an error of a request: what the Go side said, without the
 -- chain of the calls that carried it ("...Error invoking 'filer.read' on
@@ -301,7 +241,7 @@ function M._listed(seq, res, err)
     if l.dropped then
       return
     end
-    if saving then
+    if parts.host_session.state.saving then
       table.insert(after_saving, run)
       return
     end
@@ -337,7 +277,7 @@ function M._listed_part(seq, p)
       l.parts = nil
       return
     end
-    if not saving and not normal_mode() then
+    if not parts.host_session.state.saving and not normal_mode() then
       return when_normal(run)
     end
     local ps = l.parts or {}
@@ -348,7 +288,7 @@ function M._listed_part(seq, p)
         root = q.root
       end
       ordered = q.ordered == true
-      if not saving and type(q.lines) == 'table' then
+      if not parts.host_session.state.saving and type(q.lines) == 'table' then
         util.list_extend(lines, q.lines)
       end
     end
@@ -373,10 +313,10 @@ end
 -- under (where it says so: after the line of the entry under, else after
 -- the first line), added (id -> true: the entries its parts put in)}.
 local loading = {}
-
 -- The saves asked (:write) in a buffer being read, waiting for it: buf ->
 -- {quit, win, failed}.
 local waiting = {}
+
 local load_ns = host.namespace('goda_filer_loading')
 
 -- The state of the filer buffers: buf -> {spec, root, meta (id -> line),
@@ -398,7 +338,6 @@ local load_ns = host.namespace('goda_filer_loading')
 -- base, and leaves no undo step. The history is built again with the
 -- directory opened or closed in each state (history.lua).
 local bufs = {}
-M._bufs = bufs
 
 local function is_filer(buf)
   return bufs[buf] ~= nil and host.buf_valid(buf)
@@ -468,7 +407,6 @@ local function stop_loading(buf)
   end
   return l
 end
-
 -- User GodaFilerLoaded, data {buf, spec, kind, ok, error}, after a
 -- reading in the background (l, from stop_loading) is done and shown.
 local function loaded(buf, l, err)
@@ -495,7 +433,6 @@ local function same_text(buf, lines)
   end
   return util.deep_equal(now, lines)
 end
-
 -- The base of buf, or nil and an error.
 local function current(buf)
   local s = bufs[buf].base
@@ -671,6 +608,7 @@ end
 -- Watch the changes of buf (touch), again after :edit or :bdelete, which
 -- end the watch.
 local watching = {}
+
 watch = function (buf)
   if watching[buf] or not host.buf_loaded(buf) then
     return
@@ -838,7 +776,6 @@ local function edits(all)
   end
   return out
 end
-
 -- The problems of each filer buffer, as the last check found them: buf ->
 -- list (for the tests: the language server shows them).
 local problems = {}
@@ -851,7 +788,7 @@ local problems = {}
 -- side is asked even when no buffer has edits once there were problems: it
 -- tells the language server that they are gone.
 local function recolor()
-  if saving then
+  if parts.host_session.state.saving then
     return
   end
   local es = edits(true)
@@ -1084,6 +1021,7 @@ end
 -- A session line ID is useful only for entries without a backend ID.
 -- Keep it separate from the identity used for writes.
 local badge_nodes, badges, renamed_badges = {}, {}, {}
+
 local renamed, renamed_ids = {}, {}
 local unreadable_selection = {}
 local function set_badge(buf, item)
@@ -1156,7 +1094,6 @@ local function update_badges(page)
     if item.absent then set_badge(buf) end
   end
 end
-
 -- Show page (of the Go side's render) in buf, read with state.
 local function show_page(buf, page, state)
   local st = bufs[buf]
@@ -1216,7 +1153,7 @@ end
 -- opened or closed a directory in the meantime.
 local function revalidate(buf)
   local st = bufs[buf]
-  if saving or not (st and st.base) or loading[buf] or not live(buf) then
+  if parts.host_session.state.saving or not (st and st.base) or loading[buf] or not live(buf) then
     return
   end
   local gen, state = st.gen, state_of(st.base)
@@ -1365,7 +1302,6 @@ local function buffer_options(buf, again)
   host.bo[buf].undofile = false
   set_filetype(buf, 'goda_filer', again)
 end
-
 -- Save every filer buffer (set below).
 local save
 -- Save once buf is read (set below).
@@ -1548,7 +1484,7 @@ local function setup_buffer(buf, again)
       -- (A client stopped later would touch it: vim.lsp of Neovim 0.11
       -- resets the options of every buffer it had, gone or not.)
       detach_lsp(buf)
-      if not saving then
+      if not parts.host_session.state.saving then
         pcall(req, 'close', buf)
       end
       host.schedule(recolor)
@@ -1570,7 +1506,6 @@ local function unreadable(buf)
   host.bo[buf].buftype = 'nofile'
   host.bo[buf].modifiable = false
 end
-
 -- Set while a session is restored: the session file set the filetype, and
 -- so the syntax, of the buffer just before.
 local restoring = false
@@ -1723,7 +1658,7 @@ load = function (buf, spec, reason, ready, via)
       -- Known: it can be edited, unless read-only (or a save is being
       -- done: after_save says).
       st.root = root
-      if not saving then
+      if not parts.host_session.state.saving then
         host.bo[buf].modifiable = not root.read_only
       end
     end
@@ -1788,47 +1723,6 @@ show_opened = function (buf, st, page, was, restored, hidden, reason, merged)
   read_event(buf, reason or 'open')
 end
 
--- Every filer buffer read again on a Go side that does not know them (it
--- was started again), and the language server joined again. Edits are
--- dropped, and told.
-function M._rehost()
-  for buf in pairs(badge_nodes) do clear_badge(buf) end
-  for buf, saved in pairs(renamed_badges) do
-    if saved.node then renamed_badges[buf] = nil end
-  end
-  local cut = saving
-  saving = nil
-  lsp_addr = nil
-  -- (The Go side that was to answer them is gone.)
-  for b in pairs(bufs) do
-    drop_lists(b)
-    stop_loading(b)
-    waiting[b] = nil
-  end
-  host.lsp_stop_all()
-  local lost = {}
-  for b, st in pairs(bufs) do
-    if host.buf_valid(b) and host.buf_loaded(b) and st.spec then
-      if host.bo[b].modified then
-        table.insert(lost, host.buf_name(b))
-      end
-      load(b, st.spec, 'reload', nil, st.via)
-    else
-      bufs[b] = nil
-    end
-  end
-  if #lost > 0 then
-    notify('the edits of ' .. table.concat(lost, ', ') .. ' are dropped: make them again', host.levels.WARN)
-  end
-  if cut then
-    saving = cut
-    M._applied(
-      cut.id, nil,
-      'the save was cut (the Go side stopped): what was done stays done, and a file being copied or moved may be left as a hidden .goda-filer-… beside its place'
-    )
-  end
-end
-
 -- The spec written the one way ("local:~/src" -> "local:/home/me/src"),
 -- and what it names: {spec, dir, local_path, nest} (nest: the spec of the
 -- root an entry holds itself, not opened here; opening spec shows it, or
@@ -1864,13 +1758,6 @@ local function buf_named(name)
   end
   return nil
 end
-
--- The prefix of the names of the buffers that the filer reads itself
--- (plugin/goda_filer.vim): goda-filer:///{spec}. The authority is empty,
--- so that the name is a URI whatever the spec is (rclone:drive:x has no
--- valid authority) and the clients of the language server, which take the
--- name as the URI of the document, keep it as it is.
-M._scheme = 'goda-filer:///'
 
 -- What every name of the filer's own starts with, the old ones
 -- (goda-filer://{spec}, before 2026-12) too: the autocommands read both.
@@ -2022,7 +1909,6 @@ function M._spec_of_name(name)
   local rest = name:sub(#scheme_prefix + 1):gsub('^/', '', 1)
   return rest:match('^%d+/(%a.*)$') or rest
 end
-
 -- Show buf in the current window, as :buffer does (the window's # and
 -- jumps stay as they would).
 local function show(buf)
@@ -2268,7 +2154,6 @@ end
 local function move(spec)
   return open_dir(spec, {}, true)
 end
-
 -- The entry of the cursor line: {id, depth, line} or nil.
 local function cursor_entry()
   local buf = host.current_buf()
@@ -2277,7 +2162,6 @@ local function cursor_entry()
   local p = view.parse(line)
   return buf, lnum, p
 end
-
 local function next_is_child(buf, lnum, indent)
   local next = host.get_lines(buf, lnum + 1, lnum + 1)[1]
   if not next or util.trim(next) == '' then
@@ -2295,7 +2179,6 @@ local function is_open(buf, lnum, p)
   local s = bufs[buf] and bufs[buf].base
   return p.id ~= nil and s ~= nil and s.empty[p.id] == true
 end
-
 -- The line of id in lines: its index, and how many lines have it.
 local function find(lines, id)
   local at, n = nil, 0
@@ -2326,7 +2209,6 @@ local function subtree(lines, i, indent)
   end
   return last, out
 end
-
 -- The text of an undo state with its hold: the lines with the directories
 -- that it holds closed opened (real), and the IDs of those (hidden).
 local function held(text, hold)
@@ -2475,7 +2357,6 @@ local function expand(buf, lnum, p, deep, sync, ready)
     begin_loading(buf, 'expand', lnum, 'reading…', p.id)
   end
 end
-
 -- The lines of res (of the Go side's expand) put under the directory of
 -- line lnum (p; bp its parse in the base s) of buf, exp the directories
 -- open then.
@@ -2622,6 +2503,7 @@ end
 -- changed by an edit there) opens them, so the edit shows. The cursor goes
 -- to the first line that the opening brings and the base does not have.
 local reopening = false
+
 reopen = function (buf)
   local st = bufs[buf]
   if reopening or not (st and st.holds and next(st.holds)) or host.current_buf() ~= buf then
@@ -2797,6 +2679,7 @@ end
 -- one, else in a buffer of its own that the filer reads and writes.
 -- Read a file of a backend into a buffer (set below).
 local open_file, prepare_selection
+
 local pending_selection = {}
 
 local function open_file_buffer(spec, local_path, expected)
@@ -2897,13 +2780,13 @@ function M.entry(buf, lnum)
     return nil
   end
   -- After a stop the line is another entry: read again, and say so.
-  if seen_gone() then
-    if not text_locked() then
-      host_gone()
+  if parts.host_session.seen_gone() then
+    if not parts.host_session.text_locked() then
+      parts.host_session.host_gone()
     end
-    return nil, (restarted:gsub('^goda%-filer: ', ''))
+    return nil, (parts.host_session.restarted:gsub('^goda%-filer: ', ''))
   end
-  if saving then
+  if parts.host_session.state.saving then
     return nil, 'a save is being done'
   end
   lnum = lnum or cursor_line(buf)
@@ -2919,7 +2802,6 @@ function M.entry(buf, lnum)
   e.lnum = lnum
   return e
 end
-
 -- The entries of the lines of buf (the current buffer by default), in the
 -- order of the lines, as entry() gives them: one request for all. A line
 -- that is not an entry is left out.
@@ -2929,13 +2811,13 @@ function M.entries(buf)
     return {}
   end
   -- After a stop the line is another entry: read again, and say so.
-  if seen_gone() then
-    if not text_locked() then
-      host_gone()
+  if parts.host_session.seen_gone() then
+    if not parts.host_session.text_locked() then
+      parts.host_session.host_gone()
     end
-    return {}, (restarted:gsub('^goda%-filer: ', ''))
+    return {}, (parts.host_session.restarted:gsub('^goda%-filer: ', ''))
   end
-  if saving then
+  if parts.host_session.state.saving then
     return {}, 'a save is being done'
   end
   local lnums, ids = {}, {}
@@ -2995,7 +2877,6 @@ function actions.open()
     open_entry(e)
   end
 end
-
 -- Open or close the directory of the cursor line in place; open a file.
 function actions.toggle_or_open()
   local buf, lnum, p = cursor_entry()
@@ -3020,7 +2901,6 @@ function actions.toggle_or_open()
     open_entry(e)
   end
 end
-
 function actions.toggle()
   local buf, lnum, p = cursor_entry()
   local meta = p.id and bufs[buf].meta[p.id]
@@ -3093,7 +2973,6 @@ local function expand_lines(buf, lnums, done)
   end
   step()
 end
-
 -- The lines from last up to first of buf that are directories not open
 -- (not links to them: a link may lead up; nor nests, the roots of other
 -- backends, |goda-filer-nest|).
@@ -3108,7 +2987,6 @@ local function closed_dirs(buf, first, last)
   end
   return out
 end
-
 -- Open the directory of the cursor line and every directory in it (as zO
 -- opens the folds under the cursor).
 function actions.expand_recursive()
@@ -3124,7 +3002,6 @@ function actions.expand_recursive()
     expand(buf, lnum, p, true)
   end
 end
-
 -- Open every directory of the buffer (as zR opens every fold).
 function actions.expand_all()
   local buf = host.current_buf()
@@ -3244,8 +3121,10 @@ function actions.refresh()
 end
 
 -- The names of the actions, for run().
-M._action_names = util.tbl_keys(actions)
-table.sort(M._action_names)
+local action_names = util.tbl_keys(actions)
+
+table.sort(action_names)
+parts.tree.action_names = action_names
 
 -- After a save (done or not), every filer buffer reads the disk again,
 -- with no undo history: a save cannot be undone.
@@ -3299,6 +3178,7 @@ end
 -- over. (A :wq run from a mapping or a script is not seen: it saves, and
 -- the window stays.)
 local quitting
+
 local quit_cmds = {
   wq = 'quit',
   xit = 'quit',
@@ -3375,8 +3255,8 @@ end
 
 -- The whole of a plan being saved: {id, win, quit}.
 local function finish_save(res, err)
-  local s = saving
-  saving = nil
+  local s = parts.host_session.state.saving
+  parts.host_session.state.saving = nil
   host.echo('')
   after_save(res ~= nil and res.ok and not (err and err ~= ''))
   if err and err ~= '' then
@@ -3434,20 +3314,18 @@ end
 -- User GodaFilerProgress, data {done, total, op} (op: the change done
 -- last, as GodaFilerSaved has them).
 function M._progress(id, done, total, op)
-  if saving and saving.id == id then
-    saving.done, saving.total = done, total
+  if parts.host_session.state.saving and parts.host_session.state.saving.id == id then
+    parts.host_session.state.saving.done, parts.host_session.state.saving.total = done, total
     host.echo(('goda-filer: saving %d/%d %s'):format(done, total, op.dst or op.src or ''))
     host.fire_user('GodaFilerProgress', { done = done, total = total, op = op })
   end
 end
-
 -- A save that takes longer than this (milliseconds) is told when it
 -- starts, and when it ends.
 local TELL_SAVE = 1000
-
 -- The Go side, when a plan is applied (goda_filer#internal#goda#applied).
 function M._applied(id, res, err)
-  if not saving or saving.id ~= id then
+  if not parts.host_session.state.saving or parts.host_session.state.saving.id ~= id then
     return
   end
   finish_save(res ~= host.NIL and res or nil, err)
@@ -3531,7 +3409,7 @@ local function apply(plan, quit, win)
     return after_save()
   end
   local s = { id = plan.id, quit = quit, win = win, bufs = plan.bufs, done = 0, total = #plan.ops }
-  saving = s
+  parts.host_session.state.saving = s
   for buf in pairs(bufs) do
     if live(buf) then
       host.bo[buf].modifiable = false
@@ -3539,7 +3417,7 @@ local function apply(plan, quit, win)
   end
   host.fire_user('GodaFilerProgress', { done = 0, total = s.total })
   host.defer(TELL_SAVE, function ()
-    if saving == s then
+    if parts.host_session.state.saving == s then
       s.told = true
       notify(('saving: %d changes…'):format(s.total), host.levels.INFO)
     end
@@ -3550,17 +3428,16 @@ end
 -- second write of the same command (:wall writes each modified buffer)
 -- has nothing more to save, as the first took the edits of every buffer.
 local pending, this_tick = false, false
-
 -- Save the edits of every filer buffer together (:write, :update, ZZ in
 -- any of them). quit and win: of a :write that waited (save_waited).
 save = function (quit, win)
   if pending or this_tick then
     return
   end
-  if host_gone() then
-    error(restarted, 0)
+  if parts.host_session.host_gone() then
+    error(parts.host_session.restarted, 0)
   end
-  if saving then
+  if parts.host_session.state.saving then
     error('goda-filer: a save is being done: wait for it, or cancel it (require("goda_filer").cancel())', 0)
   end
   -- A save from Insert mode (a <Cmd> map) comes before InsertLeave.
@@ -3642,7 +3519,7 @@ save_waited = function (buf)
   if not w or loading[buf] then
     return
   end
-  if saving or pending or this_tick then
+  if parts.host_session.state.saving or pending or this_tick then
     host.defer(100, function () save_waited(buf) end)
     return
   end
@@ -3664,17 +3541,17 @@ end
 -- done), and the saves waiting for a buffer to be read. false when there
 -- is none.
 function M.cancel()
-  local had = saving ~= nil or next(waiting) ~= nil
+  local had = parts.host_session.state.saving ~= nil or next(waiting) ~= nil
   for b in pairs(waiting) do
     waiting[b] = nil
   end
-  if host_gone() then
+  if parts.host_session.host_gone() then
     return had
   end
-  if not saving then
+  if not parts.host_session.state.saving then
     return had
   end
-  pcall(req, 'cancel', saving.id)
+  pcall(req, 'cancel', parts.host_session.state.saving.id)
   return true
 end
 
@@ -3689,8 +3566,8 @@ function M.status()
     end
   end
   table.sort(out.loading)
-  if saving and not stale then
-    out.saving = { done = saving.done or 0, total = saving.total or 0 }
+  if parts.host_session.state.saving and not parts.host_session.state.stale then
+    out.saving = { done = parts.host_session.state.saving.done or 0, total = parts.host_session.state.saving.total or 0 }
   end
   return out
 end
@@ -3698,16 +3575,15 @@ end
 -- Whether a save is being done in the background.
 function M.saving()
   -- A save of a Go side that stopped is over (it is ended in a moment).
-  if seen_gone() and not text_locked() then
-    host_gone()
+  if parts.host_session.seen_gone() and not parts.host_session.text_locked() then
+    parts.host_session.host_gone()
   end
-  return saving ~= nil and not stale
+  return parts.host_session.state.saving ~= nil and not parts.host_session.state.stale
 end
 
 -- Files of a backend without a local path, in buffers of their own: buf ->
 -- spec.
 local files = {}
-M._files = files
 
 -- The entry the buffer of each holds, where the backend gives IDs (read:
 -- file.id, and what a write answers): buf -> { id = ID, key = the key of
@@ -3718,7 +3594,7 @@ M._files = files
 -- (M._rename_files), whatever path it was read by (a name or a Ref,
 -- "name@ID"): by its ID in its backend (an ID is of one backend).
 local file_ids = {}
-M._file_ids = file_ids
+
 local opening_selection, installing_selection = {}, {}
 
 -- The last element of a spec or a path.
@@ -3801,7 +3677,6 @@ local function with_temp(bytes, f)
   if not ok then error(res, 0) end
   return res
 end
-
 -- Read bytes into the current buffer below line at (0: above the first),
 -- as :read does; ++edit sets the options of the file as :edit would.
 -- cmdarg: the ++opt of the command (v:cmdarg: ++enc, ++ff, ++bad, ++bin).
@@ -3814,7 +3689,6 @@ local function read_bytes(bytes, at, edit, cmdarg)
     )
   end)
 end
-
 -- The bytes of lines l1 to l2 of buf as :write would write them to a file
 -- (no autocommands: this is the write that a *WriteCmd stands for).
 local function bytes_of(buf, l1, l2, cmdarg)
@@ -3826,10 +3700,8 @@ local function bytes_of(buf, l1, l2, cmdarg)
     end)
   end) or ''
 end
-
 -- Files not written yet (:edit of a name that is not there): buf -> true.
 local fresh = {}
-
 local function read_own(buf, expected)
   local fid = file_ids[buf]
   expected = expected or fid and fid.selected and fid
@@ -4000,7 +3872,6 @@ prepare_selection = function (buf, spec, expected)
   end
   return read_selected(buf, '', expected, current_file_text(buf))
 end
-
 -- A user callback can rename or reload the buffer while preparing a save.
 local function write_binding(buf)
   local fid = file_ids[buf]
@@ -4008,7 +3879,6 @@ local function write_binding(buf)
     return { spec = files[buf], name = host.buf_name(buf), id = fid and fid.id, key = fid and fid.key }
   end
 end
-
 local function check_write_binding(buf, was)
   if not was then return end
   local now = write_binding(buf)
@@ -4133,6 +4003,7 @@ local function handled_elsewhere(event, name)
 end
 
 local attach, write_to
+
 -- Read the file spec ("rclone:drive:notes.txt") of a backend without a
 -- local path. With opts.buf, into that buffer (for a BufReadCmd of your
 -- own: a buffer that already holds a file is left as it is, as it reads
@@ -4704,7 +4575,6 @@ function M._read(buf)
   end
   return true
 end
-
 -- :read goda-filer://{spec} (FileReadCmd): the text of the file spec below
 -- the line '[, as :read puts it.
 function M._file_read(name, cmdarg)
@@ -4832,7 +4702,7 @@ function M._session_state()
   -- last thing before the editor quits).
   local paths = {}
   local function path_at(b, lnum)
-    if seen_gone() then
+    if parts.host_session.seen_gone() then
       return nil
     end
     if not paths[b] then
@@ -5030,10 +4900,10 @@ function M.run(name, buf)
   if not is_filer(buf) then
     return
   end
-  if host_gone() then
-    return warn((restarted:gsub('^goda%-filer: ', '')))
+  if parts.host_session.host_gone() then
+    return warn((parts.host_session.restarted:gsub('^goda%-filer: ', '')))
   end
-  if saving then
+  if parts.host_session.state.saving then
     return warn('a save is being done: wait for it, or cancel it (require("goda_filer").cancel())')
   end
   -- Being read: the lines that came are entries, but what is shown does
@@ -5057,7 +4927,6 @@ end
 function M._problems(buf)
   return util.deepcopy(problems[buf] or {})
 end
-
 -- What saving does to each line of buf, for a test: line -> state.
 function M._states(buf)
   recolor()
@@ -5066,6 +4935,39 @@ function M._states(buf)
     out[i] = st.states and st.states[l] or (view.parse(l).id and '' or 'new')
   end
   return out
+end
+
+parts.rpc.notify = notify
+parts.listing.drop_lists = drop_lists
+parts.listing.load = load
+parts.listing.stop_loading = stop_loading
+parts.lsp_attach.reset = function () lsp_addr = nil end
+parts.file_badges.badge_nodes = badge_nodes
+parts.file_badges.clear_badge = clear_badge
+parts.file_badges.renamed_badges = renamed_badges
+parts.buffer_state.bufs = bufs
+parts.save_plan.waiting = waiting
+
+require('goda_filer.host_session')(
+  parts.host_session,
+  M,
+  parts.file_badges,
+  parts.buffer_state,
+  parts.listing,
+  parts.lsp_attach,
+  parts.rpc,
+  parts.save_plan
+)
+
+M._action_names = parts.tree.action_names
+M._bufs = bufs
+M._file_ids = file_ids
+M._files = files
+M._host_gone = parts.host_session.host_gone
+M._quietly = quietly
+
+function M._rehost()
+  return parts.host_session.rehost()
 end
 
 return M
