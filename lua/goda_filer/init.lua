@@ -42,11 +42,6 @@ local save_waited
 -- Put what a listing read into buf, among its edits (set below).
 local reconcile
 
--- Read the disk again for buf, with the directories of its state open
--- (and the dot files flipped when flip_hidden). The edits are dropped, and
--- so is the undo history: an undo does not go back past a read.
-local rename_moved
-
 local renamed, renamed_ids = {}, {}
 local unreadable_selection = {}
 
@@ -59,415 +54,6 @@ local save
 -- Save once buf is read (set below).
 local wait_save
 
--- The buffer named name exactly (bufnr() would take a part of a name), or
--- nil.
-local function buf_named(name)
-  -- A name with no scheme ("filer local:/x") is kept by Vim as a path.
-  local full = name:match('^%a[%w+.-]*://') and name or host.fn.fnamemodify(name, ':p')
-  for _, b in ipairs(host.list_bufs()) do
-    local n = host.buf_name(b)
-    if n == name or n == full then
-      return b
-    end
-  end
-  return nil
-end
-
--- What every name of the filer's own starts with, the old ones
--- (goda-filer://{spec}, before 2026-12) too: the autocommands read both.
-local scheme_prefix = 'goda-filer://'
-
--- The name of the buffer for target ({spec, dir, local_path, n}: the n-th
--- buffer of spec, from 1): g:goda_filer_bufname when it gives one, else
--- goda-filer:///{spec} (goda-filer:///{n}/{spec} from the second: a spec
--- starts with its domain, never with a number, so the name reads back the
--- one way), or the local path of a file that has one, as :edit would name
--- it.
-local function bufname(target)
-  local f = config.raw('bufname')
-  if type(f) == 'function' then
-    local ok, name = pcall(f, util.deepcopy(target))
-    if not ok then
-      parts.rpc.notify('g:goda_filer_bufname: ' .. parts.rpc.errmsg(name), host.levels.ERROR)
-    elseif type(name) == 'string' and name ~= '' then
-      return name
-    end
-  end
-  if not target.dir and target.local_path then
-    return host.fn.fnamemodify(target.local_path, ':~:.')
-  end
-  if target.n > 1 then
-    return ('%s%d/%s'):format(M._scheme, target.n, target.spec)
-  end
-  return M._scheme .. target.spec
-end
-
--- A buffer that only holds its name (a hidden one of a session, added
--- with :badd, or one whose read failed): no filer or file buffer, unedited
--- and in no window. A filer buffer that is to have that name takes it.
-local function leftover(o)
-  return not parts.buffer_state.bufs[o] and not (M._files and M._files[o]) and not host.bo[o].modified
-    and #host.fn.win_findbuf(o) == 0 and (not host.buf_loaded(o) or host.bo[o].buftype == 'nofile')
-end
-
--- A name for spec that no buffer has: the first of n = 1, 2, ... (only 1
--- unless new). own: the buffer that is to have the name, whose own name is
--- free for it.
-local function free_name(target, new, own)
-  local n = 1
-  local last
-  while true do
-    target.n = n
-    local name = bufname(target)
-    local o = new and buf_named(name)
-    if not o or o == own then
-      return name
-    end
-    if name == last or n > 99 then
-      error(
-        'g:goda_filer_bufname gives the name ' .. name .. ' again for n = ' .. n
-          .. ': a buffer with new = true needs a name of its n', 0
-      )
-    end
-    last = name
-    n = n + 1
-  end
-end
-
--- Name the buffers of list whose directory moved (st.moved) as their spec
--- is now: every old name is given up first, so that two buffers can trade
--- names (a swap).
--- :file name in buf, keeping the # of its windows (quiet: no autocommand,
--- for a name only held for a moment). false when it cannot.
-local function set_name(b, name, quiet)
-  -- The language server knows a buffer by its name, given when it is
-  -- attached (didOpen): detached here, attached again after (attach_lsp).
-  if parts.buffer_state.bufs[b] then
-    parts.lsp_attach.detach_lsp(b)
-  end
-  return pcall(host.buf_call, b, function ()
-    host.cmd((quiet and 'noautocmd ' or '') .. 'silent keepalt file ' .. host.fn.fnameescape(name))
-  end)
-end
-
-rename_moved = function (list)
-  local olds, held = {}, {}
-  for _, b in ipairs(list) do
-    local st = parts.buffer_state.bufs[b]
-    if st and st.moved and host.buf_valid(b) then
-      st.moved = nil
-      olds[b] = host.buf_name(b)
-      held[olds[b]] = b
-    end
-  end
-  -- The buffers of the names given up (:file leaves them, unread).
-  local function wipe(gone)
-    for _, o in ipairs(host.list_bufs()) do
-      if gone[host.buf_name(o)] and not host.buf_loaded(o) then
-        pcall(host.wipe_buf, o)
-      end
-    end
-  end
-  local function target(b)
-    local st = parts.buffer_state.bufs[b]
-    return { spec = st.spec, dir = true, local_path = st.root and st.root.local_path }
-  end
-  -- A name another of them takes (two directories traded names, or moved
-  -- one after the other) is given up first, under a name held for a moment
-  -- (no autocommand for it).
-  local gone = {}
-  for b in pairs(olds) do
-    local t = target(b)
-    t.n = 1
-    local o = held[bufname(t)]
-    if o and o ~= b and host.buf_name(o) == olds[o] then
-      gone[olds[o]] = true
-      set_name(o, ('%s (moved %d)'):format(olds[o], o), true)
-    end
-  end
-  wipe(gone)
-  gone = {}
-  for b, old in pairs(olds) do
-    local st = parts.buffer_state.bufs[b]
-    gone[host.buf_name(b)] = true
-    gone[old] = true
-    -- (The first name, held by a leftover, is taken: other windows that
-    -- had that one as # lose it.)
-    local first = target(b)
-    first.n = 1
-    local o = buf_named(bufname(first))
-    if o and o ~= b and leftover(o) then
-      pcall(host.wipe_buf, o)
-    end
-    local ok, name = pcall(free_name, target(b), true, b)
-    if ok and name == host.buf_name(b) then
-      -- Named so already (a nest, named by its root before it was read).
-    elseif not ok or not set_name(b, name) then
-      set_name(b, old)
-    end
-    st.name = host.buf_name(b)
-    if not parts.lsp_attach.has_uri(b) then
-      parts.lsp_attach.attach_lsp(b)
-    end
-  end
-  wipe(gone)
-end
-
--- The spec a name of the filer's own (goda-filer:///{spec} or
--- goda-filer:///{n}/{spec}, or the same with two slashes, as the names
--- were before) stands for, or nil.
-function M._spec_of_name(name)
-  if not util.startswith(name, scheme_prefix) then
-    return nil
-  end
-  local rest = name:sub(#scheme_prefix + 1):gsub('^/', '', 1)
-  return rest:match('^%d+/(%a.*)$') or rest
-end
--- Show buf in the current window, as :buffer does (the window's # and
--- jumps stay as they would).
-local function show(buf)
-  if host.current_buf() ~= buf then
-    host.cmd('buffer ' .. buf)
-  end
-end
-
--- The filer buffer of the current window, when a move inside the filer
--- (<CR>, the parent) to spec may read spec in it in place of a new buffer:
--- it has no edits, no other window shows it, and no buffer shows spec yet.
--- A buffer with edits stays, so that a line cut from it can be put in the
--- next one. Opening a filer from outside (open()) never reuses one.
-local function reusable(spec)
-  local buf = host.current_buf()
-  if not parts.buffer_state.live(buf) or parts.listing.loading[buf] or parts.buffer_state.bufs[buf].spec == spec or #host.fn.win_findbuf(buf) ~= 1 then
-    return nil
-  end
-  for b, st in pairs(parts.buffer_state.bufs) do
-    if st.spec == spec and parts.buffer_state.is_filer(b) then
-      return nil
-    end
-  end
-  parts.buffer_state.update_modified(buf)
-  if host.bo[buf].modified then
-    return nil
-  end
-  return buf
-end
-
--- opts.replace of open(): a buffer that only stands for a directory in the
--- current window (the empty buffer that :edit dir, or a hijack of a
--- FileType or BufReadCmd, made). The filer is read in it, so that the
--- window keeps its buffer, # and jumps; when spec is open in another
--- buffer already, that one is shown and the stand-in is wiped, and the
--- window gets back the # it had. Returns the stand-in and that #, or nil
--- when buf is not one: not the current buffer, a filer, edited, or shown in
--- another window too.
-local function standin(buf)
-  if not buf or buf == 0 or buf ~= host.current_buf() or parts.buffer_state.is_filer(buf) or host.bo[buf].modified
-    or #host.fn.win_findbuf(buf) ~= 1 then
-    return nil
-  end
-  return buf, host.fn.bufnr('#')
-end
-
--- Wipe the stand-in when no window shows it any more, and give the current
--- window back the # the stand-in had in place of the stand-in itself.
-local function drop_standin(stand, alt)
-  if not host.buf_valid(stand) or parts.buffer_state.is_filer(stand) or #host.fn.win_findbuf(stand) > 0 or host.bo[stand].modified then
-    return
-  end
-  local was = host.fn.bufnr('#') == stand
-  host.wipe_buf(stand)
-  if was and alt > 0 and alt ~= host.current_buf() and host.buf_valid(alt) then
-    host.fn.setreg('#', alt)
-  end
-end
-
--- Read spec in buf (a filer buffer with no edits, or a stand-in) and give
--- it name, keeping the # of the window (:keepalt file). :file leaves a
--- buffer of the old name, unread: it is wiped. Returns buf, or nil when
--- spec cannot be read (buf then shows what it showed).
--- ready(buf or nil) once it is read (see load).
-local function read_in(buf, spec, name, ready)
-  local was = parts.buffer_state.bufs[buf] and parts.buffer_state.bufs[buf].spec
-  local via = parts.buffer_state.bufs[buf] and parts.buffer_state.bufs[buf].via
-  local old = host.buf_name(buf)
-  if was then
-    pcall(parts.rpc.req, 'close', buf)
-    host.bo[buf].modifiable = true
-  end
-  local function rename(to, from)
-    if from == to then
-      return
-    end
-    parts.lsp_attach.detach_lsp(buf)
-    host.buf_call(buf, function () host.cmd('silent keepalt file ' .. host.fn.fnameescape(to)) end)
-    if parts.buffer_state.bufs[buf] then
-      parts.buffer_state.bufs[buf].name = host.buf_name(buf)
-      parts.lsp_attach.attach_lsp(buf)
-    end
-    for _, b in ipairs(host.list_bufs()) do
-      if b ~= buf and host.buf_name(b) == from and not host.buf_loaded(b) then
-        host.wipe_buf(b)
-      end
-    end
-  end
-  local renamed = false
-  local got = parts.listing.load(buf, spec, nil, function (b)
-    if not b then
-      if was and host.buf_valid(buf) then
-        -- Back to what it showed (it was named for spec while read).
-        if renamed then
-          rename(old, name)
-        end
-        parts.listing.load(buf, was, 'reload', nil, via)
-      end
-    end
-    if ready then
-      ready(b)
-    end
-  end)
-  if not got then
-    return nil
-  end
-  if parts.buffer_state.bufs[buf] and parts.buffer_state.bufs[buf].spec ~= spec then
-    -- Read already, as the root of another backend that spec holds: named
-    -- by that root (show_opened).
-    return buf
-  end
-  renamed = true
-  rename(name, old)
-  return buf
-end
-
--- Open the directory spec ("local:/home/me", "rclone:drive:photos": the
--- backends are the ones the configuration module registers) in the current
--- window. opts: new (a new buffer even when spec is open); buf (load into
--- this buffer and leave the windows alone, for a BufReadCmd of your own: a
--- filer buffer of the same spec is left as it is, as it reads itself; one
--- of another spec, with no edits, reads spec in place of its own);
--- replace (the buffer of the current window that stands for spec, such as
--- the buffer of a directory that :edit made: see standin). moving: a move
--- inside the filer, which may read spec in the current buffer.
--- Returns the filer buffer shown, or nil. ready(buf), once it shows spec
--- read (it may be pending: see load).
-local function open_dir(spec, opts, moving, ready)
-  local function done(b)
-    if b and ready then
-      ready(b)
-    end
-  end
-  opts = opts or {}
-  local r = parts.rpc.resolve_or_notify(spec)
-  if not r then
-    return nil
-  end
-  spec = r.spec
-  if not r.dir then
-    parts.rpc.notify(spec .. (r.exists and ' is not a directory' or ': no such directory'), host.levels.ERROR)
-    return nil
-  end
-  if opts.buf then
-    local buf = opts.buf
-    if parts.buffer_state.is_filer(buf) then
-      if parts.buffer_state.bufs[buf].spec == spec or not parts.buffer_state.live(buf) then
-        return buf
-      end
-      parts.buffer_state.update_modified(buf)
-      if host.bo[buf].modified then
-        parts.rpc.notify('save or undo the changes before reading another directory in this buffer', host.levels.WARN)
-        return nil
-      end
-      pcall(parts.rpc.req, 'close', buf)
-      host.bo[buf].modifiable = true
-      local was, via = parts.buffer_state.bufs[buf].spec, parts.buffer_state.bufs[buf].via
-      return parts.listing.load(buf, spec, nil, function (b)
-        if not b and host.buf_valid(buf) then
-          parts.listing.load(buf, was, 'reload', nil, via)
-        end
-        done(b)
-      end)
-    end
-    return parts.listing.load(buf, spec, nil, done)
-  end
-  -- Shown already: show it again, read again unless it has edits. (An
-  -- entry that holds the root of another backend: that root, also while
-  -- it is being opened by its entry, named by the root already.)
-  if not opts.new then
-    local named = bufname({ spec = r.nest or spec, dir = true, n = 1 })
-    for b, st in pairs(parts.buffer_state.bufs) do
-      if (st.spec == spec or st.spec == r.nest or host.buf_name(b) == named) and parts.buffer_state.is_filer(b) then
-        local stand, alt = standin(opts.replace)
-        show(b)
-        if stand then
-          drop_standin(stand, alt)
-        end
-        -- Shown as it is, and read again in the background. Entered by
-        -- the entry, the entry is the root's host (its parent) from now:
-        -- in the background, as it may open roots (the parent asks).
-        if r.nest and st.spec == r.nest then
-          st.via = spec
-          pcall(parts.rpc.req, 'adopt', b, spec)
-        end
-        parts.listing.revalidate(b)
-        if not parts.listing.loading[b] then
-          done(b)
-        end
-        return b
-      end
-    end
-  end
-  -- (An entry that holds a root: the buffer is named by the root from the
-  -- start, and takes the place of a buffer that only holds that name.)
-  local name = free_name({ spec = r.nest or spec, dir = true }, opts.new)
-  local stand = standin(opts.replace)
-  local into = stand or moving and not opts.new and reusable(spec) or nil
-  if into and not buf_named(name) then
-    if moving then
-      host.set_cursor(0, 1, 0)
-    end
-    return read_in(into, spec, name, done)
-  end
-  local buf = buf_named(name)
-  -- A file buffer of the name makes way for a new one, and so does one
-  -- that only holds the name of the root an entry holds, unread (a
-  -- session's :badd): read for the entry, it would read its own name.
-  if buf and (M._files and M._files[buf] or r.nest and leftover(buf) and not host.buf_loaded(buf))
-    and not host.bo[buf].modified and #host.fn.win_findbuf(buf) == 0 then
-    host.wipe_buf(buf)
-    buf = nil
-  end
-  if not buf then
-    buf = host.new_buf(false)
-    host.set_buf_name(buf, name)
-  end
-  local got = parts.listing.load(buf, spec, nil, function (b)
-    if not b and host.buf_valid(buf) and host.buf_name(buf) == name and #host.fn.win_findbuf(buf) == 0 then
-      host.wipe_buf(buf)
-    end
-    done(b)
-  end)
-  if not got then
-    return nil
-  end
-  local alt = stand and host.fn.bufnr('#')
-  show(buf)
-  if stand then
-    drop_standin(stand, alt)
-  end
-  return buf
-end
-
--- Returns the buffer, or nil and the error (not told: goda_filer#open()
--- and the maps tell it).
-function M.open(spec, opts)
-  return parts.rpc.quietly(open_dir, spec, opts, false)
-end
-
--- Go to the directory spec from the filer of the current window (<CR>, the
--- parent): in the same buffer when it has no edits.
-local function move(spec)
-  return open_dir(spec, {}, true)
-end
 -- The entry of the cursor line: {id, depth, line} or nil.
 local function cursor_entry()
   local buf = host.current_buf()
@@ -994,13 +580,13 @@ local pending_selection = {}
 
 local function open_file_buffer(spec, local_path, expected)
   local target = { spec = spec, dir = false, local_path = local_path, n = 1 }
-  local name = bufname(target)
+  local name = parts.directory.bufname(target)
   if local_path and not M._spec_of_name(name) then
     if expected then return parts.rpc.warn('cannot verify the selected entry through a local path') end
     host.cmd('edit ' .. host.fn.fnameescape(name))
     return host.current_buf()
   end
-  local buf = buf_named(name)
+  local buf = parts.directory.buf_named(name)
   if expected and buf and not prepare_selection(buf, spec, expected) then
     return parts.rpc.warn('cannot verify the entry in ' .. name)
   end
@@ -1014,7 +600,7 @@ local function open_file_buffer(spec, local_path, expected)
   local ok, opened = pcall(function ()
     if made then host.set_buf_name(buf, name) end
     -- Naming and entering the buffer may themselves dispatch a read.
-    if not pending or not pending.attempted or pending.opened then show(buf) end
+    if not pending or not pending.attempted or pending.opened then parts.directory.show(buf) end
     if pending and pending.name and host.buf_name(buf) ~= pending.name then
       return nil
     end
@@ -1038,26 +624,6 @@ local function open_file_buffer(spec, local_path, expected)
   return buf
 end
 
-local function open_entry(e)
-  if e.enter then
-    -- An entry that leads to the root of another backend (a commit of a
-    -- log, to its tree).
-    return move(e.enter)
-  end
-  if e.dir then
-    -- An entry that holds the root of another backend (e.nest) opens as
-    -- that root: the buffer is named by the root's own spec once it is
-    -- read (show_opened), and its parent is the parent of the entry.
-    return move(e.spec)
-  end
-  if e.identity_pending then return parts.rpc.warn('refresh the filer to identify the moved entry') end
-  local expected
-  if e.entry_id and e.entry_id ~= '' then
-    expected = { key = e.domain .. ':' .. e.key, id = e.entry_id }
-  end
-  return open_file_buffer(e.spec, e.local_path, expected)
-end
-
 local actions = {}
 
 -- Open the entry of the cursor line: go into a directory (as netrw's <CR>,
@@ -1069,7 +635,7 @@ function actions.open()
   end
   local e = parts.buffer_state.entry_by_id(p.id)
   if e then
-    open_entry(e)
+    parts.directory.open_entry(e)
   end
 end
 -- Open or close the directory of the cursor line in place; open a file.
@@ -1093,7 +659,7 @@ function actions.toggle_or_open()
   end
   local e = parts.buffer_state.entry_by_id(p.id)
   if e then
-    open_entry(e)
+    parts.directory.open_entry(e)
   end
 end
 function actions.toggle()
@@ -1280,7 +846,7 @@ function actions.parent()
     return
   end
   local name, id = root.parent_name, root.parent_id
-  open_dir(root.parent, {}, true, function (nb)
+  parts.directory.open_dir(root.parent, {}, true, function (nb)
     if name then
       view.cursor_to_name(nb, name, parts.buffer_state.bufs[nb] and parts.buffer_state.bufs[nb].meta, id)
     end
@@ -1358,7 +924,7 @@ local function after_save(done)
   end
   -- Names once every spec is known (two directories may trade names), then
   -- the events.
-  rename_moved(named)
+  parts.directory.rename_moved(named)
   for _, buf in ipairs(read) do
     parts.listing.read_event(buf, 'save')
   end
@@ -1522,19 +1088,6 @@ function M._applied(id, res, err)
   finish_save(res ~= host.NIL and res or nil, err)
 end
 
--- The local path with the symbolic links on its way resolved, also when it
--- is gone (moved away): its nearest directory there resolved, the rest
--- after it.
-local function real_path(path)
-  path = host.normalize(path)
-  local rest = ''
-  while path ~= '' and path ~= '/' and host.fn.getftype(path) == '' do
-    rest = '/' .. host.fn.fnamemodify(path, ':t') .. rest
-    path = host.fn.fnamemodify(path, ':h')
-  end
-  return host.normalize(host.fn.resolve(path)) .. rest
-end
-
 -- Rename the buffers of the local files that a save moved (ops of
 -- GodaFilerSaved), as the files are now named. An unchanged buffer reads
 -- the file again there; one with changes gets the new name only, and
@@ -1544,11 +1097,11 @@ function M._rename_buffers(ops)
   M._local_to_backend(ops)
   for _, op in ipairs(ops or {}) do
     if op.kind == 'move' and op.status == 'done' and op.src_local and op.dst_local then
-      local from = real_path(op.src_local)
+      local from = parts.directory.real_path(op.src_local)
       for _, b in ipairs(host.list_bufs()) do
         local name = host.buf_name(b)
         if host.bo[b].buftype == '' and name ~= '' then
-          name = real_path(host.fn.fnamemodify(name, ':p'))
+          name = parts.directory.real_path(host.fn.fnamemodify(name, ':p'))
           local rel = name == from and '' or (util.startswith(name, from .. '/') and name:sub(#from + 1))
           if rel then
             host.set_buf_name(b, op.dst_local .. rel)
@@ -1990,7 +1543,7 @@ local function read_selected(buf, cmdarg, expected, before, unloaded)
   local ok, done, file = pcall(read_file, buf, cmdarg, expected, function () installed = true end)
   local current = file_ids[buf]
   if host.buf_name(buf) ~= name or files[buf] ~= spec then
-    if host.buf_name(buf) ~= name then set_name(buf, name, true) end
+    if host.buf_name(buf) ~= name then parts.directory.set_name(buf, name, true) end
     ok, done = false, 'selected file changed during the read callback'
   elseif binding and ok and done and (not current or current.id ~= binding.id or current.key ~= binding.key) then
     ok, done = false, 'selected file changed during the read callback'
@@ -2185,7 +1738,7 @@ end
 -- not one of the filer.
 local function handled_elsewhere(event, name)
   for _, au in ipairs(host.autocmd_patterns(event)) do
-    if not au.buflocal and au.pattern and not util.startswith(au.pattern, scheme_prefix)
+    if not au.buflocal and au.pattern and not util.startswith(au.pattern, parts.directory.scheme_prefix)
       and host.fn.match(name, host.fn.glob2regpat(au.pattern)) >= 0 then
       return true
     end
@@ -2229,7 +1782,7 @@ open_file = function (spec, opts, expected)
   if not buf then
     for b, s in pairs(files) do
       if s == r.spec and host.buf_valid(b) then
-        show(b)
+        parts.directory.show(b)
         return b
       end
     end
@@ -2410,7 +1963,7 @@ attach = function (buf)
       local fid = file_ids[buf]
       local saved = parts.file_badges.renamed_badges[buf]
       if spec and not r and (unreadable_selection[buf] or fid and fid.selected or saved and (saved.protected or saved.blocked)) then
-        if not previous_name or not set_name(buf, previous_name, true) then unreadable_selection[buf] = true end
+        if not previous_name or not parts.directory.set_name(buf, previous_name, true) then unreadable_selection[buf] = true end
         parts.rpc.notify('cannot resolve that backend name; the selected write remains guarded', host.levels.WARN)
         return
       end
@@ -2423,8 +1976,8 @@ attach = function (buf)
         if r.spec == renamed[buf] and (old_id and old_id.selected or saved and saved.blocked) then
           if saved and saved.replaced and previous_name then
             local tried = host.buf_name(buf)
-            if set_name(buf, previous_name, true) then
-              local placeholder = buf_named(tried)
+            if parts.directory.set_name(buf, previous_name, true) then
+              local placeholder = parts.directory.buf_named(tried)
               if placeholder and placeholder ~= buf and not files[placeholder] and not host.buf_loaded(placeholder) then
                 pcall(host.wipe_buf, placeholder)
               end
@@ -2612,7 +2165,7 @@ function M._rename_files(ops)
             name = host.fn.fnamemodify(op.dst_local .. rel, ':~:.')
           else
             files[b] = op.dst .. rel
-            name = bufname({ spec = files[b], dir = false, n = 1 })
+            name = parts.directory.bufname({ spec = files[b], dir = false, n = 1 })
           end
           renaming[b] = true
           host.buf_call(b, function ()
@@ -2640,11 +2193,11 @@ end
 function M._local_to_backend(ops)
   for _, op in ipairs(ops or {}) do
     if op.kind == 'move' and op.status == 'done' and op.src_local and not op.dst_local and op.dst then
-      local from = real_path(op.src_local)
+      local from = parts.directory.real_path(op.src_local)
       for _, b in ipairs(host.list_bufs()) do
         local name = host.buf_name(b)
         if host.bo[b].buftype == '' and name ~= '' then
-          local real = real_path(host.fn.fnamemodify(name, ':p'))
+          local real = parts.directory.real_path(host.fn.fnamemodify(name, ':p'))
           name = host.normalize(name)
           local rel = real == from and '' or (util.startswith(real, from .. '/') and real:sub(#from + 1))
           if rel and host.bo[b].modified then
@@ -2658,7 +2211,7 @@ function M._local_to_backend(ops)
             renaming[b] = true
             host.buf_call(b, function ()
               pcall(
-                host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(bufname({ spec = spec, dir = false, n = 1 }))
+                host.cmd, 'silent keepalt file ' .. host.fn.fnameescape(parts.directory.bufname({ spec = spec, dir = false, n = 1 }))
               )
             end)
             renaming[b] = nil
@@ -2740,25 +2293,25 @@ function M._read(buf)
   elseif r.dir then
     local name = host.buf_name(buf)
     local renamed = r.spec ~= spec or r.nest or not util.startswith(name, M._scheme)
-      and bufname({ spec = r.spec, dir = true, n = 1 }) ~= name
+      and parts.directory.bufname({ spec = r.spec, dir = true, n = 1 }) ~= name
     if renamed and buf == host.current_buf() then
       -- A spec written another way (local:~/src, a / at the end), a name
       -- of the old form (goda-filer://{spec}, whose spec may make no
       -- URI), or an entry that holds a root (the buffer of that root): the
       -- buffer of the spec as written once, shown again if there is one.
-      open_dir(r.spec, { replace = buf })
+      parts.directory.open_dir(r.spec, { replace = buf })
     else
-      local new = not util.startswith(name, M._scheme) and bufname({ spec = r.spec, dir = true, n = 1 })
-      if new and new ~= name and not buf_named(new) and set_name(buf, new, true) then
+      local new = not util.startswith(name, M._scheme) and parts.directory.bufname({ spec = r.spec, dir = true, n = 1 })
+      if new and new ~= name and not parts.directory.buf_named(new) and parts.directory.set_name(buf, new, true) then
         -- An old name, in a window that is not the current one (a session
         -- restored): named the new way before it is read. (:file left a
         -- buffer of the old name, unread.)
-        local old = buf_named(name)
+        local old = parts.directory.buf_named(name)
         if old and old ~= buf and not host.buf_loaded(old) then
           pcall(host.wipe_buf, old)
         end
       end
-      open_dir(r.spec, { buf = buf })
+      parts.directory.open_dir(r.spec, { buf = buf })
     end
   else
     -- With the ++opt of :edit (++enc, ++ff).
@@ -2822,8 +2375,6 @@ function M.run(name, buf)
   host.win_call(win, f)
 end
 
-parts.directory.buf_named = buf_named
-parts.directory.rename_moved = rename_moved
 parts.tree.reconcile = reconcile
 parts.tree.reopen = reopen
 parts.save_plan.save = save
@@ -2831,6 +2382,7 @@ parts.save_plan.save_waited = save_waited
 parts.save_plan.wait_save = wait_save
 parts.save_plan.waiting = waiting
 parts.file_buffers.files = files
+parts.file_buffers.open_file_buffer = open_file_buffer
 parts.file_buffers.renamed_ids = renamed_ids
 parts.file_buffers.unreadable_selection = unreadable_selection
 
@@ -2881,6 +2433,15 @@ require('goda_filer.session')(
   parts.rpc
 )
 require('goda_filer.buffer_state')(parts.buffer_state, parts.host_session, parts.listing, parts.rpc)
+require('goda_filer.directory')(
+  parts.directory,
+  M,
+  parts.buffer_state,
+  parts.file_buffers,
+  parts.listing,
+  parts.lsp_attach,
+  parts.rpc
+)
 
 M._action_names = parts.tree.action_names
 M._bufs = parts.buffer_state.bufs
@@ -2921,6 +2482,10 @@ function M._session_state()
   return parts.session.session_state()
 end
 
+function M._spec_of_name(name)
+  return parts.directory.spec_of_name(name)
+end
+
 function M._states(buf)
   return parts.buffer_state.states(buf)
 end
@@ -2947,6 +2512,10 @@ end
 
 function M.lsp_info()
   return parts.lsp_attach.lsp_info()
+end
+
+function M.open(spec, opts)
+  return parts.directory.open(spec, opts)
 end
 
 function M.resolve(spec)
