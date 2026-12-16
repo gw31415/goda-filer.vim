@@ -2,8 +2,6 @@
 -- See :help goda-filer. Names beginning with '_' are internal; some
 -- are called by the plugin's Vim script or come from the Go host.
 
-local config = require('goda_filer.config')
-local confirm = require('goda_filer.confirm')
 local host = require('goda_filer.host')
 local util = require('goda_filer.util')
 local view = require('goda_filer.view')
@@ -30,20 +28,8 @@ local parts = {
 
 M._scheme = 'goda-filer:///'
 
--- The saves asked (:write) in a buffer being read, waiting for it: buf ->
--- {quit, win, failed}.
-local waiting = {}
-
--- A save waiting for buf to be read (set below).
-local save_waited
-
 local renamed, renamed_ids = {}, {}
 local unreadable_selection = {}
-
--- Save every filer buffer (set below).
-local save
--- Save once buf is read (set below).
-local wait_save
 
 -- Open the file spec of a backend: as :edit of its local path when it has
 -- one, else in a buffer of its own that the filer reads and writes.
@@ -96,444 +82,6 @@ local function open_file_buffer(spec, local_path, expected)
     return nil
   end
   return buf
-end
-
--- After a save (done or not), every filer buffer reads the disk again,
--- with no undo history: a save cannot be undone.
-local function after_save(done)
-  local read, named = {}, {}
-  for buf, st in pairs(parts.buffer_state.bufs) do
-    -- (One being read is read after the save: what it read is put in
-    -- among the edits.)
-    if parts.buffer_state.live(buf) and parts.listing.loading[buf] then
-      host.bo[buf].modifiable = st.root ~= nil and not st.root.read_only
-    elseif parts.buffer_state.live(buf) and st.base then
-      if parts.listing.reload(buf, 'save', false, true, true) then
-        table.insert(read, buf)
-        table.insert(named, buf)
-      else
-        -- Where it is now (the save may have moved it), as the Go side has it.
-        local st = parts.buffer_state.bufs[buf]
-        local okr, root = pcall(parts.rpc.req, 'root', buf)
-        if okr and root.spec and root.spec ~= st.spec then
-          st.spec = root.spec
-          st.root = root
-          st.moved = true
-          table.insert(named, buf)
-        end
-        local r = (done or not host.bo[buf].modified) and M.resolve(st.spec)
-        if r and r.exists == false then
-          -- Gone (deleted by the save, or from outside).
-          parts.buffer_setup.unreadable(buf)
-        else
-          -- Out of reach for now: the edits left stay, to save again or
-          -- undo, and :edit reads it again.
-          host.bo[buf].modifiable = not (st.root and st.root.read_only)
-        end
-      end
-    end
-  end
-  -- Names once every spec is known (two directories may trade names), then
-  -- the events.
-  parts.directory.rename_moved(named)
-  for _, buf in ipairs(read) do
-    parts.listing.read_event(buf, 'save')
-  end
-  parts.buffer_state.recolor()
-end
-
--- A :write that quits (:wq, :x, :exit, :wqall, :xall, :w | q, ZZ): the save
--- is confirmed (or done in the background) after the command, so Vim
--- refuses to quit, and the quit is done once the save is. What the command
--- was is read when the command line is left (CmdlineLeave, parsed as Vim
--- parses it), and from ZZ typed; quitting holds it until the command is
--- over. (A :wq run from a mapping or a script is not seen: it saves, and
--- the window stays.)
-local quitting
-
-local quit_cmds = {
-  wq = 'quit',
-  xit = 'quit',
-  exit = 'quit',
-  wqall = 'qall',
-  xall = 'qall',
-  quit = 'quit',
-  close = 'quit',
-  qall = 'qall',
-  quitall = 'qall'
-}
-local function note_quit(what)
-  quitting = what
-  host.schedule(function () quitting = nil end)
-end
-local quit_group = host.augroup('goda_filer_quit')
-host.autocmd('CmdlineLeave', {
-  group = quit_group,
-  pattern = ':',
-  callback = function ()
-    -- Nothing to do while there is no filer buffer.
-    if host.v.event.abort or next(parts.buffer_state.bufs) == nil then
-      return
-    end
-    local line = host.fn.getcmdline()
-    local ok, name, rest = pcall(host.command_name, line)
-    if not ok then
-      return
-    end
-    local what = name ~= 'quit' and name ~= 'close' and name ~= 'qall' and name ~= 'quitall' and quit_cmds[name]
-    -- :w | q, :update | q
-    if not what and (name == 'write' or name == 'update' or name == 'wall') and rest ~= '' then
-      local ok2, next = pcall(host.command_name, rest)
-      what = ok2 and quit_cmds[next] or nil
-    end
-    if what then
-      note_quit(what)
-    end
-  end
-})
-local zz = ''
-host.on_typed(function (typed)
-  -- ZZ saves the buffer it is typed in: only a filer buffer matters.
-  if not parts.buffer_state.bufs[host.current_buf()] then
-    zz = ''
-    return
-  end
-  if typed ~= '' and host.mode() == 'n' then
-    zz = (zz .. typed):sub(-2)
-    if zz == 'ZZ' then
-      note_quit('quit')
-    end
-  end
-end)
-
--- Whether the current window is the last that :quit counts: as Vim's
--- only_one_window(), the windows of help (unless in one), preview and
--- popup (a floating window) are not.
-local function only_window()
-  if host.fn.tabpagenr('$') > 1 then
-    return false
-  end
-  local help = host.bo[host.current_buf()].buftype == 'help'
-  local n = 0
-  for w = 1, host.fn.winnr('$') do
-    local ty = host.fn.win_gettype(w)
-    local bt = host.fn.getbufvar(host.fn.winbufnr(w), '&buftype')
-    if w == host.fn.winnr() or ty ~= 'popup' and ty ~= 'preview' and (help or bt ~= 'help') then
-      n = n + 1
-    end
-  end
-  return n == 1
-end
-
--- The whole of a plan being saved: {id, win, quit}.
-local function finish_save(res, err)
-  local s = parts.host_session.state.saving
-  parts.host_session.state.saving = nil
-  host.echo('')
-  after_save(res ~= nil and res.ok and not (err and err ~= ''))
-  if err and err ~= '' then
-    parts.rpc.notify(err, host.levels.ERROR)
-  elseif s and s.told and res and res.ok then
-    -- Its start was told: so is its end.
-    parts.rpc.notify(('saved: %d changes'):format(s.total), host.levels.INFO)
-  end
-  local ops = res and res.ops or {}
-  M._rename_buffers(ops)
-  host.fire_user('GodaFilerSaved', { ok = res ~= nil and res.ok or false, ops = ops, left = res and res.left or {} })
-  -- The listings that came during the save.
-  parts.listing.flush_after_saving()
-  if not res or err and err ~= '' then
-    return
-  end
-  if not res.ok then
-    return confirm.report(res)
-  end
-  if s and s.quit and host.current_win() == s.win then
-    -- (why not, when another buffer is not saved: E37, E162)
-    -- Looked at here: a :quit that fails waits for a key in Neovim. Not
-    -- with 'confirm' (it asks) or 'autowriteall' (it writes): :quit does.
-    -- With 'autowriteall' a buffer with no name is not written: still told.
-    local confirm_on, autowrite = host.o.confirm, host.o.autowriteall
-    local last = not confirm_on and (s.quit:match('^qa') ~= nil or only_window())
-    local other
-    for _, b in ipairs(host.fn.getbufinfo({ bufmodified = 1 })) do
-      local bt = host.bo[b.bufnr].buftype
-      if last and b.bufnr ~= host.current_buf() and (bt == '' or bt == 'acwrite') and (not autowrite or b.name == '') then
-        other = b
-        break
-      end
-    end
-    if other then
-      parts.rpc.notify(
-        ('saved; E162: No write since last change for buffer "%s"'):format(
-          other.name ~= '' and other.name or '[No Name]'
-        ), host.levels.WARN
-      )
-    else
-      local ok, e = pcall(host.cmd, s.quit)
-      if not ok then
-        parts.rpc.notify('saved; ' .. parts.rpc.errmsg(e), host.levels.WARN)
-      end
-    end
-  end
-end
-
--- The Go side, as a plan is applied (goda_filer#internal#goda#progress):
--- User GodaFilerProgress, data {done, total, op} (op: the change done
--- last, as GodaFilerSaved has them).
-function M._progress(id, done, total, op)
-  if parts.host_session.state.saving and parts.host_session.state.saving.id == id then
-    parts.host_session.state.saving.done, parts.host_session.state.saving.total = done, total
-    host.echo(('goda-filer: saving %d/%d %s'):format(done, total, op.dst or op.src or ''))
-    host.fire_user('GodaFilerProgress', { done = done, total = total, op = op })
-  end
-end
--- A save that takes longer than this (milliseconds) is told when it
--- starts, and when it ends.
-local TELL_SAVE = 1000
--- The Go side, when a plan is applied (goda_filer#internal#goda#applied).
-function M._applied(id, res, err)
-  if not parts.host_session.state.saving or parts.host_session.state.saving.id ~= id then
-    return
-  end
-  finish_save(res ~= host.NIL and res or nil, err)
-end
-
--- Rename the buffers of the local files that a save moved (ops of
--- GodaFilerSaved), as the files are now named. An unchanged buffer reads
--- the file again there; one with changes gets the new name only, and
--- :write! saves them there (Vim's E13: the file exists).
-function M._rename_buffers(ops)
-  M._rename_files(ops)
-  M._local_to_backend(ops)
-  for _, op in ipairs(ops or {}) do
-    if op.kind == 'move' and op.status == 'done' and op.src_local and op.dst_local then
-      local from = parts.directory.real_path(op.src_local)
-      for _, b in ipairs(host.list_bufs()) do
-        local name = host.buf_name(b)
-        if host.bo[b].buftype == '' and name ~= '' then
-          name = parts.directory.real_path(host.fn.fnamemodify(name, ':p'))
-          local rel = name == from and '' or (util.startswith(name, from .. '/') and name:sub(#from + 1))
-          if rel then
-            host.set_buf_name(b, op.dst_local .. rel)
-            host.buf_call(b, function ()
-              if not host.bo[b].modified then
-                host.cmd('silent! keepalt keepjumps edit!')
-              else
-                parts.rpc.notify(
-                  ('%s moved to %s with changes: :write! saves them there'):format(
-                    op.src_local .. rel, op.dst_local .. rel
-                  ), host.levels.WARN
-                )
-              end
-            end)
-          end
-        end
-      end
-    end
-  end
-end
-
--- Whether to ask before saving plan (g:goda_filer_confirm). A change that
--- cannot be undone, or that its backend warns about, is always asked.
-local function ask_first(plan)
-  for _, op in ipairs(plan.ops) do
-    if op.kind == 'warning' or op.kind == 'edit' and not op.undoable then
-      return true
-    end
-  end
-  local c = config.raw('confirm')
-  if type(c) == 'function' then
-    local ok, yes = pcall(c, util.deepcopy(plan))
-    if not ok then
-      parts.rpc.notify('g:goda_filer_confirm: ' .. parts.rpc.errmsg(yes), host.levels.ERROR)
-      return true
-    end
-    -- (0 is false, as a Funcref of Vim script answers)
-    return yes ~= nil and yes ~= false and yes ~= 0
-  end
-  return c ~= false and c ~= 0
-end
-
--- Apply plan in the background: the filer buffers cannot be changed until
--- it is done (finish_save), and :write in one says so.
-local function apply(plan, quit, win)
-  local ok, err = pcall(parts.rpc.req, 'apply', plan.id)
-  if not ok then
-    parts.rpc.notify(parts.rpc.errmsg(err), host.levels.ERROR)
-    return after_save()
-  end
-  local s = { id = plan.id, quit = quit, win = win, bufs = plan.bufs, done = 0, total = #plan.ops }
-  parts.host_session.state.saving = s
-  for buf in pairs(parts.buffer_state.bufs) do
-    if parts.buffer_state.live(buf) then
-      host.bo[buf].modifiable = false
-    end
-  end
-  host.fire_user('GodaFilerProgress', { done = 0, total = s.total })
-  host.defer(TELL_SAVE, function ()
-    if parts.host_session.state.saving == s then
-      s.told = true
-      parts.rpc.notify(('saving: %d changes…'):format(s.total), host.levels.INFO)
-    end
-  end)
-end
-
--- A plan waiting for its confirmation, or a save begun in this tick: a
--- second write of the same command (:wall writes each modified buffer)
--- has nothing more to save, as the first took the edits of every buffer.
-local pending, this_tick = false, false
--- Save the edits of every filer buffer together (:write, :update, ZZ in
--- any of them). quit and win: of a :write that waited (save_waited).
-save = function (quit, win)
-  if pending or this_tick then
-    return
-  end
-  if parts.host_session.host_gone() then
-    error(parts.host_session.restarted, 0)
-  end
-  if parts.host_session.state.saving then
-    error('goda-filer: a save is being done: wait for it, or cancel it (require("goda_filer").cancel())', 0)
-  end
-  -- A save from Insert mode (a <Cmd> map) comes before InsertLeave.
-  for b in pairs(parts.buffer_state.bufs) do
-    if parts.buffer_state.live(b) then
-      parts.buffer_state.keep_ids(b)
-      parts.buffer_state.settle(b)
-    end
-  end
-  local es = parts.buffer_state.edits()
-  for _, b in ipairs(util.tbl_keys(parts.buffer_state.bufs)) do
-    parts.buffer_state.update_modified(b)
-  end
-  if #es == 0 then
-    return
-  end
-  if quit == nil then
-    quit, win = quitting, host.current_win()
-  end
-  this_tick = true
-  host.schedule(function () this_tick = false end)
-  local ok, plan = pcall(parts.rpc.req_wait, 'plan', es)
-  if not ok then
-    error('goda-filer: ' .. parts.rpc.errmsg(plan), 0)
-  end
-  if plan.problems then
-    -- Not saved: shown on their lines (the Go side keeps what only a plan
-    -- finds while the buffer is as it is).
-    parts.buffer_state.recolor()
-    error('goda-filer: not saved: ' .. plan.message, 0)
-  end
-  if #plan.ops == 0 then
-    pcall(parts.rpc.req, 'discard', plan.id)
-    after_save()
-    if quit then
-      host.schedule(function ()
-        if host.current_win() == win then
-          pcall(host.cmd, quit)
-        end
-      end)
-    end
-    return
-  end
-  if not ask_first(plan) then
-    return apply(plan, quit, win)
-  end
-  -- After the write command: a window entered inside BufWriteCmd does not
-  -- keep the focus, and the keys would go to the filer.
-  pending = true
-  host.schedule(function ()
-    local asked, err = pcall(confirm.ask, plan, function (yes)
-      pending = false
-      if yes then
-        apply(plan, quit, win)
-      else
-        pcall(parts.rpc.req, 'discard', plan.id)
-      end
-    end)
-    if not asked then
-      pending = false
-      pcall(parts.rpc.req, 'discard', plan.id)
-      parts.rpc.notify(parts.rpc.errmsg(err), host.levels.ERROR)
-    end
-  end)
-end
-
--- A save asked in buf (:write) while it is being read: it waits for it,
--- and its quit with it (:wq).
-wait_save = function (buf)
-  waiting[buf] = { quit = quitting, win = host.current_win() }
-  parts.rpc.notify(('%s is being read: saved once it is'):format(parts.buffer_state.bufs[buf].spec), host.levels.INFO)
-end
-
--- The save asked in buf while it was being read, now that it is (from
--- stop_loading): done, after a save being done or asked; not when the
--- reading failed.
-save_waited = function (buf)
-  local w = waiting[buf]
-  if not w or parts.listing.loading[buf] then
-    return
-  end
-  if parts.host_session.state.saving or pending or this_tick then
-    host.defer(100, function () save_waited(buf) end)
-    return
-  end
-  waiting[buf] = nil
-  local st = parts.buffer_state.bufs[buf]
-  if not st then
-    return
-  end
-  if w.failed then
-    return parts.rpc.notify(('%s not saved: it could not be read'):format(st.spec), host.levels.WARN)
-  end
-  local ok, e = pcall(save, w.quit or false, w.win)
-  if not ok then
-    parts.rpc.notify(parts.rpc.errmsg(e), host.levels.ERROR)
-  end
-end
-
--- Stop the save being done, before its next change (what is done stays
--- done), and the saves waiting for a buffer to be read. false when there
--- is none.
-function M.cancel()
-  local had = parts.host_session.state.saving ~= nil or next(waiting) ~= nil
-  for b in pairs(waiting) do
-    waiting[b] = nil
-  end
-  if parts.host_session.host_gone() then
-    return had
-  end
-  if not parts.host_session.state.saving then
-    return had
-  end
-  pcall(parts.rpc.req, 'cancel', parts.host_session.state.saving.id)
-  return true
-end
-
--- What the filer does in the background, for a 'statusline': {loading =
--- the buffers being read, saving = {done, total} while a save is being
--- done}. goda_filer#status() in Vim script.
-function M.status()
-  local out = { loading = {} }
-  for b in pairs(parts.listing.loading) do
-    if host.buf_valid(b) then
-      table.insert(out.loading, b)
-    end
-  end
-  table.sort(out.loading)
-  if parts.host_session.state.saving and not parts.host_session.state.stale then
-    out.saving = { done = parts.host_session.state.saving.done or 0, total = parts.host_session.state.saving.total or 0 }
-  end
-  return out
-end
-
--- Whether a save is being done in the background.
-function M.saving()
-  -- A save of a Go side that stopped is over (it is ended in a moment).
-  if parts.host_session.seen_gone() and not parts.host_session.text_locked() then
-    parts.host_session.host_gone()
-  end
-  return parts.host_session.state.saving ~= nil and not parts.host_session.state.stale
 end
 
 -- Files of a backend without a local path, in buffers of their own: buf ->
@@ -1548,10 +1096,6 @@ function M._file_read(name, cmdarg)
   read_bytes(host.base64_decode(file.data or ''), host.fn.line("'["), false, cmdarg)
 end
 
-parts.save_plan.save = save
-parts.save_plan.save_waited = save_waited
-parts.save_plan.wait_save = wait_save
-parts.save_plan.waiting = waiting
 parts.file_buffers.files = files
 parts.file_buffers.open_file_buffer = open_file_buffer
 parts.file_buffers.renamed_ids = renamed_ids
@@ -1623,6 +1167,16 @@ require('goda_filer.tree')(
   parts.listing,
   parts.rpc
 )
+require('goda_filer.save_plan')(
+  parts.save_plan,
+  M,
+  parts.buffer_setup,
+  parts.buffer_state,
+  parts.directory,
+  parts.host_session,
+  parts.listing,
+  parts.rpc
+)
 
 M._action_names = parts.tree.action_names
 M._bufs = parts.buffer_state.bufs
@@ -1633,6 +1187,10 @@ M._quietly = parts.rpc.quietly
 
 function M._adopted(buf, root)
   return parts.listing.adopted(buf, root)
+end
+
+function M._applied(id, res, err)
+  return parts.save_plan.applied(id, res, err)
 end
 
 function M._indent(lnum)
@@ -1655,8 +1213,16 @@ function M._problems(buf)
   return parts.buffer_state.problems(buf)
 end
 
+function M._progress(id, done, total, op)
+  return parts.save_plan.progress(id, done, total, op)
+end
+
 function M._rehost()
   return parts.host_session.rehost()
+end
+
+function M._rename_buffers(ops)
+  return parts.save_plan.rename_buffers(ops)
 end
 
 function M._restore(state)
@@ -1677,6 +1243,10 @@ end
 
 function M._vias(vias)
   return parts.session.vias(vias)
+end
+
+function M.cancel()
+  return parts.save_plan.cancel()
 end
 
 function M.entries(buf)
@@ -1711,8 +1281,16 @@ function M.run(name, buf)
   return parts.tree.run(name, buf)
 end
 
+function M.saving()
+  return parts.save_plan.saving()
+end
+
 function M.set_label(buf, lnum, text)
   return parts.buffer_state.set_label(buf, lnum, text)
+end
+
+function M.status()
+  return parts.save_plan.status()
 end
 
 return M
