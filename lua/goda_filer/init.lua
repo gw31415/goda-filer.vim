@@ -518,95 +518,6 @@ local function recolor_later()
   end)
 end
 
--- Where the language server listens ({pipe} or {host, port}, and cmd, the
--- command that relays a client's stdio to it), false when it cannot be
--- started.
-local lsp_addr
-
--- The URIs the filer buffers are attached by (attach_lsp), by buffer.
-local lsp_uris = {}
-
--- The server started, and where it listens (lsp_addr), or nil after a
--- warning. buf and uri, when given: the server learns the document of buf
--- (its name now), by which it completes the new lines. The socket is
--- named by the process of the editor, so it stays where it is when the
--- Go side is started again.
-local function lsp_server(buf, uri)
-  if lsp_addr == false then
-    return nil
-  end
-  local ok, addr = pcall(parts.rpc.req, 'lsp', buf or 0, uri or '', host.fn.getpid())
-  if not ok then
-    parts.rpc.notify('no language server: ' .. parts.rpc.errmsg(addr), host.levels.WARN)
-    lsp_addr = false
-    return nil
-  end
-  lsp_addr = addr
-  return addr
-end
-
--- Attach buf to the language server of the filer: the problems that keep
--- the edits from being saved are its diagnostics, and it completes and
--- describes the labels and the new lines. In Neovim the filer connects
--- the client "goda-filer" (host.lsp_attach); set it up as any client
--- (vim.diagnostic.config, LspAttach, where client.name tells it). Any
--- editor: User GodaFilerLspAttach, data {buf, uri, cmd, pipe or host and
--- port}, for a client of the user's own (the document is uri, the name of
--- buf, as it is). Not with g:goda_filer_lsp false.
-local function attach_lsp(buf)
-  if not config.get('lsp') then
-    return
-  end
-  local name = host.buf_name(buf)
-  if not util.startswith(name, M._scheme) and M._spec_of_name(name) then
-    -- An old name (goda-filer://{spec}), named the new way right after
-    -- (read_in): its spec may make no URI, which a client cannot take.
-    return
-  end
-  local uri = host.buf_uri(buf)
-  local addr = lsp_server(buf, uri)
-  if not addr then
-    return
-  end
-  host.lsp_attach(buf, addr)
-  lsp_uris[buf] = uri
-  host.fire_user('GodaFilerLspAttach', {
-    buf = buf, uri = uri, cmd = addr.cmd, pipe = addr.pipe, host = addr.host, port = addr.port
-  })
-end
-
--- Detach buf from the language server (before its name changes, or as it
--- goes): User GodaFilerLspDetach, data {buf, uri}, the URI it was attached
--- by.
-local function detach_lsp(buf)
-  host.lsp_detach(buf)
-  local uri = lsp_uris[buf]
-  if uri then
-    lsp_uris[buf] = nil
-    host.fire_user('GodaFilerLspDetach', { buf = buf, uri = uri })
-  end
-end
-
--- The language server of the filer for a client of the user's own (any
--- editor): {cmd, pipe or host and port, scheme, filetypes}, the server
--- started; nil after a warning when it cannot be (or g:goda_filer_lsp is
--- false). cmd relays the client's stdio to the server; the documents are
--- the filer buffers, by their names as they are (scheme "goda-filer").
--- goda_filer#lsp_info() in Vim script.
-function M.lsp_info()
-  if not config.get('lsp') then
-    return nil
-  end
-  local addr = lsp_server()
-  if not addr then
-    return nil
-  end
-  return {
-    cmd = addr.cmd, pipe = addr.pipe, host = addr.host, port = addr.port,
-    scheme = 'goda-filer', filetypes = { 'goda_filer' },
-  }
-end
-
 -- Read the disk again for buf, with the directories of its state open
 -- (and the dot files flipped when flip_hidden). The edits are dropped, and
 -- so is the undo history: an undo does not go back past a read.
@@ -789,7 +700,7 @@ local function setup_buffer(buf, again)
         bufs[buf].unloaded = nil
         buffer_options(buf, true)
         parts.listing.reload(buf, 'reload')
-        attach_lsp(buf)
+        parts.lsp_attach.attach_lsp(buf)
         return recolor_later()
       end
       update_modified(buf)
@@ -911,7 +822,7 @@ local function setup_buffer(buf, again)
       waiting[buf] = nil
       -- (A client stopped later would touch it: vim.lsp of Neovim 0.11
       -- resets the options of every buffer it had, gone or not.)
-      detach_lsp(buf)
+      parts.lsp_attach.detach_lsp(buf)
       if not parts.host_session.state.saving then
         pcall(parts.rpc.req, 'close', buf)
       end
@@ -1089,7 +1000,7 @@ local function set_name(b, name, quiet)
   -- The language server knows a buffer by its name, given when it is
   -- attached (didOpen): detached here, attached again after (attach_lsp).
   if bufs[b] then
-    detach_lsp(b)
+    parts.lsp_attach.detach_lsp(b)
   end
   return pcall(host.buf_call, b, function ()
     host.cmd((quiet and 'noautocmd ' or '') .. 'silent keepalt file ' .. host.fn.fnameescape(name))
@@ -1152,8 +1063,8 @@ rename_moved = function (list)
       set_name(b, old)
     end
     st.name = host.buf_name(b)
-    if not lsp_uris[b] then
-      attach_lsp(b)
+    if not parts.lsp_attach.has_uri(b) then
+      parts.lsp_attach.attach_lsp(b)
     end
   end
   wipe(gone)
@@ -1245,11 +1156,11 @@ local function read_in(buf, spec, name, ready)
     if from == to then
       return
     end
-    detach_lsp(buf)
+    parts.lsp_attach.detach_lsp(buf)
     host.buf_call(buf, function () host.cmd('silent keepalt file ' .. host.fn.fnameescape(to)) end)
     if bufs[buf] then
       bufs[buf].name = host.buf_name(buf)
-      attach_lsp(buf)
+      parts.lsp_attach.attach_lsp(buf)
     end
     for _, b in ipairs(host.list_bufs()) do
       if b ~= buf and host.buf_name(b) == from and not host.buf_loaded(b) then
@@ -4158,8 +4069,6 @@ function M._states(buf)
   return out
 end
 
-parts.lsp_attach.attach_lsp = attach_lsp
-parts.lsp_attach.reset = function () lsp_addr = nil end
 parts.file_badges.badge_nodes = badge_nodes
 parts.file_badges.clear_badge = clear_badge
 parts.file_badges.renamed_badges = renamed_badges
@@ -4212,6 +4121,7 @@ require('goda_filer.listing')(
   parts.session,
   parts.tree
 )
+require('goda_filer.lsp_attach')(parts.lsp_attach, M, parts.rpc)
 
 M._action_names = parts.tree.action_names
 M._bufs = bufs
@@ -4238,6 +4148,10 @@ end
 
 function M._rehost()
   return parts.host_session.rehost()
+end
+
+function M.lsp_info()
+  return parts.lsp_attach.lsp_info()
 end
 
 function M.resolve(spec)
