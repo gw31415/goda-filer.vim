@@ -523,82 +523,8 @@ end
 -- so is the undo history: an undo does not go back past a read.
 local rename_moved
 
--- A session line ID is useful only for entries without a backend ID.
--- Keep it separate from the identity used for writes.
-local badge_nodes, badges, renamed_badges = {}, {}, {}
-
 local renamed, renamed_ids = {}, {}
 local unreadable_selection = {}
-local function set_badge(buf, item)
-  badges[buf] = item and item.badge and item or nil
-  if host.file_badge then host.file_badge(buf, item and item.name, item and item.badge) end
-end
-local function clear_badge(buf)
-  badge_nodes[buf] = nil
-  set_badge(buf)
-end
-
--- Only match entries actually present in a completed listing. A Ref can
--- appear or disappear with a sibling, changing the line ID of a survivor.
-local function update_badges(page)
-  if not host.file_badge or page.kept then
-    return
-  end
-  local by_key, by_node = {}, {}
-  local function add(index, id, buf)
-    index[id] = index[id] or {}
-    table.insert(index[id], buf)
-  end
-  for buf in pairs(M._files) do
-    local fid = M._file_ids[buf]
-    if (not unreadable_selection[buf] or badges[buf]) and fid and fid.key then
-      local ids = by_key[fid.key] or {}
-      by_key[fid.key] = ids
-      add(ids, fid.id, buf)
-    elseif not unreadable_selection[buf] and badge_nodes[buf] then
-      add(by_node, badge_nodes[buf], buf)
-    end
-  end
-  -- Only fresh, fully accounted parents can prove absence.
-  for _, parent in ipairs(page.complete or {}) do
-    for _, saved in pairs(renamed_badges) do
-      local item = saved.item
-      if item and item.key == parent.key and (item.parent or '') == parent.path then
-        saved.absent = true
-      end
-    end
-    for buf, item in pairs(badges) do
-      if item.key == parent.key and (item.parent or '') == parent.path then
-        item.absent = true
-      end
-    end
-  end
-  local function update(line)
-    for buf, saved in pairs(renamed_badges) do
-      local fid = renamed_ids[buf]
-      if fid and fid.key == line.key and fid.id == line.entry_id
-        or not line.entry_id and saved.node == line.id then
-        saved.item = { name = line.name, badge = line.badge, key = line.key, parent = line.parent }
-        saved.absent = nil
-      end
-    end
-    local ids = by_key[line.key]
-    local matches = ids and ids[line.entry_id] or not line.entry_id and by_node[line.id]
-    if matches then
-      for _, buf in ipairs(matches) do
-        set_badge(buf, { name = line.name, badge = line.badge, key = line.key, parent = line.parent })
-      end
-    end
-  end
-  for _, line in ipairs(page.lines) do update(line) end
-  for _, line in ipairs(page.hidden_badges or {}) do update(line) end
-  for _, saved in pairs(renamed_badges) do
-    if saved.absent then saved.item, saved.absent = nil, nil end
-  end
-  for buf, item in pairs(badges) do
-    if item.absent then set_badge(buf) end
-  end
-end
 
 -- Open the directories that the current undo state holds closed (set
 -- below).
@@ -1485,7 +1411,7 @@ local function expand(buf, lnum, p, deep, sync, ready)
       parts.listing.loaded(buf, l, e)
       return out(false)
     end
-    update_badges(res)
+    parts.file_badges.update_badges(res)
     if st.meta[p.id] then
       st.meta[p.id].hidden = res.hidden
       st.meta[p.id].bad = res.bad
@@ -2881,13 +2807,13 @@ end
 
 local function set_file_badge(buf, file)
   if not host.file_badge then return end
-  badge_nodes[buf] = file.node_id
+  parts.file_badges.badge_nodes[buf] = file.node_id
   if file.badge then view.highlights() end
-  set_badge(buf, { name = file.display_name, badge = file.badge, key = file.key, parent = file.parent })
+  parts.file_badges.set_badge(buf, { name = file.display_name, badge = file.badge, key = file.key, parent = file.parent })
 end
 
 local function read_file(buf, cmdarg, expected, installing)
-  local saved = renamed_badges[buf]
+  local saved = parts.file_badges.renamed_badges[buf]
   if saved and (saved.protected or saved.blocked) then saved.replaced = true end
   local spec = files[buf]
   local ok, file = pcall(read_own, buf, expected)
@@ -2972,7 +2898,7 @@ local function read_selected(buf, cmdarg, expected, before, unloaded)
   if ok and done then
     unreadable_selection[buf] = nil
     -- The verified bytes now belong to this selection, not a previous name.
-    renamed[buf], renamed_ids[buf], renamed_badges[buf] = nil, nil, nil
+    renamed[buf], renamed_ids[buf], parts.file_badges.renamed_badges[buf] = nil, nil, nil
     if M._selected_origin(buf, spec) and binding then host.b[buf].goda_filer_selected_origin = nil end
     set_file_badge(buf, file)
     return true
@@ -2985,7 +2911,7 @@ local function read_selected(buf, cmdarg, expected, before, unloaded)
     -- ordinary writer with contents only partly read.
     file_ids[buf] = { id = expected.id, key = expected.key, selected = true }
     unreadable_selection[buf] = true
-    clear_badge(buf)
+    parts.file_badges.clear_badge(buf)
   end
   if installed and not before then
     local bo = host.bo[buf]
@@ -2993,7 +2919,7 @@ local function read_selected(buf, cmdarg, expected, before, unloaded)
     view.unrecorded(buf, function () host.set_lines(buf, 1, nil, { '' }) end)
     bo.modified = false
     bo.modifiable = false
-    clear_badge(buf)
+    parts.file_badges.clear_badge(buf)
   elseif before and (installed or unloaded) then
     local bo = host.bo[buf]
     bo.modifiable = true
@@ -3066,7 +2992,7 @@ local function write_file(buf, cmdarg, anew)
   fresh[buf] = nil
   host.bo[buf].modified = false
   -- A callback can start a new rename; only retire the save just completed.
-  renamed[buf], renamed_ids[buf], renamed_badges[buf] = nil, nil, nil
+  renamed[buf], renamed_ids[buf], parts.file_badges.renamed_badges[buf] = nil, nil, nil
   host.buf_call(buf, function ()
     host.cmd('silent doautocmd <nomodeline> BufWritePost ' .. host.fn.fnameescape(name))
   end)
@@ -3078,7 +3004,7 @@ local renaming = {}
 -- buf stops being the buffer of a file of a backend: an ordinary buffer of
 -- the name it has now (:saveas path, :file path).
 local function detach(buf)
-  local fid, saved = file_ids[buf], renamed_badges[buf]
+  local fid, saved = file_ids[buf], parts.file_badges.renamed_badges[buf]
   local origin
   if fid and fid.selected or unreadable_selection[buf] then
     origin = { spec = files[buf], id = fid and fid.id, key = fid and fid.key }
@@ -3090,8 +3016,8 @@ local function detach(buf)
   -- ordinary write destination. Buffer-local lifetime includes :file.
   if origin and origin.spec then host.b[buf].goda_filer_selected_origin = origin end
   unreadable_selection[buf] = nil
-  clear_badge(buf)
-  renamed[buf], renamed_ids[buf], renamed_badges[buf] = nil, nil, nil
+  parts.file_badges.clear_badge(buf)
+  renamed[buf], renamed_ids[buf], parts.file_badges.renamed_badges[buf] = nil, nil, nil
   files[buf], fresh[buf], file_ids[buf] = nil, nil, nil
   pcall(host.del_augroup, 'goda_filer_file_' .. buf)
   host.bo[buf].buftype = ''
@@ -3220,7 +3146,7 @@ open_file = function (spec, opts, expected)
     opening_selection[buf] = nil
     if not ok or not attached then
       pcall(host.del_augroup, 'goda_filer_file_' .. buf)
-      clear_badge(buf)
+      parts.file_badges.clear_badge(buf)
       files[buf], fresh[buf], file_ids[buf], unreadable_selection[buf] = nil, nil, nil, nil
       if not ok then parts.rpc.notify(parts.rpc.errmsg(attached), host.levels.ERROR) end
       return nil
@@ -3319,18 +3245,18 @@ attach = function (buf)
           if note then
             -- Back to the file it was (the name only: nothing was read).
             files[buf], fresh[buf], file_ids[buf] = renamed[buf], nil, renamed_ids[buf]
-            local saved = renamed_badges[buf]
+            local saved = parts.file_badges.renamed_badges[buf]
             if saved then
               unreadable_selection[buf] = saved.blocked or saved.replaced
               if unreadable_selection[buf] then
-                clear_badge(buf)
+                parts.file_badges.clear_badge(buf)
                 parts.rpc.notify('reread the selected file before editing its contents', host.levels.WARN)
               else
-                badge_nodes[buf] = saved.node
-                set_badge(buf, saved.item)
+                parts.file_badges.badge_nodes[buf] = saved.node
+                parts.file_badges.set_badge(buf, saved.item)
               end
             end
-            renamed[buf], renamed_ids[buf], renamed_badges[buf] = nil, nil, nil
+            renamed[buf], renamed_ids[buf], parts.file_badges.renamed_badges[buf] = nil, nil, nil
           end
           error('E13: File exists (add ! to override)' .. (note or ''), 0)
         end
@@ -3380,14 +3306,14 @@ attach = function (buf)
       local spec = M._spec_of_name(host.buf_name(buf))
       local r = spec and M.resolve(spec)
       local fid = file_ids[buf]
-      local saved = renamed_badges[buf]
+      local saved = parts.file_badges.renamed_badges[buf]
       if spec and not r and (unreadable_selection[buf] or fid and fid.selected or saved and (saved.protected or saved.blocked)) then
         if not previous_name or not set_name(buf, previous_name, true) then unreadable_selection[buf] = true end
         parts.rpc.notify('cannot resolve that backend name; the selected write remains guarded', host.levels.WARN)
         return
       end
       if r and not r.dir and not r.local_path then
-        local fid, saved, old_id = file_ids[buf], renamed_badges[buf], renamed_ids[buf]
+        local fid, saved, old_id = file_ids[buf], parts.file_badges.renamed_badges[buf], renamed_ids[buf]
         if r.spec == files[buf] and (unreadable_selection[buf] or fid and fid.selected) then
           return
         end
@@ -3407,22 +3333,22 @@ attach = function (buf)
           files[buf], fresh[buf], file_ids[buf] = r.spec, nil, old_id
           unreadable_selection[buf] = saved and (saved.blocked or saved.replaced)
           if unreadable_selection[buf] then
-            clear_badge(buf)
+            parts.file_badges.clear_badge(buf)
             parts.rpc.notify('reread the selected file before editing its contents', host.levels.WARN)
           else
-            badge_nodes[buf] = saved and saved.node
-            set_badge(buf, saved and saved.item)
+            parts.file_badges.badge_nodes[buf] = saved and saved.node
+            parts.file_badges.set_badge(buf, saved and saved.item)
           end
-          renamed[buf], renamed_ids[buf], renamed_badges[buf] = nil, nil, nil
+          renamed[buf], renamed_ids[buf], parts.file_badges.renamed_badges[buf] = nil, nil, nil
           return
         end
         -- The file it was, for a write refused under the new name.
         if not renamed[buf] then
           renamed[buf], renamed_ids[buf] = files[buf], file_ids[buf]
-          renamed_badges[buf] = { node = badge_nodes[buf], item = badges[buf],
+          parts.file_badges.renamed_badges[buf] = { node = parts.file_badges.badge_nodes[buf], item = parts.file_badges.badges[buf],
             blocked = unreadable_selection[buf], protected = fid and fid.selected }
         end
-        clear_badge(buf)
+        parts.file_badges.clear_badge(buf)
         unreadable_selection[buf] = nil
         -- Another file: the ID of its entry is known once it is written.
         files[buf], fresh[buf], file_ids[buf] = r.spec, not r.exists or nil, nil
@@ -3438,8 +3364,8 @@ attach = function (buf)
     buffer = buf,
     callback = function ()
       unreadable_selection[buf] = nil
-      clear_badge(buf)
-      renamed_badges[buf] = nil
+      parts.file_badges.clear_badge(buf)
+      parts.file_badges.renamed_badges[buf] = nil
       files[buf], fresh[buf], renamed[buf], file_ids[buf], renamed_ids[buf] = nil, nil, nil, nil, nil
     end
   })
@@ -3457,7 +3383,7 @@ write_to = function (buf, spec, l1, l2, append)
   end
   M._require_origin_binding(buf, r.spec)
   local bytes = bytes_of(buf, l1, l2, host.v.cmdarg)
-  local fid, old = file_ids[buf], renamed_badges[buf]
+  local fid, old = file_ids[buf], parts.file_badges.renamed_badges[buf]
   if r.spec == files[buf] and (unreadable_selection[buf] or fid and fid.selected) then
     local id, name, anew, key = write_args(buf, false)
     if append then bytes = host.base64_decode(read_own(buf).data or '') .. bytes end
@@ -3572,10 +3498,10 @@ function M._rename_files(ops)
         end
         if rel and host.buf_valid(b) then
           if other or rel == '' then
-            clear_badge(b)
-          elseif badges[b] and op.dst_key and util.startswith(op.dst, op.dst_key) then
+            parts.file_badges.clear_badge(b)
+          elseif parts.file_badges.badges[b] and op.dst_key and util.startswith(op.dst, op.dst_key) then
             local path = op.dst:sub(#op.dst_key + 1) .. rel
-            badges[b].parent = path:match('^(.*)/[^/]*$') or ''
+            parts.file_badges.badges[b].parent = path:match('^(.*)/[^/]*$') or ''
           end
           local old = host.buf_name(b)
           local name
@@ -4069,10 +3995,6 @@ function M._states(buf)
   return out
 end
 
-parts.file_badges.badge_nodes = badge_nodes
-parts.file_badges.clear_badge = clear_badge
-parts.file_badges.renamed_badges = renamed_badges
-parts.file_badges.update_badges = update_badges
 parts.buffer_setup.setup_buffer = setup_buffer
 parts.buffer_setup.unreadable = unreadable
 parts.session.forget_view = function (buf)
@@ -4095,6 +4017,8 @@ parts.directory.rename_moved = rename_moved
 parts.tree.reconcile = reconcile
 parts.save_plan.save_waited = save_waited
 parts.save_plan.waiting = waiting
+parts.file_buffers.renamed_ids = renamed_ids
+parts.file_buffers.unreadable_selection = unreadable_selection
 
 require('goda_filer.host_session')(
   parts.host_session,
@@ -4122,6 +4046,7 @@ require('goda_filer.listing')(
   parts.tree
 )
 require('goda_filer.lsp_attach')(parts.lsp_attach, M, parts.rpc)
+require('goda_filer.badges')(parts.file_badges, M, parts.file_buffers)
 
 M._action_names = parts.tree.action_names
 M._bufs = bufs
