@@ -33,94 +33,6 @@ local parts = {
 
 M._scheme = 'goda-filer:///'
 
--- The requests that name a buffer or an entry of the Go side that was
--- stopped (the others do not need what it knew).
-local of_old = {
-  adopt = true,
-  apply = true,
-  check = true,
-  close = true,
-  discard = true,
-  entries = true,
-  entry = true,
-  expand = true,
-  list = true,
-  plan = true,
-  render = true,
-  root = true
-}
-
--- A backend read or write can wait without g:goda#request_timeout.
-local function call(wait, method, args)
-  if parts.host_session.host_gone() and of_old[method] then
-    error(parts.host_session.restarted, 0)
-  end
-  if parts.host_session.state.saving and method ~= 'cancel' then
-    error('goda-filer: saving, wait for it or cancel it (require("goda_filer").cancel())', 0)
-  end
-  local ok, res = pcall(host.fn['goda_filer#internal#goda#request'], method, args, wait)
-  if ok then
-    parts.host_session.state.hosted = true
-    return res
-  end
-  error(res, 0)
-end
-local function req(method, ...)
-  return call(false, method, { ... })
-end
-
-local function req_wait(method, ...)
-  return call(true, method, { ... })
-end
-
--- The errors of a public function that returns them (quietly()) in place
--- of telling them.
-local collected
-
-local function notify(msg, level)
-  -- An error thrown by a public function names the plugin already.
-  msg = tostring(msg):gsub('^goda%-filer: ', '')
-  if collected and (level or 0) >= host.levels.WARN then
-    table.insert(collected, msg)
-    return
-  end
-  host.notify('goda-filer: ' .. msg, level or host.levels.INFO)
-end
-
--- f(...), with the errors and warnings it would tell returned: its result,
--- or nil and the first of them.
-local function quietly(f, ...)
-  local outer = collected
-  collected = {}
-  local ok, res = pcall(f, ...)
-  local msgs = collected
-  collected = outer
-  if not ok then
-    return nil, (tostring(res):gsub('^goda%-filer: ', ''))
-  end
-  if res == nil and msgs[1] then
-    return nil, msgs[1]
-  end
-  -- Done, with warnings on the way: those are told.
-  for _, m in ipairs(msgs) do
-    notify(m, host.levels.WARN)
-  end
-  return res
-end
-
--- The message of an error of a request: what the Go side said, without the
--- chain of the calls that carried it ("...Error invoking 'filer.read' on
--- channel 4:", from Neovim 0.12 "...Invoking 'filer.read' on channel 4:").
-local function errmsg(e)
-  e = tostring(e)
-  e = e:match(".*[Ii]nvoking '[^']*' on channel %d+:%s*(.*)$") or e
-  e = e:gsub('^Vim:', ''):gsub('^vim/_editor%.lua:%d+: ', ''):gsub('^Vim%(%a+%):', '')
-  -- Where in Vim script it was thrown.
-  e = e:gsub('^command line%.%..-, line %d+: ', ''):gsub('^function .-, line %d+: ', '')
-  e = util.trim(e):gsub('^goda%-filer: ', '')
-  return e
-end
-
 -- Listings (the directories a buffer shows) are made by the Go side in
 -- the background (its request list). One done within LIST_WAIT
 -- milliseconds is the answer of the request, and is shown at once (no
@@ -202,11 +114,11 @@ local function list(buf, kind, args, done, part)
   lists[seq] = l
   args.wait = LIST_WAIT
   args.parts = part ~= nil
-  local ok, res = pcall(req, 'list', seq, buf, kind, args)
+  local ok, res = pcall(parts.rpc.req, 'list', seq, buf, kind, args)
   l.asking = false
   if not ok then
     lists[seq] = nil
-    done(nil, errmsg(res))
+    done(nil, parts.rpc.errmsg(res))
     return true
   end
   if not res.done and not l.early then
@@ -794,7 +706,7 @@ local function recolor()
   local es = edits(true)
   local ok, res = true, { states = {}, problems = {} }
   if #es > 0 or next(problems) then
-    ok, res = pcall(req, 'check', es)
+    ok, res = pcall(parts.rpc.req, 'check', es)
   end
   local by = {}
   for _, e in ipairs(es) do
@@ -922,9 +834,9 @@ local function lsp_server(buf, uri)
   if lsp_addr == false then
     return nil
   end
-  local ok, addr = pcall(req, 'lsp', buf or 0, uri or '', host.fn.getpid())
+  local ok, addr = pcall(parts.rpc.req, 'lsp', buf or 0, uri or '', host.fn.getpid())
   if not ok then
-    notify('no language server: ' .. errmsg(addr), host.levels.WARN)
+    parts.rpc.notify('no language server: ' .. parts.rpc.errmsg(addr), host.levels.WARN)
     lsp_addr = false
     return nil
   end
@@ -1002,7 +914,7 @@ local rename_moved
 -- Said when a read leaves out n entries for their names.
 local function warn_bad(n)
   if (n or 0) > 0 then
-    notify(
+    parts.rpc.notify(
       ('%d entries are not shown: their names are not UTF-8, hold a line break, or are given to two entries of one directory that the backend cannot tell apart'):format(n),
       host.levels.WARN
     )
@@ -1212,7 +1124,7 @@ local function reload(buf, reason, flip_hidden, quiet, sync)
     if err then
       drop_added(buf, l)
       update_modified(buf)
-      notify(err, host.levels.ERROR)
+      parts.rpc.notify(err, host.levels.ERROR)
       loaded(buf, l, err)
       return false
     end
@@ -1236,8 +1148,8 @@ local function reload(buf, reason, flip_hidden, quiet, sync)
     return true
   end
   if sync then
-    local ok, page = pcall(req_wait, 'render', buf, state, reason == 'reload')
-    return finish(ok and page or nil, not ok and errmsg(page) or nil)
+    local ok, page = pcall(parts.rpc.req_wait, 'render', buf, state, reason == 'reload')
+    return finish(ok and page or nil, not ok and parts.rpc.errmsg(page) or nil)
   end
   local result
   -- The dot files shown or hidden: what was read before, read again
@@ -1264,7 +1176,7 @@ end
 local function refresh(buf)
   update_modified(buf)
   if host.bo[buf].modified then
-    notify('save or undo the changes before reading the directory again', host.levels.WARN)
+    parts.rpc.notify('save or undo the changes before reading the directory again', host.levels.WARN)
     return false
   end
   return reload(buf, 'reload')
@@ -1497,7 +1409,7 @@ local function setup_buffer(buf, again)
       -- resets the options of every buffer it had, gone or not.)
       detach_lsp(buf)
       if not parts.host_session.state.saving then
-        pcall(req, 'close', buf)
+        pcall(parts.rpc.req, 'close', buf)
       end
       host.schedule(recolor)
     end
@@ -1643,7 +1555,7 @@ load = function (buf, spec, reason, ready, via)
       if was or l or util.startswith(host.buf_name(buf), 'goda-filer://') then
         unreadable(buf)
       end
-      notify(err, host.levels.ERROR)
+      parts.rpc.notify(err, host.levels.ERROR)
       loaded(buf, l, err)
       if ready then
         ready(nil)
@@ -1729,32 +1641,10 @@ show_opened = function (buf, st, page, was, restored, hidden, reason, merged)
   -- made the root's host now that the Go side knows the buffer.
   if st.adopt then
     st.adopt = nil
-    pcall(req, 'adopt', buf, st.via)
+    pcall(parts.rpc.req, 'adopt', buf, st.via)
   end
   warn_bad(page.root.bad_names)
   read_event(buf, reason or 'open')
-end
-
--- The spec written the one way ("local:~/src" -> "local:/home/me/src"),
--- and what it names: {spec, dir, local_path, nest} (nest: the spec of the
--- root an entry holds itself, not opened here; opening spec shows it, or
--- the root that one holds in turn). nil and
--- an error when it cannot be opened. A spec always names its backend
--- ("domain:path").
-function M.resolve(spec)
-  local ok, out = pcall(req_wait, 'resolve', spec or '')
-  if not ok then
-    return nil, errmsg(out)
-  end
-  return out
-end
-
-local function resolve(spec)
-  local r, err = M.resolve(spec)
-  if not r then
-    notify(err, host.levels.ERROR)
-  end
-  return r
 end
 
 -- The buffer named name exactly (bufnr() would take a part of a name), or
@@ -1786,7 +1676,7 @@ local function bufname(target)
   if type(f) == 'function' then
     local ok, name = pcall(f, util.deepcopy(target))
     if not ok then
-      notify('g:goda_filer_bufname: ' .. errmsg(name), host.levels.ERROR)
+      parts.rpc.notify('g:goda_filer_bufname: ' .. parts.rpc.errmsg(name), host.levels.ERROR)
     elseif type(name) == 'string' and name ~= '' then
       return name
     end
@@ -1990,7 +1880,7 @@ local function read_in(buf, spec, name, ready)
   local via = bufs[buf] and bufs[buf].via
   local old = host.buf_name(buf)
   if was then
-    pcall(req, 'close', buf)
+    pcall(parts.rpc.req, 'close', buf)
     host.bo[buf].modifiable = true
   end
   local function rename(to, from)
@@ -2055,13 +1945,13 @@ local function open_dir(spec, opts, moving, ready)
     end
   end
   opts = opts or {}
-  local r = resolve(spec)
+  local r = parts.rpc.resolve_or_notify(spec)
   if not r then
     return nil
   end
   spec = r.spec
   if not r.dir then
-    notify(spec .. (r.exists and ' is not a directory' or ': no such directory'), host.levels.ERROR)
+    parts.rpc.notify(spec .. (r.exists and ' is not a directory' or ': no such directory'), host.levels.ERROR)
     return nil
   end
   if opts.buf then
@@ -2072,10 +1962,10 @@ local function open_dir(spec, opts, moving, ready)
       end
       update_modified(buf)
       if host.bo[buf].modified then
-        notify('save or undo the changes before reading another directory in this buffer', host.levels.WARN)
+        parts.rpc.notify('save or undo the changes before reading another directory in this buffer', host.levels.WARN)
         return nil
       end
-      pcall(req, 'close', buf)
+      pcall(parts.rpc.req, 'close', buf)
       host.bo[buf].modifiable = true
       local was, via = bufs[buf].spec, bufs[buf].via
       return load(buf, spec, nil, function (b)
@@ -2104,7 +1994,7 @@ local function open_dir(spec, opts, moving, ready)
         -- in the background, as it may open roots (the parent asks).
         if r.nest and st.spec == r.nest then
           st.via = spec
-          pcall(req, 'adopt', b, spec)
+          pcall(parts.rpc.req, 'adopt', b, spec)
         end
         revalidate(b)
         if not loading[b] then
@@ -2158,7 +2048,7 @@ end
 -- Returns the buffer, or nil and the error (not told: goda_filer#open()
 -- and the maps tell it).
 function M.open(spec, opts)
-  return quietly(open_dir, spec, opts, false)
+  return parts.rpc.quietly(open_dir, spec, opts, false)
 end
 
 -- Go to the directory spec from the filer of the current window (<CR>, the
@@ -2258,10 +2148,6 @@ local function shown_of(real, hidden)
   return out, { real = real, hidden = hidden, line = line }
 end
 
-local function warn(msg)
-  notify(msg, host.levels.WARN)
-end
-
 -- Put the lines read under a directory opened (set below).
 local put_expanded
 
@@ -2278,21 +2164,21 @@ local function expand(buf, lnum, p, deep, sync, ready)
   local st = bufs[buf]
   local s, err = current(buf)
   if not s then
-    notify(err, host.levels.ERROR)
+    parts.rpc.notify(err, host.levels.ERROR)
     return out(false)
   end
   local bi = find(s.lines, p.id)
   local _, n = find(lines_of(buf), p.id)
   if not bi then
-    warn(p.name .. '/ is not on the disk yet: save first')
+    parts.rpc.warn(p.name .. '/ is not on the disk yet: save first')
     return out(false)
   elseif n > 1 then
-    warn(p.name .. '/ is on ' .. n .. ' lines: save first')
+    parts.rpc.warn(p.name .. '/ is on ' .. n .. ' lines: save first')
     return out(false)
   end
   local bp = view.parse(s.lines[bi])
   if subtree(s.lines, bi, bp.indent) > bi then
-    warn('the lines in ' .. p.name .. '/ were deleted: save or undo first')
+    parts.rpc.warn('the lines in ' .. p.name .. '/ were deleted: save or undo first')
     return out(false)
   end
   local exp_was = s.exp[p.id]
@@ -2326,7 +2212,7 @@ local function expand(buf, lnum, p, deep, sync, ready)
         set_base(buf, now, st.base.hidden, bl)
       end
       update_modified(buf)
-      notify(e, host.levels.ERROR)
+      parts.rpc.notify(e, host.levels.ERROR)
       loaded(buf, l, e)
       return out(false)
     end
@@ -2356,8 +2242,8 @@ local function expand(buf, lnum, p, deep, sync, ready)
     return out(true)
   end
   if sync then
-    local ok, res = pcall(req_wait, 'expand', buf, p.id, depth, state, deep and true or false)
-    return finish(ok and res or nil, not ok and errmsg(res) or nil)
+    local ok, res = pcall(parts.rpc.req_wait, 'expand', buf, p.id, depth, state, deep and true or false)
+    return finish(ok and res or nil, not ok and parts.rpc.errmsg(res) or nil)
   end
   local args = { id = p.id, depth = depth, state = state, deep = deep and true or false, kept = true }
   local function part(lines, ordered)
@@ -2502,7 +2388,7 @@ reconcile = function (buf, o)
       table.insert(names, view.parse(btext[id]).name)
     end
     table.sort(names)
-    notify(
+    parts.rpc.notify(
       ('%s: gone on its backend, but edited here: %s (the save fails on them: undo or delete them)'):format(
         st.spec, table.concat(names, ', ')
       ), host.levels.WARN
@@ -2678,11 +2564,11 @@ end
 local function collapse(buf, lnum, p, all)
   local s, err = current(buf)
   if not s then
-    return notify(err, host.levels.ERROR)
+    return parts.rpc.notify(err, host.levels.ERROR)
   end
   local last, bi = closable(lines_of(buf), lnum, p, s.lines)
   if not last then
-    return warn('the lines in ' .. p.name .. '/ were edited: save or undo them first')
+    return parts.rpc.warn('the lines in ' .. p.name .. '/ were edited: save or undo them first')
   end
   close(buf, s, { [lnum] = { p = p, last = last, bi = bi } }, all)
 end
@@ -2698,13 +2584,13 @@ local function open_file_buffer(spec, local_path, expected)
   local target = { spec = spec, dir = false, local_path = local_path, n = 1 }
   local name = bufname(target)
   if local_path and not M._spec_of_name(name) then
-    if expected then return warn('cannot verify the selected entry through a local path') end
+    if expected then return parts.rpc.warn('cannot verify the selected entry through a local path') end
     host.cmd('edit ' .. host.fn.fnameescape(name))
     return host.current_buf()
   end
   local buf = buf_named(name)
   if expected and buf and not prepare_selection(buf, spec, expected) then
-    return warn('cannot verify the entry in ' .. name)
+    return parts.rpc.warn('cannot verify the entry in ' .. name)
   end
   local prev, alt = host.current_buf(), host.fn.bufnr('#')
   local made = not buf
@@ -2725,7 +2611,7 @@ local function open_file_buffer(spec, local_path, expected)
   end)
   pending_selection[buf] = nil
   if not ok or not opened then
-    if not ok then warn(errmsg(opened)) end
+    if not ok then parts.rpc.warn(parts.rpc.errmsg(opened)) end
     if host.buf_valid(prev) and prev ~= buf then
       host.cmd('keepalt buffer ' .. prev)
       if alt > 0 and host.buf_valid(alt) then
@@ -2752,7 +2638,7 @@ local function open_entry(e)
     -- read (show_opened), and its parent is the parent of the entry.
     return move(e.spec)
   end
-  if e.identity_pending then return warn('refresh the filer to identify the moved entry') end
+  if e.identity_pending then return parts.rpc.warn('refresh the filer to identify the moved entry') end
   local expected
   if e.entry_id and e.entry_id ~= '' then
     expected = { key = e.domain .. ':' .. e.key, id = e.entry_id }
@@ -2761,9 +2647,9 @@ local function open_entry(e)
 end
 
 local function entry(id)
-  local ok, e = pcall(req, 'entry', id)
+  local ok, e = pcall(parts.rpc.req, 'entry', id)
   if not ok then
-    notify(errmsg(e), host.levels.ERROR)
+    parts.rpc.notify(parts.rpc.errmsg(e), host.levels.ERROR)
     return nil
   end
   return e
@@ -2807,7 +2693,7 @@ function M.entry(buf, lnum)
   if not p.id then
     return nil
   end
-  local ok, e = pcall(req, 'entry', p.id)
+  local ok, e = pcall(parts.rpc.req, 'entry', p.id)
   if not ok then
     return nil
   end
@@ -2840,7 +2726,7 @@ function M.entries(buf)
       lnums[#ids] = i
     end
   end
-  local ok, es = pcall(req, 'entries', ids)
+  local ok, es = pcall(parts.rpc.req, 'entries', ids)
   if not ok then
     return {}
   end
@@ -2899,7 +2785,7 @@ function actions.toggle_or_open()
   local meta = st.meta[p.id]
   if meta and (meta.type == 'dir' or meta.linkdir) then
     if loading[buf] then
-      return warn('the directory is being read: wait for it')
+      return parts.rpc.warn('the directory is being read: wait for it')
     end
     if is_open(buf, lnum, p) then
       collapse(buf, lnum, p)
@@ -3056,7 +2942,7 @@ function actions.collapse_all()
   local buf = host.current_buf()
   local s, err = current(buf)
   if not s then
-    return notify(err, host.levels.ERROR)
+    return parts.rpc.notify(err, host.levels.ERROR)
   end
   local text = lines_of(buf)
   local dirs, left, any = {}, {}, false
@@ -3079,7 +2965,7 @@ function actions.collapse_all()
     close(buf, s, dirs, true)
   end
   if #left > 0 then
-    warn('left open, with edits inside: ' .. table.concat(left, ' '))
+    parts.rpc.warn('left open, with edits inside: ' .. table.concat(left, ' '))
   end
 end
 
@@ -3089,7 +2975,7 @@ function actions.parent()
   -- The parent as the Go side has it now: an entry that holds the root
   -- (entered or expanded since it was read) is its host.
   local root = st.root
-  local ok, now = pcall(req, 'root', buf)
+  local ok, now = pcall(parts.rpc.req, 'root', buf)
   if ok and type(now) == 'table' and root and now.spec == root.spec then
     root = now
   end
@@ -3108,7 +2994,7 @@ function actions.toggle_hidden()
   local buf = host.current_buf()
   update_modified(buf)
   if host.bo[buf].modified then
-    return warn('save or undo the changes before showing or hiding dot files')
+    return parts.rpc.warn('save or undo the changes before showing or hiding dot files')
   end
   reload(buf, 'hidden', true)
 end
@@ -3120,11 +3006,11 @@ function actions.system_open()
   local e = p.id and entry(p.id)
   local path = e and e.local_path or (not p.id and bufs[buf].root.local_path)
   if not path then
-    return warn((e and e.spec or bufs[buf].root.spec) .. ' has no local path to open (see :help goda-filer-mount)')
+    return parts.rpc.warn((e and e.spec or bufs[buf].root.spec) .. ' has no local path to open (see :help goda-filer-mount)')
   end
   local _, e = host.open_external(path)
   if e then
-    warn(tostring(e))
+    parts.rpc.warn(tostring(e))
   end
 end
 
@@ -3154,7 +3040,7 @@ local function after_save(done)
       else
         -- Where it is now (the save may have moved it), as the Go side has it.
         local st = bufs[buf]
-        local okr, root = pcall(req, 'root', buf)
+        local okr, root = pcall(parts.rpc.req, 'root', buf)
         if okr and root.spec and root.spec ~= st.spec then
           st.spec = root.spec
           st.root = root
@@ -3272,10 +3158,10 @@ local function finish_save(res, err)
   host.echo('')
   after_save(res ~= nil and res.ok and not (err and err ~= ''))
   if err and err ~= '' then
-    notify(err, host.levels.ERROR)
+    parts.rpc.notify(err, host.levels.ERROR)
   elseif s and s.told and res and res.ok then
     -- Its start was told: so is its end.
-    notify(('saved: %d changes'):format(s.total), host.levels.INFO)
+    parts.rpc.notify(('saved: %d changes'):format(s.total), host.levels.INFO)
   end
   local ops = res and res.ops or {}
   M._rename_buffers(ops)
@@ -3308,7 +3194,7 @@ local function finish_save(res, err)
       end
     end
     if other then
-      notify(
+      parts.rpc.notify(
         ('saved; E162: No write since last change for buffer "%s"'):format(
           other.name ~= '' and other.name or '[No Name]'
         ), host.levels.WARN
@@ -3316,7 +3202,7 @@ local function finish_save(res, err)
     else
       local ok, e = pcall(host.cmd, s.quit)
       if not ok then
-        notify('saved; ' .. errmsg(e), host.levels.WARN)
+        parts.rpc.notify('saved; ' .. parts.rpc.errmsg(e), host.levels.WARN)
       end
     end
   end
@@ -3377,7 +3263,7 @@ function M._rename_buffers(ops)
               if not host.bo[b].modified then
                 host.cmd('silent! keepalt keepjumps edit!')
               else
-                notify(
+                parts.rpc.notify(
                   ('%s moved to %s with changes: :write! saves them there'):format(
                     op.src_local .. rel, op.dst_local .. rel
                   ), host.levels.WARN
@@ -3403,7 +3289,7 @@ local function ask_first(plan)
   if type(c) == 'function' then
     local ok, yes = pcall(c, util.deepcopy(plan))
     if not ok then
-      notify('g:goda_filer_confirm: ' .. errmsg(yes), host.levels.ERROR)
+      parts.rpc.notify('g:goda_filer_confirm: ' .. parts.rpc.errmsg(yes), host.levels.ERROR)
       return true
     end
     -- (0 is false, as a Funcref of Vim script answers)
@@ -3415,9 +3301,9 @@ end
 -- Apply plan in the background: the filer buffers cannot be changed until
 -- it is done (finish_save), and :write in one says so.
 local function apply(plan, quit, win)
-  local ok, err = pcall(req, 'apply', plan.id)
+  local ok, err = pcall(parts.rpc.req, 'apply', plan.id)
   if not ok then
-    notify(errmsg(err), host.levels.ERROR)
+    parts.rpc.notify(parts.rpc.errmsg(err), host.levels.ERROR)
     return after_save()
   end
   local s = { id = plan.id, quit = quit, win = win, bufs = plan.bufs, done = 0, total = #plan.ops }
@@ -3431,7 +3317,7 @@ local function apply(plan, quit, win)
   host.defer(TELL_SAVE, function ()
     if parts.host_session.state.saving == s then
       s.told = true
-      notify(('saving: %d changes…'):format(s.total), host.levels.INFO)
+      parts.rpc.notify(('saving: %d changes…'):format(s.total), host.levels.INFO)
     end
   end)
 end
@@ -3471,9 +3357,9 @@ save = function (quit, win)
   end
   this_tick = true
   host.schedule(function () this_tick = false end)
-  local ok, plan = pcall(req_wait, 'plan', es)
+  local ok, plan = pcall(parts.rpc.req_wait, 'plan', es)
   if not ok then
-    error('goda-filer: ' .. errmsg(plan), 0)
+    error('goda-filer: ' .. parts.rpc.errmsg(plan), 0)
   end
   if plan.problems then
     -- Not saved: shown on their lines (the Go side keeps what only a plan
@@ -3482,7 +3368,7 @@ save = function (quit, win)
     error('goda-filer: not saved: ' .. plan.message, 0)
   end
   if #plan.ops == 0 then
-    pcall(req, 'discard', plan.id)
+    pcall(parts.rpc.req, 'discard', plan.id)
     after_save()
     if quit then
       host.schedule(function ()
@@ -3505,13 +3391,13 @@ save = function (quit, win)
       if yes then
         apply(plan, quit, win)
       else
-        pcall(req, 'discard', plan.id)
+        pcall(parts.rpc.req, 'discard', plan.id)
       end
     end)
     if not asked then
       pending = false
-      pcall(req, 'discard', plan.id)
-      notify(errmsg(err), host.levels.ERROR)
+      pcall(parts.rpc.req, 'discard', plan.id)
+      parts.rpc.notify(parts.rpc.errmsg(err), host.levels.ERROR)
     end
   end)
 end
@@ -3520,7 +3406,7 @@ end
 -- and its quit with it (:wq).
 wait_save = function (buf)
   waiting[buf] = { quit = quitting, win = host.current_win() }
-  notify(('%s is being read: saved once it is'):format(bufs[buf].spec), host.levels.INFO)
+  parts.rpc.notify(('%s is being read: saved once it is'):format(bufs[buf].spec), host.levels.INFO)
 end
 
 -- The save asked in buf while it was being read, now that it is (from
@@ -3541,11 +3427,11 @@ save_waited = function (buf)
     return
   end
   if w.failed then
-    return notify(('%s not saved: it could not be read'):format(st.spec), host.levels.WARN)
+    return parts.rpc.notify(('%s not saved: it could not be read'):format(st.spec), host.levels.WARN)
   end
   local ok, e = pcall(save, w.quit or false, w.win)
   if not ok then
-    notify(errmsg(e), host.levels.ERROR)
+    parts.rpc.notify(parts.rpc.errmsg(e), host.levels.ERROR)
   end
 end
 
@@ -3563,7 +3449,7 @@ function M.cancel()
   if not parts.host_session.state.saving then
     return had
   end
-  pcall(req, 'cancel', parts.host_session.state.saving.id)
+  pcall(parts.rpc.req, 'cancel', parts.host_session.state.saving.id)
   return true
 end
 
@@ -3719,9 +3605,9 @@ local function read_own(buf, expected)
   expected = expected or fid and fid.selected and fid
   if not expected then
     if unreadable_selection[buf] then error('open the destination by its filer line first', 0) end
-    return req_wait('read', files[buf])
+    return parts.rpc.req_wait('read', files[buf])
   end
-  local file = req_wait('read', files[buf], expected.key, expected.id)
+  local file = parts.rpc.req_wait('read', files[buf], expected.key, expected.id)
   if file.id ~= expected.id or file.key ~= expected.key then
     error('cannot verify the selected entry', 0)
   end
@@ -3745,7 +3631,7 @@ local function read_file(buf, cmdarg, expected, installing)
     file = { data = '', read_only = false, path = spec:match('[^/:]*$') }
     host.echo(('"%s" [New]'):format(host.buf_name(buf)))
   elseif not ok then
-    notify(errmsg(file), host.levels.ERROR)
+    parts.rpc.notify(parts.rpc.errmsg(file), host.levels.ERROR)
     return false
   end
   if installing then installing() end
@@ -3857,7 +3743,7 @@ local function read_selected(buf, cmdarg, expected, before, unloaded)
     end
     bo.readonly, bo.modifiable, bo.modified = before.readonly, before.modifiable, before.modified
   end
-  if not ok then notify(errmsg(done), host.levels.ERROR) end
+  if not ok then parts.rpc.notify(parts.rpc.errmsg(done), host.levels.ERROR) end
   return false
 end
 
@@ -3907,9 +3793,9 @@ local function write_file(buf, cmdarg, anew)
   end)
   local bytes = bytes_of(buf, 1, host.line_count(buf), cmdarg)
   check_write_binding(buf, binding)
-  local ok, res = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes), write_args(buf, anew))
+  local ok, res = pcall(parts.rpc.req_wait, 'write', files[buf], host.base64_encode(bytes), write_args(buf, anew))
   if not ok then
-    error('goda-filer: ' .. errmsg(res), 0)
+    error('goda-filer: ' .. parts.rpc.errmsg(res), 0)
   end
   file_ids[buf] = id_of(res, file_ids[buf]) or file_ids[buf]
   fresh[buf] = nil
@@ -4036,15 +3922,15 @@ open_file = function (spec, opts, expected)
   end
   local r, err = M.resolve(spec)
   if not r then
-    notify(err, host.levels.ERROR)
+    parts.rpc.notify(err, host.levels.ERROR)
     return nil
   end
   if not r.exists and not buf then
-    notify(r.spec .. ': no such file', host.levels.ERROR)
+    parts.rpc.notify(r.spec .. ': no such file', host.levels.ERROR)
     return nil
   end
   if r.dir then
-    notify(r.spec .. ' is a directory: open() it', host.levels.ERROR)
+    parts.rpc.notify(r.spec .. ' is a directory: open() it', host.levels.ERROR)
     return nil
   end
   if not buf then
@@ -4071,7 +3957,7 @@ open_file = function (spec, opts, expected)
       pcall(host.del_augroup, 'goda_filer_file_' .. buf)
       clear_badge(buf)
       files[buf], fresh[buf], file_ids[buf], unreadable_selection[buf] = nil, nil, nil, nil
-      if not ok then notify(errmsg(attached), host.levels.ERROR) end
+      if not ok then parts.rpc.notify(parts.rpc.errmsg(attached), host.levels.ERROR) end
       return nil
     end
   else
@@ -4153,7 +4039,7 @@ attach = function (buf)
     return function (ev)
       local ok, e = pcall(f, ev)
       if not ok then
-        write_error(errmsg(e))
+        write_error(parts.rpc.errmsg(e))
       end
     end
   end
@@ -4173,7 +4059,7 @@ attach = function (buf)
               unreadable_selection[buf] = saved.blocked or saved.replaced
               if unreadable_selection[buf] then
                 clear_badge(buf)
-                notify('reread the selected file before editing its contents', host.levels.WARN)
+                parts.rpc.notify('reread the selected file before editing its contents', host.levels.WARN)
               else
                 badge_nodes[buf] = saved.node
                 set_badge(buf, saved.item)
@@ -4200,9 +4086,9 @@ attach = function (buf)
         if host.v.cmdbang ~= 1 then
           error('E140: Use ! to write partial buffer', 0)
         end
-        local ok, res = pcall(req_wait, 'write', files[buf], host.base64_encode(bytes_of(buf, l1, l2, host.v.cmdarg)), write_args(buf, false))
+        local ok, res = pcall(parts.rpc.req_wait, 'write', files[buf], host.base64_encode(bytes_of(buf, l1, l2, host.v.cmdarg)), write_args(buf, false))
         if not ok then
-          error(errmsg(res), 0)
+          error(parts.rpc.errmsg(res), 0)
         end
         file_ids[buf] = id_of(res, file_ids[buf]) or file_ids[buf]
         return
@@ -4232,7 +4118,7 @@ attach = function (buf)
       local saved = renamed_badges[buf]
       if spec and not r and (unreadable_selection[buf] or fid and fid.selected or saved and (saved.protected or saved.blocked)) then
         if not previous_name or not set_name(buf, previous_name, true) then unreadable_selection[buf] = true end
-        notify('cannot resolve that backend name; the selected write remains guarded', host.levels.WARN)
+        parts.rpc.notify('cannot resolve that backend name; the selected write remains guarded', host.levels.WARN)
         return
       end
       if r and not r.dir and not r.local_path then
@@ -4249,7 +4135,7 @@ attach = function (buf)
               if placeholder and placeholder ~= buf and not files[placeholder] and not host.buf_loaded(placeholder) then
                 pcall(host.wipe_buf, placeholder)
               end
-              notify('the buffer contains another file; open the selected file from its filer line', host.levels.WARN)
+              parts.rpc.notify('the buffer contains another file; open the selected file from its filer line', host.levels.WARN)
               return
             end
           end
@@ -4257,7 +4143,7 @@ attach = function (buf)
           unreadable_selection[buf] = saved and (saved.blocked or saved.replaced)
           if unreadable_selection[buf] then
             clear_badge(buf)
-            notify('reread the selected file before editing its contents', host.levels.WARN)
+            parts.rpc.notify('reread the selected file before editing its contents', host.levels.WARN)
           else
             badge_nodes[buf] = saved and saved.node
             set_badge(buf, saved and saved.item)
@@ -4310,17 +4196,17 @@ write_to = function (buf, spec, l1, l2, append)
   if r.spec == files[buf] and (unreadable_selection[buf] or fid and fid.selected) then
     local id, name, anew, key = write_args(buf, false)
     if append then bytes = host.base64_decode(read_own(buf).data or '') .. bytes end
-    local res = req_wait('write', r.spec, host.base64_encode(bytes), id, name, anew, key)
+    local res = parts.rpc.req_wait('write', r.spec, host.base64_encode(bytes), id, name, anew, key)
     return r, id_of(res, fid)
   elseif r.spec == renamed[buf] and old and (old.protected or old.blocked) then
     error('return to the selected file and reread it before writing to it', 0)
   end
   if append and r.exists then
-    bytes = host.base64_decode(req_wait('read', r.spec).data or '') .. bytes
+    bytes = host.base64_decode(parts.rpc.req_wait('read', r.spec).data or '') .. bytes
   end
-  local ok, res = pcall(req_wait, 'write', r.spec, host.base64_encode(bytes))
+  local ok, res = pcall(parts.rpc.req_wait, 'write', r.spec, host.base64_encode(bytes))
   if not ok then
-    error(errmsg(res), 0)
+    error(parts.rpc.errmsg(res), 0)
   end
   return r, id_of(res)
 end
@@ -4370,7 +4256,7 @@ function M._write(buf, name, l1, l2, append)
     end
   end)
   if not ok then
-    write_error(errmsg(e))
+    write_error(parts.rpc.errmsg(e))
   end
 end
 
@@ -4469,7 +4355,7 @@ function M._local_to_backend(ops)
           name = host.normalize(name)
           local rel = real == from and '' or (util.startswith(real, from .. '/') and real:sub(#from + 1))
           if rel and host.bo[b].modified then
-            notify(
+            parts.rpc.notify(
               ('%s moved to %s with changes: :saveas! %s%s saves them there'):format(
                 op.src_local .. rel, op.dst .. rel, M._scheme, op.dst .. rel
               ), host.levels.WARN
@@ -4497,7 +4383,7 @@ function M._local_to_backend(ops)
 end
 
 function M.open_file(spec, opts)
-  return quietly(open_file, spec, opts)
+  return parts.rpc.quietly(open_file, spec, opts)
 end
 
 -- The result of M[name](...) and its error, as a list for Vim script
@@ -4533,7 +4419,7 @@ function M._read(buf)
   end
   local r, err = M.resolve(spec)
   if not r then
-    notify(err, host.levels.ERROR)
+    parts.rpc.notify(err, host.levels.ERROR)
     return true
   end
   local origin = M._selected_origin(buf, r.spec)
@@ -4541,7 +4427,7 @@ function M._read(buf)
     if origin.id and origin.key and not r.dir and not r.local_path then
       open_file(r.spec, { buf = buf, cmdarg = host.v.cmdarg }, { id = origin.id, key = origin.key })
     else
-      notify('open the selected destination from its filer line', host.levels.ERROR)
+      parts.rpc.notify('open the selected destination from its filer line', host.levels.ERROR)
     end
     return true
   end
@@ -4593,14 +4479,14 @@ function M._file_read(name, cmdarg)
   local spec = M._spec_of_name(name)
   local r, err = M.resolve(spec or '')
   if not r then
-    return notify(err, host.levels.ERROR)
+    return parts.rpc.notify(err, host.levels.ERROR)
   end
   if r.dir then
-    return notify(r.spec .. ' is a directory', host.levels.ERROR)
+    return parts.rpc.notify(r.spec .. ' is a directory', host.levels.ERROR)
   end
-  local ok, file = pcall(req_wait, 'read', r.spec)
+  local ok, file = pcall(parts.rpc.req_wait, 'read', r.spec)
   if not ok then
-    return notify(errmsg(file), host.levels.ERROR)
+    return parts.rpc.notify(parts.rpc.errmsg(file), host.levels.ERROR)
   end
   read_bytes(host.base64_decode(file.data or ''), host.fn.line("'["), false, cmdarg)
 end
@@ -4786,7 +4672,7 @@ function M._vias(vias)
     if via and not st.via then
       st.via = via
       if st.opened then
-        pcall(req, 'adopt', b, via)
+        pcall(parts.rpc.req, 'adopt', b, via)
       else
         st.adopt = true
       end
@@ -4914,16 +4800,16 @@ function M.run(name, buf)
     return
   end
   if parts.host_session.host_gone() then
-    return warn((parts.host_session.restarted:gsub('^goda%-filer: ', '')))
+    return parts.rpc.warn((parts.host_session.restarted:gsub('^goda%-filer: ', '')))
   end
   if parts.host_session.state.saving then
-    return warn('a save is being done: wait for it, or cancel it (require("goda_filer").cancel())')
+    return parts.rpc.warn('a save is being done: wait for it, or cancel it (require("goda_filer").cancel())')
   end
   -- Being read: the lines that came are entries, but what is shown does
   -- not change until it is read (a directory opened or closed, the dot
   -- files, a reading again).
   if loading[buf] and not (while_read[name] and bufs[buf].root) then
-    return warn('the directory is being read: wait for it')
+    return parts.rpc.warn('the directory is being read: wait for it')
   end
   if buf == host.current_buf() then
     return f()
@@ -4950,7 +4836,6 @@ function M._states(buf)
   return out
 end
 
-parts.rpc.notify = notify
 parts.listing.drop_lists = drop_lists
 parts.listing.load = load
 parts.listing.stop_loading = stop_loading
@@ -4971,16 +4856,21 @@ require('goda_filer.host_session')(
   parts.rpc,
   parts.save_plan
 )
+require('goda_filer.rpc')(parts.rpc, M, parts.host_session)
 
 M._action_names = parts.tree.action_names
 M._bufs = bufs
 M._file_ids = file_ids
 M._files = files
 M._host_gone = parts.host_session.host_gone
-M._quietly = quietly
+M._quietly = parts.rpc.quietly
 
 function M._rehost()
   return parts.host_session.rehost()
+end
+
+function M.resolve(spec)
+  return parts.rpc.resolve(spec)
 end
 
 return M
