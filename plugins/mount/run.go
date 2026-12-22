@@ -274,14 +274,7 @@ loop:
 			if u := time.Unix(0, f.used.Load()); u.After(last) {
 				last = u
 			}
-			b := 0
-			if busy {
-				b = 1
-			}
-			if s := fmt.Sprintf("busy %d %d\n", b, last.Unix()); s != lastStatus {
-				_ = os.WriteFile(filepath.Join(state, statusFile), []byte(s), 0o600)
-				lastStatus = s
-			}
+			lastStatus = writeStatus(state, lastStatus, busy, last)
 			if !held(state, busy, last, now) {
 				break loop
 			}
@@ -296,6 +289,22 @@ loop:
 	if err := Clean(state); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
+}
+
+// Cache only a successful write. A failed write may have truncated the file,
+// so even a return to the previous status must write it again.
+func writeStatus(state, previous string, busy bool, last time.Time) string {
+	b := 0
+	if busy {
+		b = 1
+	}
+	status := fmt.Sprintf("busy %d %d\n", b, last.Unix())
+	if status != previous {
+		if err := os.WriteFile(filepath.Join(state, statusFile), []byte(status), 0o600); err != nil {
+			return ""
+		}
+	}
+	return status
 }
 
 // held releases the holds that are over, and says whether one is left.

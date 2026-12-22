@@ -293,3 +293,20 @@ func TestList(t *testing.T) {
 	}
 	gone(t, state, 10*time.Second)
 }
+
+func TestStatusRetry(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	last := time.Unix(123, 0)
+	cached := writeStatus(state, "busy 1 123\n", false, last)
+	if cached != "" {
+		t.Fatalf("cached after failed write: %q", cached)
+	}
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cached = writeStatus(state, cached, false, last)
+	data, err := os.ReadFile(filepath.Join(state, statusFile))
+	if err != nil || string(data) != "busy 0 123\n" || cached != string(data) {
+		t.Fatalf("retry: cache %q, file %q, error %v", cached, data, err)
+	}
+}
