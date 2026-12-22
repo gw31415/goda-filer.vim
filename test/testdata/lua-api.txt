@@ -1,12 +1,13 @@
 goda_filer module
 goda_filer._action_names field
+goda_filer._adopted(buf, root)
 goda_filer._applied(id, res, err)
 goda_filer._both(name, ...)
 goda_filer._bufs field
 goda_filer._file_ids field
 goda_filer._file_read(name, cmdarg)
 goda_filer._files field
-goda_filer._host_gone()
+goda_filer._host_gone field
 goda_filer._indent(lnum)
 goda_filer._listed(seq, res, err)
 goda_filer._listed_part(seq, p)
@@ -14,16 +15,23 @@ goda_filer._local_to_backend(ops)
 goda_filer._marks(updates)
 goda_filer._problems(buf)
 goda_filer._progress(id, done, total, op)
-goda_filer._quietly(f, ...)
+goda_filer._quietly field
 goda_filer._read(buf)
 goda_filer._rehost()
 goda_filer._rename_buffers(ops)
 goda_filer._rename_files(ops)
-goda_filer._restore()
+goda_filer._require_origin_binding(buf, spec)
+goda_filer._restore(state)
 goda_filer._scheme field
+goda_filer._selected_origin(buf, spec)
+goda_filer._session_state()
 goda_filer._spec_of_name(name)
 goda_filer._states(buf)
+goda_filer._vias(vias)
 goda_filer._write(buf, name, l1, l2, append)
+goda_filer.badges module
+goda_filer.buffer_setup module
+goda_filer.buffer_state module
 goda_filer.cancel()
 goda_filer.config module
 goda_filer.config.get(name)
@@ -32,12 +40,17 @@ goda_filer.confirm module
 goda_filer.confirm.answer(yes)
 goda_filer.confirm.ask(plan, cb)
 goda_filer.confirm.report(res)
+goda_filer.directory module
 goda_filer.entries(buf)
 goda_filer.entry(buf, lnum)
+goda_filer.file_buffers module
 goda_filer.history module
 goda_filer.history.rebuild(buf, change, holds)
+goda_filer.host_session module
 goda_filer.info(buf)
 goda_filer.label(buf, lnum)
+goda_filer.listing module
+goda_filer.lsp_attach module
 goda_filer.lsp_info()
 goda_filer.merge module
 goda_filer.merge.apply(text, ch)
@@ -61,15 +74,19 @@ goda_filer.plugin.with(cap)
 goda_filer.plugins.git module
 goda_filer.plugins.git.highlights field
 goda_filer.resolve(spec)
+goda_filer.rpc module
 goda_filer.run(name, buf)
+goda_filer.save_plan module
 goda_filer.saving()
+goda_filer.session module
 goda_filer.set_label(buf, lnum, text)
 goda_filer.status()
+goda_filer.tree module
 goda_filer.view module
-goda_filer.view.cursor_to_name(buf, name, meta)
+goda_filer.view.cursor_to_name(buf, name, meta, id)
 goda_filer.view.decorate(buf, st)
 goda_filer.view.decorate_later(buf, st)
-goda_filer.view.empty_text(hidden)
+goda_filer.view.empty_text(hidden, bad)
 goda_filer.view.highlights()
 goda_filer.view.parse(line)
 goda_filer.view.replace(buf, texts)

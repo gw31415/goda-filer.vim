@@ -162,7 +162,9 @@ local vars = {
 -- Neovim remembers local options for each buffer in each window.
 -- Release only the exact value we installed, even after switching back.
 local labels, installed, overrides = {}, {}, {}
-local badge_group, setting
+local badge_group
+---@type integer? The window whose winbar is being set here.
+local setting
 
 -- Neovim copies the option's setter together with its value, even when
 -- a hidden buffer reappears in a different split. Remember exact pairs.
