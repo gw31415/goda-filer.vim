@@ -201,10 +201,13 @@ func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spe
 	// Freshness over silence: a mount is a window on a tree that the filer
 	// and other tools also change, so directory listings and attributes
 	// are re-read after a second, changes are not polled for, and a closed
-	// file is written back at once instead of after the default delay.
+	// file is written back soon instead of after the default delay. Not at
+	// once: many applications save by writing a temporary file and renaming
+	// it over the file, and a rename while the VFS uploads the temporary file
+	// is lost (the upload keeps the old name). A rename restarts the delay.
 	vopt.DirCacheTime = fs.Duration(time.Second)
 	vopt.PollInterval = fs.Duration(0)
-	vopt.WriteBack = fs.Duration(0)
+	vopt.WriteBack = fs.Duration(500 * time.Millisecond)
 	vopt.ReadAhead = fs.SizeSuffix(1024 * 1024)
 	vopt.ReadOnly = readOnly(r.B)
 	mopt := mountlib.Opt
@@ -219,6 +222,10 @@ func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spe
 		return fmt.Errorf("%s: %w", spec, err)
 	}
 	ok = true
+	// Caught before anyone is told that it is ready: a signal that comes
+	// right after would end the process and leave the mount behind.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	if err := touch(filepath.Join(state, readyFile)); err != nil {
 		_ = m.Unmount()
 		ok = false
@@ -231,7 +238,7 @@ func run(backends map[string]backend.Opener, trashes []plugins.Trash, state, spe
 		_ = unix.Dup2(int(l.Fd()), 1)
 		_ = unix.Dup2(int(l.Fd()), 2)
 	}
-	serve(state, m, f)
+	serve(state, m, f, sig)
 	return nil
 }
 
@@ -244,11 +251,9 @@ func readOnly(b backend.Backend) bool {
 	return !w || b.Info().Labeled || editor
 }
 
-// serve keeps the mount until its holds are released, a signal comes, or
+// serve keeps the mount until its holds are released, a signal comes on sig, or
 // it is unmounted from outside; then unmounts it and removes the state.
-func serve(state string, m *mountlib.MountPoint, f *bfs) {
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+func serve(state string, m *mountlib.MountPoint, f *bfs, sig <-chan os.Signal) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	last := time.Now()
