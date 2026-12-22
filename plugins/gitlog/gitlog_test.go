@@ -46,7 +46,11 @@ func write(t *testing.T, dir, p, text string) {
 // old/d.txt deleted, new.txt added), tagged v1.
 func repo(t *testing.T) (dir, first, second string) {
 	t.Helper()
-	dir = t.TempDir()
+	// Git names a work tree by its real path (on macOS /var is a link).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	run(t, dir, "init", "-q", "-b", "main")
 	for _, p := range []string{"a.txt", "b.txt", "sub/c.txt", "old/d.txt"} {
 		write(t, dir, p, p+"\n")

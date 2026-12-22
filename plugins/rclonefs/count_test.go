@@ -324,7 +324,7 @@ func TestListingKept(t *testing.T) {
 // A directory copied on the remote: its files at once (--transfers), on
 // the server.
 func TestCopyDirAtOnce(t *testing.T) {
-	c := newCountFs(t, ":memory:many", 20*time.Millisecond)
+	c := newCountFs(t, ":memory:many", 50*time.Millisecond)
 	b := rclonefs.New(c)
 	for i := range 16 {
 		p := fmt.Sprintf("src/f%02d", i)
@@ -346,8 +346,8 @@ func TestCopyDirAtOnce(t *testing.T) {
 	if !strings.Contains(got, "Copy=16") {
 		t.Fatalf("not copied on the server: %s", got)
 	}
-	// One at a time would be 16 copies of 20ms.
-	if took > 200*time.Millisecond {
+	// One at a time would be 16 copies of 50ms.
+	if took > 500*time.Millisecond {
 		t.Fatalf("one at a time: %v", took)
 	}
 }

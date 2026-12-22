@@ -1826,6 +1826,10 @@ run('an entry whose name is not UTF-8 is left out, and said', function ()
   local dir = tmp .. '/badname'
   write(dir, { 'ok.txt' })
   local f = io.open(dir .. '/caf\233.txt', 'wb')
+  if not f then
+    print('SKIP a name not UTF-8 (the file system takes none, as APFS)')
+    return
+  end
   f:write('x')
   f:close()
   local msgs = {}
