@@ -24,6 +24,7 @@
 package backend
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -31,7 +32,6 @@ import (
 	"path"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -162,21 +162,55 @@ type Info struct {
 // by name, then (entries of one name, Entry.Ref) by the element of their
 // paths, so that they keep their order from one listing to the next.
 func Sort(es []Entry) {
-	sort.SliceStable(es, func(i, j int) bool {
-		di := es[i].Type == Dir || es[i].LinkDir
-		dj := es[j].Type == Dir || es[j].LinkDir
-		if di != dj {
-			return di
+	if len(es) < 2 {
+		return
+	}
+	// Fold each name once and sort small keys instead of moving whole
+	// entries on every comparison. The original index breaks ties stably.
+	type key struct {
+		lower string
+		index int
+	}
+	order := make([]key, len(es))
+	for i := range es {
+		order[i] = key{strings.ToLower(es[i].Name), i}
+	}
+	slices.SortFunc(order, func(x, y key) int {
+		a, b := &es[x.index], &es[y.index]
+		da, db := a.Type == Dir || a.LinkDir, b.Type == Dir || b.LinkDir
+		if da != db {
+			if da {
+				return -1
+			}
+			return 1
 		}
-		a, b := strings.ToLower(es[i].Name), strings.ToLower(es[j].Name)
-		if a != b {
-			return a < b
+		if c := strings.Compare(x.lower, y.lower); c != 0 {
+			return c
 		}
-		if es[i].Name != es[j].Name {
-			return es[i].Name < es[j].Name
+		if c := strings.Compare(a.Name, b.Name); c != 0 {
+			return c
 		}
-		return es[i].Elem() < es[j].Elem()
+		if c := strings.Compare(a.Elem(), b.Elem()); c != 0 {
+			return c
+		}
+		return cmp.Compare(x.index, y.index)
 	})
+	// Follow each permutation cycle once, marking placed entries in order.
+	for i := range order {
+		if order[i].index == i {
+			continue
+		}
+		saved := es[i]
+		j := i
+		for order[j].index != i {
+			next := order[j].index
+			es[j] = es[next]
+			order[j].index = j
+			j = next
+		}
+		es[j] = saved
+		order[j].index = j
+	}
 }
 
 // PutHint tells Put about the data.

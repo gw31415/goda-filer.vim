@@ -109,3 +109,18 @@ func TestSortTwins(t *testing.T) {
 		t.Fatalf("got %q and %q, want %q", got, rev, want)
 	}
 }
+
+func TestSortStableNames(t *testing.T) {
+	entries := []Entry{
+		{Name: "ä", ID: "first"}, {Name: "Ä", ID: "upper"}, {Name: "a", ID: "file"},
+		{Name: "z", LinkDir: true, ID: "link"}, {Name: "ä", ID: "second"}, {Name: "b", Type: Dir, ID: "dir"},
+	}
+	Sort(entries)
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.ID)
+	}
+	if !slices.Equal(got, []string{"dir", "link", "file", "upper", "first", "second"}) {
+		t.Fatalf("order %q", got)
+	}
+}
